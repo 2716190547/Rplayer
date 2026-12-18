@@ -1,0 +1,42 @@
+node_modules
+dist
+out
+build
+.wrangler
+.DS_Store
+.eslintcache
+.claude
+.agents
+docs/superpowers
+docs/.vitepress/cache
+docs/.vitepress/dist
+skills-lock.json
+*.log*
+.vscode/settings.json
+.idea
+
+# Rust build artifacts
+**/target
+/src-tauri/gen/schemas/
+/release/
+package-lock.json
+
+# Code signing certificates
+*.pfx
+*.p12
+
+*.old*
+*.bak*
+
+# macOS App bundle
+*.app
+.metadata_never_index
+
+# 本地凭据和部署配置
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key

@@ -1,0 +1,250 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/icon" href="/icons/favicon.ico" />
+    <link rel="preload" href="/fonts/logo.woff2" as="font" type="font/woff2" crossorigin />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f6f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101014" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/favicon-192x192.png" />
+    <title>SPlayer Tauri</title>
+    <script>
+      if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+        document.documentElement.classList.add("tauri");
+      }
+    </script>
+    <style>
+      :root {
+        --sat: env(safe-area-inset-top, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --sal: env(safe-area-inset-left, 0px);
+        --sar: env(safe-area-inset-right, 0px);
+      }
+      @font-face {
+        font-family: "logo";
+        src: url("/fonts/logo.woff2") format("woff2");
+        font-display: swap;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        min-height: 100%;
+        min-height: 100dvh;
+        min-height: -webkit-fill-available;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background-color: #101014;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html.light,
+      html.light body {
+        background-color: #f6f6f6;
+      }
+      html.tauri,
+      html.tauri body {
+        background-color: transparent !important;
+      }
+      #app {
+        width: 100%;
+        height: 100%;
+        min-height: 100%;
+        min-height: 100dvh;
+        min-height: -webkit-fill-available;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #101014;
+        position: relative;
+      }
+      @media (max-width: 768px) {
+        #app {
+          border-radius: 0 !important;
+        }
+      }
+      html.light #app {
+        background: #f6f6f6;
+      }
+      #app-loading {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #101014;
+        border-radius: 14px;
+        overflow: hidden;
+        color: #e8e8ea;
+        transition: opacity 0.3s;
+      }
+      html.light #app-loading {
+        background: #f6f6f6;
+        color: #1a1a1c;
+      }
+      #app-loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .splash {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        transform: translateZ(0);
+      }
+      .splash-logo {
+        width: 72px;
+        height: 72px;
+        will-change: transform, opacity;
+        animation:
+          splash-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both,
+          splash-flicker 1.8s ease-in-out 0.5s infinite;
+      }
+      .splash-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .splash-name {
+        font-family: "logo", sans-serif;
+        font-size: 34px;
+        line-height: 1;
+        will-change: transform, opacity;
+        animation: splash-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+      }
+      .splash-next {
+        width: 98px;
+        height: 24px;
+        will-change: transform, opacity;
+        animation: splash-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+      }
+      .splash-next .letter {
+        stroke: currentColor;
+        stroke-width: 10;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 400;
+        stroke-dashoffset: 400;
+        will-change: stroke-dashoffset;
+        animation: splash-draw 1s ease forwards;
+      }
+      .splash-next .letter:nth-child(1) {
+        animation-delay: 0.2s;
+      }
+      .splash-next .letter:nth-child(2) {
+        animation-delay: 0.45s;
+      }
+      .splash-next .letter:nth-child(3) {
+        animation-delay: 0.7s;
+      }
+      .splash-next .letter:nth-child(4) {
+        animation-delay: 0.95s;
+      }
+      .splash-footer {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 32px;
+        text-align: center;
+        font-size: 12px;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei",
+          sans-serif;
+        animation: splash-rise-footer 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.36s both;
+      }
+      @keyframes splash-rise {
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes splash-rise-footer {
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+        to {
+          opacity: 0.4;
+          transform: translateY(0);
+        }
+      }
+      @keyframes splash-flicker {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.6;
+        }
+      }
+      @keyframes splash-draw {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+    </style>
+    <script>
+      // 记录 splash 动画起点
+      window.__splashStart = performance.now();
+      // 记录错误日志，避免阻塞全屏遮盖移动端交互
+      window.onerror = function(msg, url, lineNo, columnNo, error) {
+        console.error("⚠️ SPlayer 前端加载错误:", msg, url, lineNo, columnNo, error);
+      };
+      window.onunhandledrejection = function(e) {
+        console.warn("⚠️ 异步加载异常 (Promise Rejection):", e.reason);
+      };
+      // 确定明暗模式
+      (function () {
+        let mode = "system";
+        try {
+          const raw = localStorage.getItem("theme");
+          if (raw) mode = JSON.parse(raw).mode || "system";
+        } catch (e) {}
+        const isDark =
+          mode === "dark" ||
+          (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (!isDark) document.documentElement.classList.add("light");
+      })();
+    </script>
+  </head>
+
+  <body>
+    <div id="app-loading">
+      <div class="splash">
+        <img src="./icons/logo.svg" alt="SPlayer" class="splash-logo" />
+        <div class="splash-brand">
+          <span class="splash-name">SPlayer</span>
+          <svg class="splash-next" viewBox="15 15 450 110" aria-hidden="true">
+            <path d="M20 120 L20 20 L100 120 L100 20" class="letter" />
+            <path
+              d="M140 20 L140 120 M140 20 L220 20 M140 70 L200 70 M140 120 L220 120"
+              class="letter"
+            />
+            <path d="M260 20 L340 120 M340 20 L260 120" class="letter" />
+            <path d="M380 20 L460 20 M420 20 L420 120" class="letter" />
+          </svg>
+        </div>
+      </div>
+      <div class="splash-footer">SPlayer Tauri · Ultra-Lightweight Edition</div>
+    </div>
+    <div id="app"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
