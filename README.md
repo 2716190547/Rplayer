@@ -7,6 +7,8 @@
 
 Rplayer 是一款使用 Rust + Rune 构建的跨平台音乐播放器，目标统一覆盖桌面、移动和 Web 客户端。
 
+[下载多平台预发布版](https://github.com/2716190547/Rplayer/releases) · [v0.1.0 选包与安装说明](docs/releases/v0.1.0.md)
+
 **[Rust + Rune 全平台迁移规划](docs/specs/rust-rune.md)** 覆盖 macOS、Windows、Linux、
 iOS、Android 和 Web。开发顺序、任务依赖与验收条件见 [P0–P5 阶段任务表](docs/specs/rust-rune-tasks.md)。
 
@@ -53,11 +55,24 @@ bash scripts/install_macos_app.sh                 # 安装并重启 /Application
 安装脚本仅操作 `/Applications/Rplayer.app`，不会覆盖本机已有的 `/Applications/SPlayer.app`。
 [品牌资源与验收记录](docs/specs/rplayer-brand.md#本机交付记录)包含图标重建命令、浅深色截图与各平台验证范围。
 
-### 多平台构建脚本
+### 多平台打包
 
-- **Web：** [build_p2_web.mjs](scripts/build_p2_web.mjs) 与 [test_p2_web.mjs](scripts/test_p2_web.mjs)（验证说明见[任务表](docs/specs/rust-rune-tasks.md#p2-01-web-实测)）。
-- **iOS：** [build_p2_ios.sh](scripts/build_p2_ios.sh) 生成未签名验证包（见[任务表](docs/specs/rust-rune-tasks.md#p2-02-ios-编译与触摸自测)）。
-- **Android：** [build_p2_android.sh](scripts/build_p2_android.sh) 提供 ARM64 编译检查与 APK 打包入口。
+在对应平台执行 `bash scripts/package_release.sh <平台>`。脚本会先生成合成音频，输出到
+`target/packages/`。本地打包不上传文件。
+
+| 平台参数 | 构建环境 | 产物 |
+| --- | --- | --- |
+| `macos` | Apple Silicon、Xcode | DMG、ZIP |
+| `windows` | x86_64、MSVC、Git Bash、NSIS、7-Zip | 安装 EXE、便携 ZIP |
+| `linux` | Ubuntu 24.04 x86_64 或 ARM64、dpkg | DEB、tar.gz |
+| `android` | Ubuntu、JDK、Android SDK/NDK、Kotlin、两个 Android Rust 目标 | arm64-v8a 和 x86_64 测试签名 APK |
+| `ios` | Apple Silicon、Xcode、两个 iOS ARM64 Rust 目标 | 未签名真机 IPA、模拟器 ZIP |
+| `web` | Rust wasm32-unknown-unknown、wasm-bindgen-cli 0.2.129、zip | 独立静态站 ZIP |
+
+[打包工作流](.github/workflows/packages.yml)列出各环境依赖。在 GitHub Actions 手动运行
+**Rplayer packages** 可生成全部产物及 `SHA256SUMS`。维护者可在核验后手动运行
+[预发布工作流](.github/workflows/prerelease.yml)，填写成功打包的运行编号。
+该流程会校验文件和源码版本，读取 `docs/releases/v版本号.md`，将预发布标签指向打包提交。
 
 ## 来源与许可
 
