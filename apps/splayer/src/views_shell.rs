@@ -602,7 +602,7 @@ pub fn top_header(
     left_group = left_group.child(search_box);
 
     let mut right_group = row().gap(if mobile { 4.0 } else { 6.0 }).items_center();
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "legacy-vue"))]
     {
         right_group = right_group.child(pill_btn(
             "return-vue",

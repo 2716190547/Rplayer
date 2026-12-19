@@ -3,6 +3,7 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/web/samples.js")]
 extern "C" {
+    #[cfg(feature = "legacy-vue")]
     #[wasm_bindgen(js_name = returnToVue)]
     pub fn return_to_vue();
     #[wasm_bindgen(js_name = saveSamples)]

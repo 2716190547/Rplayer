@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+legacy-vue = []
+
 [dependencies]
 splayer-core = { path = "../../crates/splayer-core" }
 rune = { workspace = true, features = ["uber-shaders", "layer-effects", "png", "jpeg", "webp", "icons", "svg", "svg-raster", "text-edit", "virtual-list"] }

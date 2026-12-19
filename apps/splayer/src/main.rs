@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(target_os = "ios")]
 fn configure_playback() {
     use rune_objc::{NSString, av_foundation::*};

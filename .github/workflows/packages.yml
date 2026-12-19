@@ -1,0 +1,89 @@
+name: Rplayer packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows, os: windows-latest }
+          - { platform: linux, os: ubuntu-24.04 }
+          - { platform: linux, os: ubuntu-24.04-arm }
+          - { platform: android, os: ubuntu-24.04, targets: "aarch64-linux-android x86_64-linux-android" }
+          - { platform: macos, os: macos-latest }
+          - { platform: ios, os: macos-latest, targets: "aarch64-apple-ios aarch64-apple-ios-sim" }
+          - { platform: web, os: ubuntu-24.04, targets: wasm32-unknown-unknown }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Rust 1.100.0
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          if [[ -n "${{ matrix.targets }}" ]]; then rustup target add ${{ matrix.targets }}; fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}-${{ runner.arch }}
+          cache-on-failure: true
+      - if: matrix.platform == 'windows'
+        run: choco install nsis --no-progress -y
+      - if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev libasound2-dev
+      - if: matrix.platform == 'android'
+        run: |
+          curl -fLsS --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip -o kotlin.zip
+          echo "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714  kotlin.zip" | sha256sum -c -
+          unzip -q kotlin.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
+          test -d "$ANDROID_NDK_LATEST_HOME"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - if: matrix.platform == 'web'
+        run: |
+          name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
+          for file in "$name.tar.gz" "$name.tar.gz.sha256sum"; do
+            curl -fLsS --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$file" -o "$file"
+          done
+          sha256sum -c "$name.tar.gz.sha256sum"
+          tar -xzf "$name.tar.gz"
+          echo "$PWD/$name" >> "$GITHUB_PATH"
+      - name: 打包
+        shell: bash
+        run: bash scripts/package_release.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rplayer-${{ matrix.platform }}-${{ runner.arch }}
+          path: target/packages/*
+          if-no-files-found: error
+          compression-level: 0
+
+  checksums:
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Rplayer-*
+          merge-multiple: true
+          path: packages
+      - working-directory: packages
+        run: |
+          test "$(find . -type f -name 'Rplayer-*' | wc -l)" -eq 13
+          sha256sum Rplayer-* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: packages/SHA256SUMS
