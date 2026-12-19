@@ -50,14 +50,12 @@ jobs:
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
           test -d "$ANDROID_NDK_LATEST_HOME"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
       - if: matrix.platform == 'web'
         run: |
           name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
-          for file in "$name.tar.gz" "$name.tar.gz.sha256sum"; do
-            curl -fLsS --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$file" -o "$file"
-          done
-          sha256sum -c "$name.tar.gz.sha256sum"
+          curl -fLsS --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz" -o "$name.tar.gz"
+          echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $name.tar.gz" | sha256sum -c -
           tar -xzf "$name.tar.gz"
           echo "$PWD/$name" >> "$GITHUB_PATH"
       - name: 打包
