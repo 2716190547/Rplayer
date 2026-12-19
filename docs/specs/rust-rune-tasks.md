@@ -326,6 +326,25 @@ P2-01 至 P2-05 均依赖 P1-05。复用同一队列和操作记录，分别标�
   缺设备的端明确标为未验证。只对可复现的缺口新增依赖，记录已有方案不足、包体差异及撤销办法。
   实测合格的端可以先进入适配，其他端保留原入口或暂不发布。
 
+### P2-05 Android ARM64 编译检查
+
+2026-12-19 使用 Rust 1.100.0，运行 `node scripts/generate_p0_samples.mjs` 后执行
+[`bash scripts/build_p2_android.sh`](../../scripts/build_p2_android.sh)，
+`cargo check --locked -p rplayer-android --target aarch64-linux-android` 通过。
+[Android 入口](../../packaging/android/src/lib.rs) 复用 Rune 和 splayer，
+[清单](../../packaging/android/AndroidManifest.xml) 指向 RuneActivity 与 rplayer_android。
+依赖树不含桌面端 splayer-native 和 Tokio。Android 内嵌两首 WAV、封面和歌词，
+通过内存流打开音频。账号同步保持关闭，偏好只在会话中生效。外部歌词使用系统文件选择器，
+没有申请共享存储权限。
+
+Rune 运行时测试覆盖窄屏、横屏、安全区、键盘遮挡、触摸拖动和逐层返回。
+本次未安装 SDK、NDK 或 Kotlin，未链接 APK，未在设备上运行。P2-05 保持未完成。
+
+1. 在已有工具链的环境执行 `bash scripts/build_p2_android.sh apk`，检查启动、离线切歌、拖动、
+   歌词文件授权与取消、系统返回手势和旋转。强制重建 Activity，确认只有一个播放会话。
+2. 音频文件选择与授权恢复仍需接入。后台播放还需接入前台媒体服务、MediaSession、
+   媒体通知和音频焦点，再验证锁屏、来电中断和耳机拔出。
+
 ### P2-01 Web 实测
 
 2026-12-19 在 P1 同机上自测。使用 Node.js 24、Rust 1.100.0 和锁定提交。

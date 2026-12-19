@@ -1207,6 +1207,26 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .child(modal),
         );
     }
+    // Rune 根据当前树上的手势处理器决定是否拦截 Android 系统返回。首页留给系统。
+    if s.modal.is_some()
+        || s.modal_kind.is_some()
+        || s.queue_open
+        || s.mobile_drawer_open
+        || s.fullscreen
+        || !s.pages.back_stack.is_empty()
+    {
+        root = root.on_back_gesture(|state: &mut State, event, tx| {
+            if tx.text_focused() {
+                return false;
+            }
+            match event {
+                rune::BackGestureEvent::Committed => {
+                    state.as_mut().is_some_and(|s| s.dismiss(tx, true))
+                }
+                _ => true,
+            }
+        });
+    }
     root
 }
 
@@ -1586,6 +1606,30 @@ mod tests {
         assert!(s.dismiss(&mut tx, true));
         assert_eq!(s.pages.page, PageId::Home);
         assert!(!s.dismiss(&mut tx, true));
+    }
+
+    #[test]
+    fn system_back_gesture_only_pops_on_commit_and_releases_at_home() {
+        use rune::{BackGestureEvent, BackSwipeEdge};
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Settings);
+        s.mobile_drawer_open = true;
+        let mut rt = Runtime::new(Some(s), view, (390.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.back_gesture(BackGestureEvent::Started {
+            touch_y: 120.0,
+            edge: BackSwipeEdge::Left
+        }));
+        assert!(rt.back_gesture(BackGestureEvent::Cancelled));
+        assert!(rt.state.as_ref().unwrap().mobile_drawer_open);
+        assert!(rt.back_gesture(BackGestureEvent::Committed));
+        rt.frame(0.5);
+        assert!(!rt.state.as_ref().unwrap().mobile_drawer_open);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Settings);
+        assert!(rt.back_gesture(BackGestureEvent::Committed));
+        rt.frame(1.0);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Home);
+        assert!(!rt.back_gesture(BackGestureEvent::Committed));
     }
 
     #[test]
