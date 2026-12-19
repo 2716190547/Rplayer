@@ -1,0 +1,30 @@
+{"atMs":0,"input":"init","queueItemId":null,"trackId":null,"source":null,"requestId":0,"positionMs":0,"storeMs":0,"state":"idle","loading":false,"plays":0,"actions":[]}
+{"atMs":10,"input":"select A","queueItemId":"A","trackId":"low","source":null,"requestId":1,"positionMs":0,"storeMs":0,"state":"idle","loading":true,"plays":0,"actions":[["stop"],["load","low.wav",true]]}
+{"atMs":20,"input":"select B","queueItemId":"B","trackId":"high","source":null,"requestId":2,"positionMs":0,"storeMs":0,"state":"idle","loading":true,"plays":0,"actions":[["stop"],["load","high.wav",true]]}
+{"atMs":30,"input":"select C","queueItemId":"C","trackId":"low","source":null,"requestId":3,"positionMs":0,"storeMs":0,"state":"idle","loading":true,"plays":0,"actions":[["stop"],["load","low.wav",true]]}
+{"atMs":40,"input":"loaded #3","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":50,"input":"loaded #1","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":10,"storeMs":0,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":60,"input":"loaded #2","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":20,"storeMs":0,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":70,"input":"position 1000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1000,"storeMs":1000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":820,"input":"sample","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1750,"storeMs":1000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":820,"input":"pause","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1750,"storeMs":1000,"state":"paused","loading":false,"plays":1,"actions":[["pause"]]}
+{"atMs":1820,"input":"sample","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1750,"storeMs":1000,"state":"paused","loading":false,"plays":1,"actions":[]}
+{"atMs":1820,"input":"play","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1750,"storeMs":1000,"state":"playing","loading":false,"plays":1,"actions":[["play"]]}
+{"atMs":1900,"input":"seek 6000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":6000,"storeMs":6000,"state":"playing","loading":false,"plays":1,"actions":[["seek",6000]]}
+{"atMs":2000,"input":"sample","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":6000,"storeMs":6000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":2010,"input":"position 1900","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":1900,"storeMs":1900,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":2020,"input":"seek resolved","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":6000,"storeMs":6000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":2030,"input":"seek 15000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":15000,"storeMs":15000,"state":"playing","loading":false,"plays":1,"actions":[["seek",15000]]}
+{"atMs":2040,"input":"seeked 6000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":6000,"storeMs":6000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":2050,"input":"seeked 15000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":15000,"storeMs":15000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":2050,"input":"loop 15000 16000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":15000,"storeMs":15000,"state":"playing","loading":false,"plays":1,"actions":[]}
+{"atMs":3050,"input":"position 16000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":3,"positionMs":15000,"storeMs":15000,"state":"playing","loading":false,"plays":1,"actions":[["seek",15000]]}
+{"atMs":3100,"input":"sourceError #2 P0_STALE","queueItemId":"A","trackId":"low","source":"low.wav","requestId":4,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":2,"actions":[["stop"],["load","low.wav",true]]}
+{"atMs":3100,"input":"select A","queueItemId":"A","trackId":"low","source":"low.wav","requestId":4,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":2,"actions":[]}
+{"atMs":23100,"input":"position 20000","queueItemId":"A","trackId":"low","source":"low.wav","requestId":4,"positionMs":20000,"storeMs":20000,"state":"playing","loading":false,"plays":2,"actions":[]}
+{"atMs":23100,"input":"ended #4","queueItemId":"B","trackId":"high","source":"high.wav","requestId":5,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":3,"actions":[["stop"],["load","high.wav",true]]}
+{"atMs":23100,"input":"ended #4","queueItemId":"B","trackId":"high","source":"high.wav","requestId":5,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":3,"actions":[]}
+{"atMs":23700,"input":"ended #4","queueItemId":"C","trackId":"low","source":"low.wav","requestId":6,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":4,"actions":[["stop"],["load","low.wav",true]]}
+{"atMs":23700,"input":"select C","queueItemId":"C","trackId":"low","source":"low.wav","requestId":6,"positionMs":0,"storeMs":0,"state":"playing","loading":false,"plays":4,"actions":[]}
+{"atMs":23710,"input":"seek 15000","queueItemId":"C","trackId":"low","source":"low.wav","requestId":6,"positionMs":15000,"storeMs":15000,"state":"playing","loading":false,"plays":4,"actions":[["seek",15000]]}
+{"atMs":0,"input":"cold","queueItemId":"C","trackId":"low","source":"low.wav","requestId":1,"positionMs":15000,"storeMs":15000,"state":"paused","loading":false,"plays":0,"actions":[["load","low.wav",false],["seek",15000]]}

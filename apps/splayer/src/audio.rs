@@ -1,0 +1,115 @@
+use rune::{Player, PlayerState, Waker};
+use splayer_core::playback::PlaybackClock;
+
+pub struct Audio {
+    player: Player,
+    pub state: PlayerState,
+    pub duration_ms: u64,
+    clock: PlaybackClock,
+    sequence: u64,
+    pending: Option<(u64, u64)>,
+}
+
+fn millis(seconds: f64) -> u64 {
+    (seconds * 1000.0).round() as u64
+}
+
+impl Audio {
+    pub fn open(source: impl Into<rune::MediaSource>, wake: Waker) -> Self {
+        let player = Player::audio(source);
+        player.set_waker(wake);
+        player.set_volume(0.25);
+        // iOS 锁屏验证使用 20 秒合成样本，循环由后端维持，不依赖前台绘制。
+        #[cfg(target_os = "ios")]
+        player.set_looping(true);
+        player.preload();
+        Self {
+            player,
+            state: PlayerState::Loading,
+            duration_ms: 0,
+            clock: PlaybackClock::new(0),
+            sequence: 0,
+            pending: None,
+        }
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.player.set_volume(volume);
+    }
+
+    pub fn toggle(&self) {
+        if self.player.is_playing() {
+            self.player.pause();
+        } else {
+            self.player.play();
+        }
+    }
+
+    pub fn seek(&mut self, target_ms: u64) {
+        if self.duration_ms == 0 {
+            return;
+        }
+        self.sequence += 1;
+        self.pending = Some((self.sequence, target_ms));
+        self.clock.begin_seek(self.sequence, target_ms);
+        self.player
+            .seek(target_ms.min(self.duration_ms) as f64 / 1000.0);
+    }
+
+    pub fn position(&self, now: u64) -> u64 {
+        self.clock.position_ms(now)
+    }
+
+    pub fn media_ms(&self) -> u64 {
+        millis(self.player.time())
+    }
+
+    pub fn seeking(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn ticking(&self) -> bool {
+        self.pending.is_some() || self.state == PlayerState::Playing
+    }
+
+    pub fn sync(&mut self, now: u64, restored: bool) -> bool {
+        let state = self.player.state();
+        let duration = self.player.duration().map(millis).unwrap_or(0);
+        let changed = self.state != state || self.duration_ms != duration;
+        self.state = state;
+        if matches!(self.state, PlayerState::Failed(_)) {
+            self.pending = None;
+            self.clock.set_playing(false, now);
+            return changed;
+        }
+        // AVPlayer 暂停后仍可能补发舍入相差 1 ms 的位置，已冻结的画面只接受新拖动。
+        if !changed && !restored && !self.ticking() {
+            return false;
+        }
+        if duration != self.duration_ms || restored {
+            self.duration_ms = duration;
+            self.clock = PlaybackClock::new(duration);
+            if let Some((id, target)) = self.pending {
+                self.clock.begin_seek(id, target);
+            }
+        }
+        self.clock
+            .set_playing(self.state == PlayerState::Playing, now);
+        // Rune 的 AVPlayer 后端内部按序号丢弃过期完成事件。只在最新请求落地后取实际位置。
+        if !self.player.is_seeking() {
+            let ms = millis(self.player.time());
+            if let Some((id, _)) = self.pending.take() {
+                self.clock.finish_seek(id, ms, now);
+            } else {
+                self.clock.sync_position(ms, now);
+            }
+        }
+        changed
+    }
+}
+
+impl Drop for Audio {
+    fn drop(&mut self) {
+        self.player.pause();
+    }
+}

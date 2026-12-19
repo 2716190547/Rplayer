@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="./icons/favicon.ico" sizes="16x16 32x32" />
+    <link rel="icon" href="./icons/favicon-16.png" sizes="16x16" type="image/png" />
+    <link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="./icons/favicon.svg" sizes="any" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1B1B1A" media="(prefers-color-scheme: dark)" />
+    <title>Rplayer · Rune 播放验证</title>
+    <style>
+      body {
+        margin: 0;
+        color-scheme: light dark;
+        background: light-dark(#faf9f6, #1b1b1a);
+        color: light-dark(#232321, #f0ede6);
+        font: 15px system-ui;
+      }
+      a,
+      output {
+        position: fixed;
+        top: 20px;
+        left: 24px;
+        z-index: 10;
+      }
+      a {
+        color: light-dark(#3d6599, #729bd1);
+        text-underline-offset: 4px;
+      }
+      output {
+        top: 54px;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="../">← 返回 Vue 版</a>
+    <output>正在加载播放器和两首测试音频…</output>
+    <script type="module">
+      const status = document.querySelector("output");
+      try {
+        const { default: init } = await import("./splayer.js");
+        await init();
+        status.remove();
+        document.querySelector("a").remove();
+      } catch (error) {
+        status.textContent = "播放器加载失败，请刷新重试或返回 Vue 版。";
+        console.error(error);
+      }
+    </script>
+  </body>
+</html>

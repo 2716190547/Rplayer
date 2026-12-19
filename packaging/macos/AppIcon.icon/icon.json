@@ -1,0 +1,78 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.95686,0.94902,0.92941,1.00000"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "extended-srgb:0.10588,0.10588,0.10196,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "primary light",
+          "image-name": "primary-light.svg",
+          "glass": false,
+          "hidden": false,
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "name": "primary dark",
+          "image-name": "primary-dark.svg",
+          "glass": false,
+          "hidden": true,
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "specular": false
+    },
+    {
+      "layers": [
+        {
+          "name": "leaf light",
+          "image-name": "leaf-light.svg",
+          "glass": false,
+          "hidden": false,
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "name": "leaf dark",
+          "image-name": "leaf-dark.svg",
+          "glass": false,
+          "hidden": true,
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

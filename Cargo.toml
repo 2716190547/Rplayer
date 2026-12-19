@@ -1,0 +1,7 @@
+[workspace]
+members = ["packaging/android", "apps/splayer", "crates/splayer-core", "crates/splayer-native"]
+exclude = ["src-tauri"]
+resolver = "3"
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false }

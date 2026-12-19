@@ -1,0 +1,2537 @@
+//! 桌面三段式外壳：侧边栏、顶栏、三种布局模式的底部播放条、右侧队列抽屉与沉浸式全屏播放页。
+
+use crate::{
+    Session, State,
+    color::alpha,
+    icons, lyrics,
+    pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
+    ui::{
+        LayoutClass, Palette, Strings, badge, cover_art, icon_btn, icon_el, label, label_color,
+        motion, pill_btn, seek_bar, sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
+    },
+};
+use rune::{
+    Align, Color, Curve, Easing, El, LoopSpec, Phase, PlayerState, ScrollSpec, Shape, TextStyle,
+    Transition, col, el, row, text_input,
+};
+
+pub const SIDEBAR_EXPANDED_W: f32 = 228.0;
+pub const SIDEBAR_COLLAPSED_W: f32 = 80.0;
+pub const HEADER_H: f32 = 50.0;
+pub const MOBILE_HEADER_H: f32 = 50.0;
+pub const PLAYER_BAR_H: f32 = 76.0;
+pub const MOBILE_PLAYER_BAR_H: f32 = 60.0;
+pub const MOBILE_TAB_BAR_H: f32 = 56.0;
+pub const QUEUE_DRAWER_W: f32 = 304.0;
+
+pub fn sidebar(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    height: f32,
+    collapsed: bool,
+    drawer_mode: bool,
+    drawer_width: f32,
+    is_tablet: bool,
+) -> El {
+    let width = if drawer_mode {
+        drawer_width
+    } else if collapsed {
+        SIDEBAR_COLLAPSED_W
+    } else {
+        SIDEBAR_EXPANDED_W
+    };
+    let page = s.pages.page;
+
+    // 顶部品牌区：收紧 macOS 红绿灯下方留白，让 Logo 与导航首项紧凑对齐。
+    let logo_area = col()
+        .w_full()
+        .pt(if !drawer_mode && cfg!(target_os = "macos") {
+            44.0
+        } else {
+            12.0
+        })
+        .pb(6.0)
+        .px(if collapsed { 0.0 } else { 14.0 })
+        .window_drag()
+        .child(
+            row()
+                .w_full()
+                .h(36.0)
+                .items_center()
+                .justify_between()
+                .child(if collapsed {
+                    el().w_full().center().child(
+                        el().key("sidebar-logo")
+                            .role("button")
+                            .label(if is_tablet {
+                                strings.brand
+                            } else if strings.zh {
+                                "展开侧栏"
+                            } else {
+                                "Expand sidebar"
+                            })
+                            .focusable(true)
+                            .size(34.0, 34.0)
+                            .radius(10.0)
+                            .continuous_corners()
+                            .hover_fill(palette.hover_bg())
+                            .press_scale(0.93)
+                            .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                            .center()
+                            .child(crate::brand::Mark::Symbol.view(palette.is_dark))
+                            .on_press(move |state: &mut State| {
+                                if let Some(s) = state {
+                                    if is_tablet {
+                                        s.pages.navigate(PageId::Home);
+                                        s.fullscreen = false;
+                                    } else {
+                                        s.sidebar_collapsed = false;
+                                    }
+                                }
+                            }),
+                    )
+                } else {
+                    row()
+                        .key("sidebar-logo")
+                        .role("button")
+                        .label(strings.brand)
+                        .focusable(true)
+                        .h(36.0)
+                        .items_center()
+                        .child(crate::brand::Mark::Horizontal.view(palette.is_dark))
+                        .on_press(|state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.navigate(PageId::Home);
+                                s.mobile_drawer_open = false;
+                            }
+                        })
+                })
+                .child(if drawer_mode {
+                    icon_btn(
+                        "close-mobile-drawer",
+                        &icons::CLOSE,
+                        if strings.zh {
+                            "关闭菜单"
+                        } else {
+                            "Close menu"
+                        },
+                        28.0,
+                        16.0,
+                        palette.muted,
+                        palette.hover_bg(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.mobile_drawer_open = false;
+                            }
+                        },
+                    )
+                } else if collapsed {
+                    el()
+                } else {
+                    icon_btn(
+                        "toggle-sidebar",
+                        &icons::PANEL_LEFT_CLOSE,
+                        if strings.zh {
+                            "折叠侧栏"
+                        } else {
+                            "Collapse sidebar"
+                        },
+                        28.0,
+                        15.0,
+                        palette.subtle,
+                        palette.hover_bg(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.sidebar_collapsed = !s.sidebar_collapsed;
+                            }
+                        },
+                    )
+                }),
+        );
+
+    let mut menu = col()
+        .w_full()
+        .px(if collapsed { 8.0 } else { 10.0 })
+        .gap(1.0);
+
+    // 第 1 组：发现与本地曲库
+    if !collapsed {
+        menu = menu.child(el().px(10.0).pt(3.0).pb(2.0).child(label(
+            strings.group_discover,
+            10.5,
+            600.0,
+            palette.subtle,
+        )));
+    }
+    let discover_items: [(&'static str, &'static rune::Icon, &'static str, PageId); 6] = [
+        ("nav-home", &icons::HOUSE, strings.nav_home, PageId::Home),
+        (
+            "nav-library",
+            &icons::LIBRARY,
+            strings.nav_library,
+            PageId::Library,
+        ),
+        (
+            "nav-artists",
+            &icons::USERS,
+            strings.nav_artists,
+            PageId::Artists,
+        ),
+        (
+            "nav-albums",
+            &icons::DISC_3,
+            strings.nav_albums,
+            PageId::Albums,
+        ),
+        (
+            "nav-folders",
+            &icons::FOLDER,
+            strings.nav_folders,
+            PageId::Folders,
+        ),
+        (
+            "nav-stats",
+            &icons::BAR_CHART,
+            strings.nav_stats,
+            PageId::Stats,
+        ),
+    ];
+    for (key, ic, title, target) in discover_items {
+        menu = menu.child(sidebar_item(
+            key,
+            ic,
+            title,
+            page == target,
+            collapsed,
+            palette,
+            None,
+            move |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(target);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ));
+    }
+
+    menu = menu.child(
+        el().w_full().px(6.0).py(4.0).child(
+            el().w_full()
+                .h(1.0)
+                .fill(Color::srgb(palette.border_subtle)),
+        ),
+    );
+
+    // 第 2 组：个人音乐
+    if !collapsed {
+        menu = menu.child(el().px(10.0).pt(1.0).pb(2.0).child(label(
+            strings.group_personal,
+            10.5,
+            600.0,
+            palette.subtle,
+        )));
+    }
+    let liked_count = s.pages.total_liked_count();
+    let liked_badge = if !collapsed && liked_count > 0 {
+        Some(badge(
+            &liked_count.to_string(),
+            palette.accent_soft(0.14),
+            palette.accent_fg,
+            None,
+        ))
+    } else {
+        None
+    };
+    menu = menu.child(sidebar_item(
+        "nav-liked",
+        &icons::HEART,
+        strings.nav_liked,
+        page == PageId::Liked,
+        collapsed,
+        palette,
+        liked_badge,
+        |state: &mut State| {
+            if let Some(s) = state {
+                s.pages.navigate(PageId::Liked);
+                s.fullscreen = false;
+                s.mobile_drawer_open = false;
+            }
+        },
+    ));
+    let personal_items: [(&'static str, &'static rune::Icon, &'static str, PageId); 6] = [
+        (
+            "nav-favorites",
+            &icons::BOOKMARK,
+            strings.nav_favorites,
+            PageId::Favorites,
+        ),
+        (
+            "nav-daily",
+            &icons::CALENDAR,
+            strings.nav_daily,
+            PageId::Daily,
+        ),
+        ("nav-cloud", &icons::CLOUD, strings.nav_cloud, PageId::Cloud),
+        (
+            "nav-download",
+            &icons::DOWNLOAD,
+            strings.nav_download,
+            PageId::Download,
+        ),
+        (
+            "nav-streaming",
+            &icons::RADIO,
+            strings.nav_streaming,
+            PageId::Streaming,
+        ),
+        (
+            "nav-history",
+            &icons::HISTORY,
+            strings.nav_history,
+            PageId::History,
+        ),
+    ];
+    for (key, ic, title, target) in personal_items {
+        let trailing = if target == PageId::Cloud && !collapsed && s.pages.cloud_count > 0 {
+            Some(label(
+                &s.pages.cloud_count.to_string(),
+                11.0,
+                500.0,
+                palette.subtle,
+            ))
+        } else {
+            None
+        };
+        menu = menu.child(sidebar_item(
+            key,
+            ic,
+            title,
+            page == target,
+            collapsed,
+            palette,
+            trailing,
+            move |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(target);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ));
+    }
+
+    // 第 3 组：我的歌单（含 + 新建按钮）
+    if !collapsed {
+        menu = menu
+            .child(
+                el().w_full().px(6.0).py(4.0).child(
+                    el().w_full()
+                        .h(1.0)
+                        .fill(Color::srgb(palette.border_subtle)),
+                ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .px(10.0)
+                    .pb(2.0)
+                    .items_center()
+                    .justify_between()
+                    .child(label(strings.group_playlists, 10.5, 600.0, palette.subtle))
+                    .child(icon_btn(
+                        "sidebar-create-playlist",
+                        &icons::PLUS,
+                        "新建歌单",
+                        22.0,
+                        14.0,
+                        palette.muted,
+                        palette.hover_bg(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.new_playlist_input.replace_text("");
+                                s.modal_kind = Some(ModalKind::CreatePlaylist);
+                            }
+                        },
+                    )),
+            );
+        for pl in s.pages.playlists.iter().take(24) {
+            let pl_id = pl.id.clone();
+            let active = page == PageId::Collection
+                && s.pages.selected_playlist.as_deref() == Some(pl.id.as_str());
+            let count = if pl.is_online {
+                pl.track_count
+            } else {
+                pl.track_ids.len()
+            };
+            menu = menu.child(sidebar_item(
+                format!("nav-pl-{}", pl.id),
+                &icons::LIST_MUSIC,
+                &pl.name,
+                active,
+                false,
+                palette,
+                Some(label(&count.to_string(), 11.0, 500.0, palette.subtle)),
+                move |state: &mut State| {
+                    if let Some(s) = state {
+                        s.open_playlist(&pl_id);
+                        s.mobile_drawer_open = false;
+                    }
+                },
+            ));
+        }
+    }
+
+    // 底部快捷区：设置 & 首启引导（完成或已登录时自动隐藏引导入口）。
+    let show_onboarding = !s.onboarding_completed && !s.pages.is_logged_in();
+    let mut footer = col()
+        .w_full()
+        .px(if collapsed { 8.0 } else { 10.0 })
+        .py(6.0)
+        .gap(1.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], Color::srgb(palette.border_subtle))
+        .child(sidebar_item(
+            "nav-settings",
+            &icons::SETTINGS,
+            strings.nav_settings,
+            page == PageId::Settings,
+            collapsed,
+            palette,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(PageId::Settings);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ));
+    if show_onboarding {
+        footer = footer.child(sidebar_item(
+            "nav-onboarding",
+            &icons::SPARKLES,
+            strings.nav_onboarding,
+            page == PageId::Onboarding,
+            collapsed,
+            palette,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(PageId::Onboarding);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ));
+    }
+
+    let mut aside = col()
+        .key("desktop-sidebar")
+        .animated_width(width, motion::REFLOW)
+        .hold_landing_width()
+        .clip_x()
+        .h(height)
+        .fill(Color::srgb(palette.panel))
+        .child(logo_area)
+        .child(
+            col()
+                .key("sidebar-scroll")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .clip_y()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_edge_fade(20.0)
+                .child(menu),
+        )
+        .child(footer);
+
+    if s.layout_mode == LayoutMode::Floating {
+        aside = aside
+            .radius(14.0)
+            .continuous_corners()
+            .border(1.0, Color::srgb(palette.border_subtle))
+            .shadow(
+                8.0,
+                24.0,
+                Color::srgba_u8(0, 0, 0, if palette.is_dark { 70 } else { 20 }),
+            );
+    } else {
+        aside = aside.border_sides([0.0, 1.0, 0.0, 0.0], Color::srgb(palette.border_subtle));
+    }
+    aside
+}
+
+pub fn top_header(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    avail_w: f32,
+    layout: LayoutClass,
+) -> El {
+    let mobile = layout.is_mobile();
+    let can_back = !s.pages.back_stack.is_empty();
+    let can_fwd = !s.pages.forward_stack.is_empty();
+    let show_forward = !mobile && avail_w >= 680.0;
+    let show_layout_pill = !mobile && avail_w >= 620.0;
+    let show_account_name = !mobile && avail_w >= 760.0;
+    let show_fullscreen = !mobile;
+    let mobile_left_inset = if mobile && cfg!(target_os = "macos") {
+        76.0
+    } else if mobile {
+        12.0
+    } else {
+        18.0
+    };
+    let mobile_back_w = if mobile && can_back { 34.0 } else { 0.0 };
+    let search_w = if mobile {
+        (avail_w - mobile_left_inset - 12.0 - mobile_back_w - 82.0).clamp(112.0, 320.0)
+    } else {
+        (avail_w - 360.0).clamp(140.0, 290.0)
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    let search_w = (search_w - 86.0).max(76.0);
+    let search_field = text_input(&s.search_input, TextStyle::new(13.0, 400.0))
+        .key("header-search-input")
+        .single_line()
+        .h(34.0)
+        .grow(1.0)
+        .align_y(Align::Center)
+        .color(Color::srgb(palette.text))
+        .placeholder(strings.search_placeholder, Color::srgb(palette.subtle))
+        .on_edit(|state: &mut State| {
+            // on_edit 需要返回 &mut TextEdit，安全访问 Session。
+            &mut state.as_mut().expect("session ready").search_input
+        })
+        .on_input_change(|state: &mut State, _| {
+            if let Some(s) = state {
+                s.pages.search_query = s.search_input.text.to_string();
+                if !s.pages.search_query.trim().is_empty() && s.pages.page != PageId::Search {
+                    s.pages.navigate(PageId::Search);
+                }
+            }
+        })
+        .on_submit(|state: &mut State, _| {
+            if let Some(s) = state {
+                let q = s.search_input.text.trim().to_string();
+                s.pages.search_query = q.clone();
+                if !q.is_empty() {
+                    s.pages.search_history.retain(|h| h != &q);
+                    s.pages.search_history.insert(0, q);
+                    s.pages.search_history.truncate(8);
+                }
+                s.pages.navigate(PageId::Search);
+            }
+        });
+
+    let mut search_box = row()
+        .w(search_w)
+        .h(34.0)
+        .px(if mobile { 10.0 } else { 12.0 })
+        .gap(6.0)
+        .radius(17.0)
+        .items_center()
+        .fill(Color::srgb(palette.surface))
+        .border(1.0, Color::srgb(palette.border_subtle))
+        .child(icon_el(&icons::SEARCH, 15.0, palette.subtle))
+        .child(search_field);
+
+    if !s.search_input.text.is_empty() {
+        search_box = search_box.child(icon_btn(
+            "clear-header-search",
+            &icons::CLOSE,
+            "清空搜索",
+            22.0,
+            13.0,
+            palette.muted,
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.search_input.replace_text("");
+                    s.pages.search_query.clear();
+                }
+            },
+        ));
+    }
+
+    let mut left_group = row().gap(if mobile { 4.0 } else { 8.0 }).items_center();
+    if !mobile || can_back {
+        left_group = left_group.child(icon_btn(
+            "nav-back",
+            &icons::CHEVRON_LEFT,
+            "后退",
+            if mobile { 30.0 } else { 32.0 },
+            16.0,
+            if can_back {
+                palette.text
+            } else {
+                palette.subtle
+            },
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.go_back();
+                }
+            },
+        ));
+    }
+    if show_forward {
+        left_group = left_group.child(icon_btn(
+            "nav-forward",
+            &icons::CHEVRON_RIGHT,
+            "前进",
+            32.0,
+            16.0,
+            if can_fwd {
+                palette.text
+            } else {
+                palette.subtle
+            },
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.go_forward();
+                }
+            },
+        ));
+    }
+    left_group = left_group.child(search_box);
+
+    let mut right_group = row().gap(if mobile { 4.0 } else { 6.0 }).items_center();
+    #[cfg(target_arch = "wasm32")]
+    {
+        right_group = right_group.child(pill_btn(
+            "return-vue",
+            None,
+            if strings.zh {
+                "返回 Vue 版"
+            } else {
+                "Vue version"
+            },
+            30.0,
+            9.0,
+            Color::srgb(palette.surface_alt),
+            palette.accent_fg,
+            None,
+            |_: &mut State| crate::web::return_to_vue(),
+        ));
+    }
+    if show_layout_pill {
+        right_group = right_group.child(pill_btn(
+            "header-layout",
+            Some(&icons::LAYERS),
+            s.layout_mode.label(strings.zh),
+            30.0,
+            10.0,
+            Color::srgb(palette.surface),
+            palette.muted,
+            Some(Color::srgb(palette.border_subtle)),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.layout_mode = s.layout_mode.next();
+                }
+            },
+        ));
+    }
+    right_group = right_group
+        .child(
+            el().key("header-theme")
+                .role("button")
+                .label(strings.theme_toggle.to_owned())
+                .focusable(true)
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .center()
+                .hover_fill(palette.hover_bg())
+                .press_scale(0.92)
+                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .child(swap_icon(
+                    if palette.is_dark {
+                        "theme-ic-sun"
+                    } else {
+                        "theme-ic-moon"
+                    },
+                    if palette.is_dark {
+                        &icons::SUN
+                    } else {
+                        &icons::MOON
+                    },
+                    16.0,
+                    palette.muted,
+                    false,
+                ))
+                .on_press(move |state: &mut State| {
+                    if let Some(s) = state {
+                        s.theme = s.theme.toggle_from(palette.is_dark);
+                    }
+                }),
+        )
+        .child(if let Some(profile) = s.pages.user_profile() {
+            let avatar_img = s.image_for(profile.avatar_url.as_deref(), 48.0);
+            if show_account_name {
+                row()
+                    .key("header-account")
+                    .role("button")
+                    .label(profile.nickname.clone())
+                    .focusable(true)
+                    .h(32.0)
+                    .pl(4.0)
+                    .pr(10.0)
+                    .gap(7.0)
+                    .radius(16.0)
+                    .items_center()
+                    .press_scale(0.96)
+                    .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                    .fill(Color::srgb(palette.surface))
+                    .border(1.0, Color::srgb(palette.border_subtle))
+                    .hover_fill(Color::srgb(palette.surface_alt))
+                    .child(cover_art(
+                        24.0,
+                        12.0,
+                        avatar_img.as_ref(),
+                        palette.accent_fg,
+                        true,
+                    ))
+                    .child(label(&profile.nickname, 12.0, 550.0, palette.text).max_lines(1))
+                    .child(if s.pages.is_syncing {
+                        el().key("header-sync-spin")
+                            .size(14.0, 14.0)
+                            .center()
+                            .looping(LoopSpec::rotation(1.1).essential(true))
+                            .child(icon_el(&icons::REFRESH, 12.0, palette.accent_fg))
+                    } else {
+                        el()
+                    })
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.modal_kind = Some(ModalKind::Login);
+                        }
+                    })
+            } else {
+                el().key("header-account")
+                    .role("button")
+                    .label(profile.nickname.clone())
+                    .focusable(true)
+                    .size(32.0, 32.0)
+                    .radius(16.0)
+                    .center()
+                    .press_scale(0.94)
+                    .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                    .child(cover_art(
+                        26.0,
+                        13.0,
+                        avatar_img.as_ref(),
+                        palette.accent_fg,
+                        true,
+                    ))
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.modal_kind = Some(ModalKind::Login);
+                        }
+                    })
+            }
+        } else {
+            icon_btn(
+                "header-account",
+                &icons::USER,
+                "账户",
+                32.0,
+                16.0,
+                palette.muted,
+                palette.hover_bg(),
+                |state: &mut State| {
+                    if let Some(s) = state {
+                        s.modal_kind = Some(ModalKind::Login);
+                    }
+                },
+            )
+        });
+    if show_fullscreen {
+        right_group = right_group.child(icon_btn(
+            "toggle-fullscreen",
+            &icons::MAXIMIZE,
+            strings.fullscreen_enter,
+            32.0,
+            15.0,
+            palette.muted,
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.fullscreen = !s.fullscreen;
+                }
+            },
+        ));
+    }
+
+    row()
+        .w_full()
+        .h(if mobile { MOBILE_HEADER_H } else { HEADER_H })
+        .pl(mobile_left_inset)
+        .pr(if mobile { 12.0 } else { 18.0 })
+        .gap(if mobile { 6.0 } else { 10.0 })
+        .items_center()
+        .justify_between()
+        .window_drag()
+        .child(left_group)
+        .child(right_group)
+}
+
+/// 移动端底部四栏导航（首页 / 喜欢 / 曲库 / 更多），点击「更多」唤起完整侧滑菜单。
+pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, usable_w: f32) -> El {
+    let zh = strings.zh;
+    let page = s.pages.page;
+    let is_home = page == PageId::Home && !s.mobile_drawer_open;
+    let is_liked = page == PageId::Liked && !s.mobile_drawer_open;
+    let is_library = !s.mobile_drawer_open
+        && matches!(
+            page,
+            PageId::Library | PageId::Artists | PageId::Albums | PageId::Folders
+        );
+    let is_more = s.mobile_drawer_open || (!is_home && !is_liked && !is_library);
+    let tab_w = (usable_w / 4.0).max(64.0);
+
+    let tab_item = |key: &'static str,
+                    ic: &'static rune::Icon,
+                    title: &'static str,
+                    active: bool,
+                    on_press: fn(&mut State)| {
+        let fg = if active {
+            palette.accent_fg
+        } else {
+            palette.muted
+        };
+        col()
+            .key(key)
+            .role("tab")
+            .label(title.to_owned())
+            .focusable(true)
+            .w(tab_w)
+            .h(MOBILE_TAB_BAR_H)
+            .gap(3.0)
+            .items_center()
+            .justify_center()
+            .press_scale(0.94)
+            .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+            .child(icon_el(ic, 20.0, fg))
+            .child(label(title, 10.5, if active { 650.0 } else { 500.0 }, fg))
+            .on_press(on_press)
+    };
+
+    row()
+        .key("mobile-tab-bar")
+        .w(usable_w)
+        .h(MOBILE_TAB_BAR_H)
+        .items_center()
+        .justify_between()
+        .fill(Color::srgb(palette.panel))
+        .border_sides([1.0, 0.0, 0.0, 0.0], Color::srgb(palette.border_subtle))
+        .child(tab_item(
+            "tab-home",
+            &icons::HOUSE,
+            if zh { "首页" } else { "Home" },
+            is_home,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(PageId::Home);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ))
+        .child(tab_item(
+            "tab-liked",
+            &icons::HEART,
+            if zh { "喜欢" } else { "Liked" },
+            is_liked,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(PageId::Liked);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ))
+        .child(tab_item(
+            "tab-library",
+            &icons::LIBRARY,
+            if zh { "曲库" } else { "Library" },
+            is_library,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.pages.navigate(PageId::Library);
+                    s.fullscreen = false;
+                    s.mobile_drawer_open = false;
+                }
+            },
+        ))
+        .child(tab_item(
+            "tab-more",
+            &icons::MENU,
+            if zh { "更多" } else { "More" },
+            is_more,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.mobile_drawer_open = !s.mobile_drawer_open;
+                }
+            },
+        ))
+}
+
+// 所有布局都按实际轨道宽度换算预览和提交位置，切换布局时保持已播放比例。
+fn timeline(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    width: f32,
+    height: f32,
+    track: f32,
+) -> El {
+    let previous = s.bar_width.replace(width);
+    if previous > 0.0 && previous != width {
+        s.progress.set(s.progress.get() * width / previous);
+    }
+    seek_bar(
+        width,
+        height,
+        track,
+        &s.progress,
+        strings.timeline_label,
+        palette,
+        move |state: &mut State, x, phase, cancelled| {
+            let Some(s) = state else { return };
+            let ms = ((x / width).clamp(0.0, 1.0) * s.audio.duration_ms as f32).round() as u64;
+            if phase == Phase::Up || cancelled {
+                s.preview = None;
+                if !cancelled {
+                    s.audio.seek(ms);
+                }
+            } else {
+                s.preview = Some(ms);
+            }
+        },
+    )
+}
+
+fn bar_lyric(s: &Session) -> Option<String> {
+    if !s.bar_lyrics || s.audio.state != PlayerState::Playing {
+        return None;
+    }
+    s.lines
+        .get(s.line?)
+        .map(lyrics::Line::text)
+        .filter(|text| !text.is_empty())
+}
+
+/// 移动端悬浮迷你播放条（对齐旧版 `PlayerBar.vue` `isMobile` 布局：顶部细进度条 + 封面/歌名 + 喜欢/播放/下一曲/队列）。
+pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usable_w: f32) -> El {
+    let card_w = (usable_w - 16.0).max(240.0);
+    let progress_w = (usable_w - 32.0).max(160.0);
+    let progress_el = timeline(s, strings, palette, progress_w, 12.0, 3.0);
+
+    let title = s.current_title();
+    let playing = s.audio.state == PlayerState::Playing;
+    let lyric = bar_lyric(s);
+    let artist = lyric.as_deref().unwrap_or_else(|| s.current_artist());
+    let is_liked = s.current_track_liked();
+
+    let card = col()
+        .key("mobile-player-bar")
+        .w(card_w)
+        .h(MOBILE_PLAYER_BAR_H)
+        .px(8.0)
+        .radius(16.0)
+        .continuous_corners()
+        .fill(alpha(palette.panel, 0.96))
+        .border(1.0, Color::srgb(palette.border_subtle))
+        .shadow(
+            10.0,
+            26.0,
+            Color::srgba_u8(0, 0, 0, if palette.is_dark { 86 } else { 28 }),
+        )
+        .child(el().w_full().mt(-2.0).child(progress_el))
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(8.0)
+                .items_center()
+                .justify_between()
+                .child(
+                    row()
+                        .key("mobile-bar-open-full")
+                        .role("button")
+                        .label("展开全屏播放器")
+                        .focusable(true)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(10.0)
+                        .items_center()
+                        .child(cover_art(
+                            38.0,
+                            8.0,
+                            s.current_cover().as_ref(),
+                            palette.accent_fg,
+                            false,
+                        ))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(label(title, 13.0, 600.0, palette.text).max_lines(1))
+                                .child(label(artist, 11.0, 400.0, palette.muted).max_lines(1)),
+                        )
+                        .on_press(|state: &mut State| {
+                            if let Some(s) = state {
+                                s.fullscreen = true;
+                                s.mobile_drawer_open = false;
+                            }
+                        }),
+                )
+                .child(
+                    row()
+                        .gap(2.0)
+                        .items_center()
+                        .child(
+                            el().key("bar-like")
+                                .role("button")
+                                .label("喜欢")
+                                .focusable(true)
+                                .size(32.0, 32.0)
+                                .radius(16.0)
+                                .center()
+                                .press_scale(0.88)
+                                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                                .child(swap_icon(
+                                    if is_liked {
+                                        "mob-like-on"
+                                    } else {
+                                        "mob-like-off"
+                                    },
+                                    if is_liked {
+                                        &icons::HEART_FILLED
+                                    } else {
+                                        &icons::HEART
+                                    },
+                                    16.0,
+                                    if is_liked {
+                                        palette.accent_fg
+                                    } else {
+                                        palette.muted
+                                    },
+                                    is_liked,
+                                ))
+                                .on_press(|state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.toggle_current_like();
+                                    }
+                                }),
+                        )
+                        .child(
+                            el().key("play")
+                                .role("button")
+                                .label(if playing { strings.pause } else { strings.play })
+                                .focusable(true)
+                                .size(36.0, 36.0)
+                                .radius(18.0)
+                                .center()
+                                .fill(Color::srgb(palette.accent))
+                                .press_scale(0.92)
+                                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                                .child(swap_icon(
+                                    if playing {
+                                        "mob-ic-pause"
+                                    } else {
+                                        "mob-ic-play"
+                                    },
+                                    if playing {
+                                        &icons::PAUSE_FILLED
+                                    } else {
+                                        &icons::PLAY_FILLED
+                                    },
+                                    16.0,
+                                    palette.accent_ink,
+                                    false,
+                                ))
+                                .on_press(|state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.press();
+                                    }
+                                }),
+                        )
+                        .child(icon_btn(
+                            "bar-next",
+                            &icons::SKIP_FORWARD,
+                            "下一曲",
+                            32.0,
+                            16.0,
+                            palette.text,
+                            palette.hover_bg(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.next_track();
+                                }
+                            },
+                        ))
+                        .child(icon_btn(
+                            "bar-queue-toggle",
+                            &icons::LIST_MUSIC,
+                            "播放队列",
+                            32.0,
+                            16.0,
+                            if s.queue_open {
+                                palette.accent_fg
+                            } else {
+                                palette.muted
+                            },
+                            palette.hover_bg(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.queue_open = !s.queue_open;
+                                    s.mobile_drawer_open = false;
+                                }
+                            },
+                        )),
+                ),
+        );
+
+    row()
+        .key("mobile-player-wrap")
+        .w(usable_w)
+        .px(8.0)
+        .justify_center()
+        .child(card)
+}
+
+/// 底部播放条（完整支持 default / sidebar-full / floating 三种布局）。
+pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w: f32) -> El {
+    let floating = s.layout_mode == LayoutMode::Floating;
+    let bar_w = if floating {
+        (available_w - 40.0).clamp(320.0, 920.0)
+    } else {
+        available_w
+    };
+    let title = s.current_title();
+    let artist = s.current_artist();
+    let is_liked = s.current_track_liked();
+    let playing = s.audio.state == PlayerState::Playing;
+    let current_lyric = bar_lyric(s);
+    let subline = current_lyric.as_deref().unwrap_or(artist);
+
+    let progress_w = if floating {
+        (bar_w - 64.0).max(120.0)
+    } else {
+        bar_w
+    };
+    let progress_el = timeline(
+        s,
+        strings,
+        palette,
+        progress_w,
+        12.0,
+        if floating { 3.0 } else { 2.0 },
+    );
+
+    // 左侧：封面 + 歌名/歌词 + 红心 + 加入歌单（窄桌面收敛辅助按钮防挤压）
+    let show_add_pl = bar_w >= 760.0;
+    let show_eq = bar_w >= 780.0;
+    let show_time = bar_w >= 700.0;
+    let show_speed = bar_w >= 860.0;
+    let show_vol_slider = bar_w >= 920.0;
+    let side_budget = ((bar_w - 220.0) * 0.48).clamp(132.0, 320.0);
+    let left_w = side_budget;
+    let mut left = row()
+        .key("bar-left")
+        .w(left_w)
+        .gap(10.0)
+        .items_center()
+        .child(
+            el().key("bar-open-full")
+                .role("button")
+                .label("展开全屏播放器")
+                .focusable(true)
+                .hover_scale(1.04)
+                .press_scale(0.95)
+                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .child(cover_art(
+                    46.0,
+                    8.0,
+                    s.current_cover().as_ref(),
+                    palette.accent_fg,
+                    false,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.fullscreen = true;
+                    }
+                }),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label(title, 13.5, 600.0, palette.text).max_lines(1))
+                .child(label(subline, 11.5, 400.0, palette.muted).max_lines(1)),
+        )
+        .child(
+            el().key("bar-like")
+                .role("button")
+                .label("喜欢")
+                .focusable(true)
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .center()
+                .hover_fill(palette.hover_bg())
+                .press_scale(0.88)
+                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                .child(swap_icon(
+                    if is_liked {
+                        "bar-like-on"
+                    } else {
+                        "bar-like-off"
+                    },
+                    if is_liked {
+                        &icons::HEART_FILLED
+                    } else {
+                        &icons::HEART
+                    },
+                    16.0,
+                    if is_liked {
+                        palette.accent_fg
+                    } else {
+                        palette.muted
+                    },
+                    is_liked,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.toggle_current_like();
+                    }
+                }),
+        );
+    if show_add_pl {
+        left = left.child(icon_btn(
+            "bar-add-pl",
+            &icons::PLUS,
+            "加入歌单",
+            28.0,
+            15.0,
+            palette.muted,
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    let id = s.current_track_id().to_string();
+                    s.modal_kind = Some(ModalKind::AddToPlaylist { track_id: id });
+                }
+            },
+        ));
+    }
+
+    // 中间：5 键播放控制
+    let mode_icon = match s.repeat_mode {
+        RepeatMode::List => &icons::REPEAT,
+        RepeatMode::One => &icons::REPEAT_1,
+        RepeatMode::Shuffle => &icons::SHUFFLE,
+    };
+    let play_icon = if playing {
+        &icons::PAUSE_FILLED
+    } else {
+        &icons::PLAY_FILLED
+    };
+    let center = row()
+        .key("bar-center")
+        .gap(10.0)
+        .items_center()
+        .justify_center()
+        .child(
+            el().key("bar-mode")
+                .role("button")
+                .label(s.repeat_mode.label(strings.zh).to_owned())
+                .focusable(true)
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .center()
+                .hover_fill(palette.hover_bg())
+                .press_scale(0.90)
+                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .child(swap_icon(
+                    format!("bar-mode-{:?}", s.repeat_mode),
+                    mode_icon,
+                    15.0,
+                    if s.repeat_mode == RepeatMode::List {
+                        palette.muted
+                    } else {
+                        palette.accent_fg
+                    },
+                    false,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.repeat_mode = s.repeat_mode.next();
+                    }
+                }),
+        )
+        .child(icon_btn(
+            "bar-prev",
+            &icons::SKIP_BACK,
+            "上一曲",
+            34.0,
+            17.0,
+            palette.text,
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.prev_track();
+                }
+            },
+        ))
+        .child(
+            el().key("play")
+                .role("button")
+                .label(if playing { strings.pause } else { strings.play })
+                .focusable(true)
+                .size(40.0, 40.0)
+                .radius(20.0)
+                .center()
+                .fill(Color::srgb(palette.accent))
+                .hover_scale(1.05)
+                .press_scale(0.92)
+                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                .shadow(
+                    2.0,
+                    8.0,
+                    Color::srgba_u8(0, 0, 0, if palette.is_dark { 64 } else { 24 }),
+                )
+                .child(swap_icon(
+                    if playing {
+                        "bar-ic-pause"
+                    } else {
+                        "bar-ic-play"
+                    },
+                    play_icon,
+                    17.0,
+                    palette.accent_ink,
+                    false,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.press();
+                    }
+                }),
+        )
+        .child(icon_btn(
+            "bar-next",
+            &icons::SKIP_FORWARD,
+            "下一曲",
+            34.0,
+            17.0,
+            palette.text,
+            palette.hover_bg(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.next_track();
+                }
+            },
+        ))
+        .child(if show_eq {
+            icon_btn(
+                "bar-eq",
+                &icons::SLIDERS,
+                "均衡器",
+                32.0,
+                15.0,
+                if s.eq_enabled {
+                    palette.accent_fg
+                } else {
+                    palette.muted
+                },
+                palette.hover_bg(),
+                |state: &mut State| {
+                    if let Some(s) = state {
+                        s.modal_kind = Some(ModalKind::Equalizer);
+                    }
+                },
+            )
+        } else {
+            el()
+        });
+
+    // 右侧：时间戳 + 倍速 + 音量 + 队列抽屉
+    let right_w = side_budget;
+    let dur_s = s.audio.duration_ms / 1000;
+    let time_str = if s.show_remaining {
+        format!(
+            "-{} / {}",
+            timestamp(dur_s.saturating_sub(s.second)),
+            timestamp(dur_s)
+        )
+    } else {
+        format!("{} / {}", timestamp(s.second), timestamp(dur_s))
+    };
+    let vol_icon = if s.muted || s.volume <= 0.001 {
+        &icons::VOLUME_X
+    } else if s.volume < 0.5 {
+        &icons::VOLUME_1
+    } else {
+        &icons::VOLUME_2
+    };
+    let mut right = row()
+        .key("bar-right")
+        .w(right_w)
+        .gap(6.0)
+        .items_center()
+        .justify_end();
+    if show_time {
+        right = right.child(
+            el().key("bar-time-toggle")
+                .role("button")
+                .label("切换剩余时间")
+                .focusable(true)
+                .px(6.0)
+                .py(4.0)
+                .radius(6.0)
+                .hover_fill(palette.hover_bg())
+                .child(tabular_label(&time_str, 11.5, 500.0, palette.muted))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.show_remaining = !s.show_remaining;
+                    }
+                }),
+        );
+    }
+    right = right
+        .child(if show_speed {
+            el().key("bar-speed")
+                .role("button")
+                .label("倍速")
+                .focusable(true)
+                .child(badge(
+                    &format!("{:.2}x", s.playback_rate),
+                    if (s.playback_rate - 1.0).abs() > 0.01 {
+                        palette.accent_soft(0.16)
+                    } else {
+                        Color::srgb(palette.surface_alt)
+                    },
+                    if (s.playback_rate - 1.0).abs() > 0.01 {
+                        palette.accent_fg
+                    } else {
+                        palette.muted
+                    },
+                    None,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.modal_kind = Some(ModalKind::Speed);
+                    }
+                })
+        } else {
+            el()
+        })
+        .child(
+            el().key("bar-mute")
+                .role("button")
+                .label("静音")
+                .focusable(true)
+                .size(28.0, 28.0)
+                .radius(14.0)
+                .center()
+                .hover_fill(palette.hover_bg())
+                .press_scale(0.90)
+                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .child(swap_icon(
+                    if s.muted || s.volume <= 0.001 {
+                        "vol-ic-x"
+                    } else if s.volume < 0.5 {
+                        "vol-ic-1"
+                    } else {
+                        "vol-ic-2"
+                    },
+                    vol_icon,
+                    15.0,
+                    palette.muted,
+                    false,
+                ))
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.toggle_mute();
+                    }
+                }),
+        )
+        .child(if show_vol_slider {
+            volume_bar(
+                74.0,
+                if s.muted { 0.0 } else { s.volume },
+                palette,
+                |state: &mut State, v| {
+                    if let Some(s) = state {
+                        s.set_volume(v);
+                    }
+                },
+            )
+        } else {
+            el()
+        })
+        .child(icon_btn(
+            "bar-queue-toggle",
+            &icons::LIST_MUSIC,
+            "播放队列",
+            32.0,
+            16.0,
+            if s.queue_open {
+                palette.accent_fg
+            } else {
+                palette.muted
+            },
+            if s.queue_open {
+                palette.accent_soft(0.14)
+            } else {
+                palette.hover_bg()
+            },
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.queue_open = !s.queue_open;
+                }
+            },
+        ));
+
+    let inner = row()
+        .w_full()
+        .h(PLAYER_BAR_H - if floating { 14.0 } else { 8.0 })
+        .px(16.0)
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(center)
+        .child(right);
+
+    if floating {
+        col()
+            .key("player-bar-floating")
+            .w(bar_w)
+            .radius(24.0)
+            .continuous_corners()
+            .clip_rounded(24.0)
+            .fill(alpha(palette.panel, 0.94))
+            .border(1.0, Color::srgb(palette.border))
+            .shadow(
+                14.0,
+                34.0,
+                Color::srgba_u8(0, 0, 0, if palette.is_dark { 100 } else { 32 }),
+            )
+            .child(inner)
+            .child(row().w_full().justify_center().pb(4.0).child(progress_el))
+    } else {
+        col()
+            .key("player-bar-docked")
+            .w(bar_w)
+            .h(PLAYER_BAR_H)
+            .fill(Color::srgb(palette.panel))
+            .child(
+                el().key("bar-progress-wrap")
+                    .w_full()
+                    .mt(-5.0)
+                    .child(progress_el),
+            )
+            .child(inner.key("bar-inner"))
+    }
+}
+
+/// 右侧可展开播放队列抽屉。
+pub fn queue_drawer(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    height: f32,
+    drawer_w: f32,
+) -> El {
+    let mut list = col().w_full().px(10.0).py(8.0).gap(4.0);
+    if s.hub.queue.is_empty() {
+        list = list.child(el().py(40.0).center().child(label(
+            strings.empty_queue,
+            13.0,
+            400.0,
+            palette.muted,
+        )));
+    } else {
+        let cur_idx = s.hub.queue.current_index();
+        for idx in 0..s.hub.queue.len() {
+            let Some(tid) = s.hub.queue.get(idx) else {
+                continue;
+            };
+            let active = cur_idx == Some(idx);
+            let meta = s.pages.library.iter().find(|r| r.id == *tid);
+            let title = meta.map(|m| m.title.as_str()).unwrap_or(tid.as_str());
+            let artist = meta
+                .map(|m| m.artist.as_str())
+                .unwrap_or(strings.local_file);
+            let tid_owned = tid.clone();
+            list = list.child(
+                row()
+                    .key(format!("drawer-q-{idx}"))
+                    .role("button")
+                    .label(title.to_owned())
+                    .focusable(true)
+                    .w_full()
+                    .h(56.0)
+                    .px(10.0)
+                    .gap(10.0)
+                    .radius(10.0)
+                    .continuous_corners()
+                    .items_center()
+                    .fill(if active {
+                        palette.active_row_bg()
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover_fill(if active {
+                        palette.active_row_bg()
+                    } else {
+                        palette.hover_bg()
+                    })
+                    .child(if active {
+                        el().absolute(0.0, 14.0)
+                            .size(3.0, 28.0)
+                            .radius(1.5)
+                            .fill(Color::srgb(palette.accent))
+                    } else {
+                        el()
+                    })
+                    .child(cover_art(36.0, 7.0, None, palette.accent_fg, false))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                label(
+                                    title,
+                                    13.0,
+                                    if active { 600.0 } else { 500.0 },
+                                    if active {
+                                        palette.accent_fg
+                                    } else {
+                                        palette.text
+                                    },
+                                )
+                                .max_lines(1),
+                            )
+                            .child(label(artist, 11.5, 400.0, palette.muted).max_lines(1)),
+                    )
+                    .on_press(move |state: &mut State| {
+                        if let Some(s) = state {
+                            s.play_track_id(&tid_owned);
+                        }
+                    }),
+            );
+        }
+    }
+
+    col()
+        .w(drawer_w)
+        .h(height)
+        .fill(Color::srgb(palette.panel))
+        .border_sides([0.0, 0.0, 0.0, 1.0], Color::srgb(palette.border_subtle))
+        .shadow(
+            -8.0,
+            24.0,
+            Color::srgba_u8(0, 0, 0, if palette.is_dark { 65 } else { 20 }),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .px(16.0)
+                .items_center()
+                .justify_between()
+                .border_sides([0.0, 0.0, 1.0, 0.0], Color::srgb(palette.border_subtle))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .child(label(strings.nav_queue, 15.0, 600.0, palette.text))
+                        .child(badge(
+                            &s.hub.queue.len().to_string(),
+                            Color::srgb(palette.surface_alt),
+                            palette.muted,
+                            None,
+                        )),
+                )
+                .child(icon_btn(
+                    "close-queue-drawer",
+                    &icons::CLOSE,
+                    "关闭队列",
+                    28.0,
+                    15.0,
+                    palette.muted,
+                    palette.hover_bg(),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.queue_open = false;
+                        }
+                    },
+                )),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_edge_fade(20.0)
+                .child(list),
+        )
+}
+
+/// 沉浸式全屏播放页（宽屏双栏 / 移动端与窄屏竖版单栏封面↔歌词切换）。
+pub fn full_player(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    w: f32,
+    h: f32,
+    safe: [f32; 4],
+) -> El {
+    let [safe_top, safe_right, safe_bottom, safe_left] = safe;
+    let playing = s.audio.state == PlayerState::Playing;
+    let title = s.current_title();
+    let artist = s.current_artist();
+    let album = s.current_album();
+    let is_liked = s.current_track_liked();
+    let bg_base = crate::color::background_color(s.cover_palette, s.elapsed_ms, s.motion_enabled);
+    let glow = if s.motion_enabled { 0.24 } else { 0.14 };
+    let bg_glow = alpha(s.cover_palette.accent, glow);
+    let cover_fg = crate::color::readable_accent(
+        s.cover_palette.accent,
+        crate::color::lerp_rgb(bg_base, s.cover_palette.accent, glow),
+        true,
+    );
+    // 沉浸页始终使用深色背景，队列也需要对应的文字和选中态。
+    let palette = Palette::for_mode(crate::ui::ThemeMode::Dark, true, Some(palette.accent));
+    let portrait = w - safe_left - safe_right < 820.0 || h - safe_top - safe_bottom < 500.0;
+
+    // 移动端 / 窄屏竖版沉浸播放器（对齐旧版 `FullPlayer/index.vue` 单列视图）。
+    if portrait {
+        let usable_w = (w - safe_left - safe_right).max(260.0);
+        let usable_h = (h - safe_top - safe_bottom).max(1.0);
+        let cover_side = (usable_w - 64.0)
+            .min(usable_h * 0.38)
+            .min(usable_h - 310.0)
+            .clamp(44.0, 300.0);
+        let bar_w = (usable_w - 40.0).max(220.0);
+        let dur_s = s.audio.duration_ms / 1000;
+
+        let mob_top = row()
+            .w_full()
+            .h(52.0)
+            .px(12.0)
+            .items_center()
+            .justify_between()
+            .child(icon_btn(
+                "exit-fullscreen",
+                &icons::CHEVRON_DOWN,
+                strings.fullscreen_exit,
+                38.0,
+                22.0,
+                0xf4f4f6,
+                Color::srgba_u8(255, 255, 255, 22),
+                |state: &mut State| {
+                    if let Some(s) = state {
+                        s.fullscreen = false;
+                        s.queue_open = false;
+                    }
+                },
+            ))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .px(8.0)
+                    .items_center()
+                    .child(label(title, 13.5, 600.0, 0xfafafa).max_lines(1))
+                    .child(label(artist, 11.5, 400.0, 0xd4d4dc).max_lines(1)),
+            )
+            .child(
+                row()
+                    .gap(2.0)
+                    .items_center()
+                    .child(icon_btn(
+                        "full-mobile-toggle",
+                        if s.full_mobile_lyrics {
+                            &icons::DISC_3
+                        } else {
+                            &icons::LIST
+                        },
+                        if s.full_mobile_lyrics {
+                            "显示封面"
+                        } else {
+                            "显示歌词"
+                        },
+                        36.0,
+                        18.0,
+                        0xf4f4f6,
+                        Color::srgba_u8(255, 255, 255, 22),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.queue_open = false;
+                                s.full_mobile_lyrics = !s.full_mobile_lyrics;
+                            }
+                        },
+                    ))
+                    .child(icon_btn(
+                        "full-queue-btn",
+                        &icons::LIST_MUSIC,
+                        strings.nav_queue,
+                        36.0,
+                        18.0,
+                        if s.queue_open { cover_fg } else { 0xf4f4f6 },
+                        Color::srgba_u8(255, 255, 255, 22),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.queue_open = !s.queue_open;
+                            }
+                        },
+                    )),
+            );
+
+        let body_h = (usable_h - 216.0).max(1.0);
+        let mob_body = if s.queue_open {
+            col()
+                .w(usable_w - 24.0)
+                .h(body_h)
+                .radius(18.0)
+                .continuous_corners()
+                .fill(Color::srgba_u8(0, 0, 0, 88))
+                .border(1.0, Color::srgba_u8(255, 255, 255, 22))
+                .child(queue_drawer(s, strings, palette, body_h, usable_w - 24.0))
+        } else if s.full_mobile_lyrics {
+            full_lyrics_panel(s, strings, cover_fg, usable_w - 32.0, body_h)
+        } else {
+            col()
+                .w_full()
+                .h(body_h)
+                .gap(22.0)
+                .center()
+                .child(
+                    el().key("full-cover-wrap")
+                        .scale(if playing { 1.0 } else { 0.94 })
+                        .scale_motion(motion::SETTLE)
+                        .shadow(14.0, 38.0, Color::srgba_u8(0, 0, 0, 118))
+                        .radius(22.0)
+                        .continuous_corners()
+                        .child(cover_art(
+                            cover_side,
+                            22.0,
+                            s.current_cover().as_ref(),
+                            palette.accent_fg,
+                            false,
+                        )),
+                )
+                .child(
+                    col()
+                        .w(usable_w - 48.0)
+                        .gap(6.0)
+                        .items_center()
+                        .child(label(title, 22.0, 700.0, 0xfafafa).max_lines(2))
+                        .child(
+                            label(&format!("{artist} · {album}"), 13.0, 500.0, 0xd4d4dc)
+                                .max_lines(1),
+                        ),
+                )
+        };
+
+        let mob_controls = col()
+            .w_full()
+            .px(20.0)
+            .pb(18.0)
+            .gap(12.0)
+            .center()
+            .child(
+                col()
+                    .w(bar_w)
+                    .gap(4.0)
+                    .child(timeline(
+                        s,
+                        strings,
+                        Palette {
+                            accent_fg: cover_fg,
+                            ..palette
+                        },
+                        bar_w,
+                        18.0,
+                        4.0,
+                    ))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .child(tabular_label(&timestamp(s.second), 11.5, 500.0, 0xd4d4dc))
+                            .child(tabular_label(&timestamp(dur_s), 11.5, 500.0, 0xd4d4dc)),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(16.0)
+                    .items_center()
+                    .child(
+                        el().key("full-like")
+                            .role("button")
+                            .label("喜欢")
+                            .focusable(true)
+                            .size(38.0, 38.0)
+                            .radius(19.0)
+                            .center()
+                            .press_scale(0.88)
+                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                            .child(swap_icon(
+                                if is_liked {
+                                    "full-mob-like-on"
+                                } else {
+                                    "full-mob-like-off"
+                                },
+                                if is_liked {
+                                    &icons::HEART_FILLED
+                                } else {
+                                    &icons::HEART
+                                },
+                                18.0,
+                                if is_liked { cover_fg } else { 0xe4e4e7 },
+                                is_liked,
+                            ))
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.toggle_current_like();
+                                }
+                            }),
+                    )
+                    .child(icon_btn(
+                        "full-prev",
+                        &icons::SKIP_BACK,
+                        "上一曲",
+                        42.0,
+                        22.0,
+                        0xf4f4f6,
+                        Color::srgba_u8(255, 255, 255, 22),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.prev_track();
+                            }
+                        },
+                    ))
+                    .child(
+                        el().key("play")
+                            .role("button")
+                            .label(if playing { strings.pause } else { strings.play })
+                            .focusable(true)
+                            .size(58.0, 58.0)
+                            .radius(29.0)
+                            .center()
+                            .fill(Color::srgb(0xffffff))
+                            .press_scale(0.92)
+                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                            .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
+                            .child(swap_icon(
+                                if playing {
+                                    "full-mob-pause"
+                                } else {
+                                    "full-mob-play"
+                                },
+                                if playing {
+                                    &icons::PAUSE_FILLED
+                                } else {
+                                    &icons::PLAY_FILLED
+                                },
+                                24.0,
+                                0x121216,
+                                false,
+                            ))
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.press();
+                                }
+                            }),
+                    )
+                    .child(icon_btn(
+                        "full-next",
+                        &icons::SKIP_FORWARD,
+                        "下一曲",
+                        42.0,
+                        22.0,
+                        0xf4f4f6,
+                        Color::srgba_u8(255, 255, 255, 22),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.next_track();
+                            }
+                        },
+                    ))
+                    .child(icon_btn(
+                        "toggle-motion",
+                        &icons::ACTIVITY,
+                        if s.motion_enabled {
+                            strings.motion_on
+                        } else {
+                            strings.motion_off
+                        },
+                        38.0,
+                        18.0,
+                        if s.motion_enabled { cover_fg } else { 0xd4d4dc },
+                        Color::srgba_u8(255, 255, 255, 22),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.motion_enabled = !s.motion_enabled;
+                            }
+                        },
+                    )),
+            );
+
+        return col()
+            .w(w)
+            .h(h)
+            .pt(safe_top)
+            .pr(safe_right)
+            .pb(safe_bottom)
+            .pl(safe_left)
+            .fill(Color::srgb(bg_base))
+            .radial_gradient(
+                [0.5, 0.28],
+                usable_w.max(300.0),
+                [
+                    (0.0, bg_glow),
+                    (0.55, alpha(bg_base, 0.38)),
+                    (1.0, alpha(0x09090d, 0.94)),
+                ],
+            )
+            .child(mob_top)
+            .child(el().grow(1.0).min_h(0.0).w_full().center().child(mob_body))
+            .child(mob_controls);
+    }
+
+    // 底部镜像矢量频谱（纯 Shape 实时渲染，零额外位图分配）
+    let elapsed_s = s.elapsed_ms as f32 / 1000.0;
+    let spectrum = el()
+        .absolute(0.0, h - 86.0)
+        .size(w, 86.0)
+        .opacity(if playing { 0.42 } else { 0.16 })
+        .child(rune::canvas_with(move |size, _| {
+            let mut shape = Shape::new();
+            let bars = 48usize;
+            let gap = 4.0;
+            let bar_w = ((size[0] - gap * (bars as f32 - 1.0)) / bars as f32).max(2.0);
+            let center = bars as f32 * 0.5;
+            for i in 0..bars {
+                let dist = ((i as f32 - center).abs() / center).clamp(0.0, 1.0);
+                let env = (1.0 - dist * 0.72).max(0.15);
+                let wave = if playing {
+                    let a = (elapsed_s * 3.8 + i as f32 * 0.42).sin() * 0.5 + 0.5;
+                    let b = (elapsed_s * 6.3 - i as f32 * 0.27).cos() * 0.5 + 0.5;
+                    (a * 0.65 + b * 0.35) * env
+                } else {
+                    0.18 * env
+                };
+                let bh = (6.0 + wave * (size[1] - 18.0)).min(size[1] - 4.0);
+                let x = i as f32 * (bar_w + gap);
+                shape = shape.rounded_rect(
+                    [x, size[1] - bh, bar_w, bh],
+                    bar_w * 0.45,
+                    Color::srgba_u8(255, 255, 255, 110),
+                );
+            }
+            shape
+        }));
+
+    // 顶栏
+    let top_bar = row()
+        .w_full()
+        .h(56.0)
+        .pl(if cfg!(target_os = "macos") {
+            92.0
+        } else {
+            20.0
+        })
+        .pr(20.0)
+        .items_center()
+        .justify_between()
+        .window_drag()
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(pill_btn(
+                    "toggle-motion",
+                    Some(&icons::ACTIVITY),
+                    if s.motion_enabled {
+                        strings.motion_on
+                    } else {
+                        strings.motion_off
+                    },
+                    30.0,
+                    12.0,
+                    Color::srgba_u8(255, 255, 255, 22),
+                    0xf4f4f6,
+                    Some(Color::srgba_u8(255, 255, 255, 36)),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.motion_enabled = !s.motion_enabled;
+                        }
+                    },
+                ))
+                .child(pill_btn(
+                    "toggle-cover-layout",
+                    Some(&icons::LAYOUT_GRID),
+                    if s.cover_layout == CoverLayout::Centered {
+                        "居中封面"
+                    } else {
+                        "铺满封面"
+                    },
+                    30.0,
+                    12.0,
+                    Color::srgba_u8(255, 255, 255, 20),
+                    0xf4f4f6,
+                    Some(Color::srgba_u8(255, 255, 255, 30)),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.cover_layout = s.cover_layout.toggle();
+                        }
+                    },
+                )),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(pill_btn(
+                    "full-queue-btn",
+                    Some(&icons::LIST_MUSIC),
+                    strings.nav_queue,
+                    30.0,
+                    12.0,
+                    Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
+                    0xf4f4f6,
+                    None,
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.queue_open = !s.queue_open;
+                        }
+                    },
+                ))
+                .child(pill_btn(
+                    "exit-fullscreen",
+                    Some(&icons::MINIMIZE),
+                    strings.fullscreen_exit,
+                    30.0,
+                    12.0,
+                    Color::srgba_u8(255, 255, 255, 26),
+                    0xf4f4f6,
+                    None,
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.fullscreen = false;
+                        }
+                    },
+                )),
+        );
+
+    // 左侧封面与元数据（播放时还原尺寸，暂停时轻柔微收）
+    let side = (w * 0.28).clamp(210.0, 340.0);
+    let cover_el = el()
+        .key("full-cover-wrap")
+        .scale(if playing { 1.0 } else { 0.94 })
+        .scale_motion(motion::SETTLE)
+        .shadow(16.0, 44.0, Color::srgba_u8(0, 0, 0, 118))
+        .radius(22.0)
+        .continuous_corners()
+        .child(cover_art(
+            if s.cover_layout == CoverLayout::Fullscreen {
+                (side * 1.12).min(h - 240.0)
+            } else {
+                side
+            },
+            22.0,
+            s.current_cover().as_ref(),
+            palette.accent_fg,
+            false,
+        ));
+    let meta_block = col()
+        .w(side.max(280.0))
+        .gap(8.0)
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(badge(
+                    "LOCAL",
+                    Color::srgba_u8(255, 255, 255, 28),
+                    0xf4f4f6,
+                    None,
+                ))
+                .child(badge(
+                    "WAV · PCM",
+                    alpha(s.cover_palette.accent, 0.3),
+                    0xffffff,
+                    None,
+                ))
+                .child(if s.lyric_offset_ms != 0 {
+                    badge(
+                        &format!("{:+.1}s", s.lyric_offset_ms as f32 / 1000.0),
+                        Color::srgba_u8(255, 255, 255, 24),
+                        0xf4f4f6,
+                        None,
+                    )
+                } else {
+                    el()
+                }),
+        )
+        .child(label(title, 26.0, 700.0, 0xfafafa).max_lines(2))
+        .child(label(&format!("{artist} · {album}"), 14.0, 500.0, 0xd4d4dc).max_lines(1));
+
+    let left_col = col()
+        .w((w * 0.44).max(300.0))
+        .gap(22.0)
+        .center()
+        .child(cover_el)
+        .child(meta_block);
+
+    // 右侧：队列或逐字滚动歌词
+    let right_w = (w * 0.50).clamp(320.0, 560.0);
+    let right_col = if s.queue_open {
+        col()
+            .w(right_w)
+            .h((h - 210.0).max(240.0))
+            .radius(18.0)
+            .continuous_corners()
+            .fill(Color::srgba_u8(0, 0, 0, 88))
+            .border(1.0, Color::srgba_u8(255, 255, 255, 24))
+            .child(queue_drawer(
+                s,
+                strings,
+                palette,
+                (h - 210.0).max(240.0),
+                right_w,
+            ))
+    } else {
+        full_lyrics_panel(s, strings, cover_fg, right_w, (h - 220.0).max(220.0))
+    };
+
+    // 底部控制条
+    let row_w = (w * 0.48).clamp(300.0, 560.0);
+    // 进度填充、拖动定位都使用扣除两侧时间标签后的净宽。
+    let bar_w = row_w - 96.0;
+    let dur_s = s.audio.duration_ms / 1000;
+    let bottom_bar = col()
+        .w_full()
+        .pb(24.0)
+        .px(28.0)
+        .gap(10.0)
+        .center()
+        .child(
+            row()
+                .w(row_w)
+                .gap(12.0)
+                .items_center()
+                .child(tabular_label(&timestamp(s.second), 12.0, 500.0, 0xd4d4dc))
+                .child(timeline(
+                    s,
+                    strings,
+                    Palette {
+                        accent_fg: cover_fg,
+                        ..palette
+                    },
+                    bar_w,
+                    18.0,
+                    4.0,
+                ))
+                .child(tabular_label(&timestamp(dur_s), 12.0, 500.0, 0xd4d4dc)),
+        )
+        .child(
+            row()
+                .gap(18.0)
+                .items_center()
+                .child(
+                    el().key("full-like")
+                        .role("button")
+                        .label("喜欢")
+                        .focusable(true)
+                        .size(38.0, 38.0)
+                        .radius(19.0)
+                        .center()
+                        .hover_fill(Color::srgba_u8(255, 255, 255, 26))
+                        .press_scale(0.88)
+                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                        .child(swap_icon(
+                            if is_liked {
+                                "full-like-on"
+                            } else {
+                                "full-like-off"
+                            },
+                            if is_liked {
+                                &icons::HEART_FILLED
+                            } else {
+                                &icons::HEART
+                            },
+                            18.0,
+                            if is_liked { cover_fg } else { 0xe4e4e7 },
+                            is_liked,
+                        ))
+                        .on_press(|state: &mut State| {
+                            if let Some(s) = state {
+                                s.toggle_current_like();
+                            }
+                        }),
+                )
+                .child(icon_btn(
+                    "full-prev",
+                    &icons::SKIP_BACK,
+                    "上一曲",
+                    40.0,
+                    20.0,
+                    0xf4f4f6,
+                    Color::srgba_u8(255, 255, 255, 26),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.prev_track();
+                        }
+                    },
+                ))
+                .child(
+                    el().key("play")
+                        .role("button")
+                        .label(if playing { strings.pause } else { strings.play })
+                        .focusable(true)
+                        .size(54.0, 54.0)
+                        .radius(27.0)
+                        .center()
+                        .fill(Color::srgb(0xffffff))
+                        .hover_scale(1.05)
+                        .press_scale(0.92)
+                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                        .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
+                        .child(swap_icon(
+                            if playing {
+                                "full-ic-pause"
+                            } else {
+                                "full-ic-play"
+                            },
+                            if playing {
+                                &icons::PAUSE_FILLED
+                            } else {
+                                &icons::PLAY_FILLED
+                            },
+                            22.0,
+                            0x121216,
+                            false,
+                        ))
+                        .on_press(|state: &mut State| {
+                            if let Some(s) = state {
+                                s.press();
+                            }
+                        }),
+                )
+                .child(icon_btn(
+                    "full-next",
+                    &icons::SKIP_FORWARD,
+                    "下一曲",
+                    40.0,
+                    20.0,
+                    0xf4f4f6,
+                    Color::srgba_u8(255, 255, 255, 26),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.next_track();
+                        }
+                    },
+                ))
+                .child(icon_btn(
+                    "full-info",
+                    &icons::INFO,
+                    "曲目详情",
+                    38.0,
+                    18.0,
+                    0xe4e4e7,
+                    Color::srgba_u8(255, 255, 255, 26),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.modal_kind = Some(ModalKind::TrackInfo);
+                        }
+                    },
+                )),
+        );
+
+    col()
+        .w(w)
+        .h(h)
+        .fill(Color::srgb(bg_base))
+        .radial_gradient(
+            [0.28, 0.36],
+            (w * 0.65).max(300.0),
+            [
+                (0.0, bg_glow),
+                (0.55, alpha(bg_base, 0.35)),
+                (1.0, alpha(0x09090d, 0.92)),
+            ],
+        )
+        .pt(safe_top)
+        .pr(safe_right)
+        .pb(safe_bottom)
+        .pl(safe_left)
+        .child(spectrum)
+        .child(top_bar)
+        .child(
+            row()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .px(32.0)
+                .gap(32.0)
+                .items_center()
+                .justify_center()
+                .child(left_col)
+                .child(right_col),
+        )
+        .child(bottom_bar)
+}
+
+fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, height: f32) -> El {
+    let actions = row()
+        .gap(6.0)
+        .items_center()
+        .child(pill_btn(
+            "lyric-offset-minus",
+            None,
+            "-0.5s",
+            26.0,
+            10.0,
+            Color::srgba_u8(255, 255, 255, 18),
+            0xe4e4e7,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.set_lyric_offset(s.lyric_offset_ms - 500);
+                }
+            },
+        ))
+        .child(pill_btn(
+            "lyric-offset-reset",
+            None,
+            &format!("{:+.1}s", s.lyric_offset_ms as f32 / 1000.0),
+            26.0,
+            10.0,
+            Color::srgba_u8(255, 255, 255, 14),
+            0xc4c4ce,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.set_lyric_offset(0);
+                }
+            },
+        ))
+        .child(pill_btn(
+            "lyric-offset-plus",
+            None,
+            "+0.5s",
+            26.0,
+            10.0,
+            Color::srgba_u8(255, 255, 255, 18),
+            0xe4e4e7,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.set_lyric_offset(s.lyric_offset_ms + 500);
+                }
+            },
+        ));
+
+    if s.lines.is_empty() {
+        return col()
+            .w(width)
+            .h(height)
+            .center()
+            .gap(12.0)
+            .child(icon_el(&icons::MUSIC, 34.0, 0x8e8e98))
+            .child(label(strings.no_lyrics, 20.0, 600.0, 0xd4d4dc))
+            .child(actions);
+    }
+
+    let cur = s.line.unwrap_or(0);
+    let start = cur.saturating_sub(2);
+    let end = (cur + 4).min(s.lines.len());
+    let mut stack = col().w(width - 24.0).gap(18.0);
+    for idx in start..end {
+        let line = &s.lines[idx];
+        let text_val = line.text();
+        if idx == cur && s.line.is_some() {
+            let ink = label(&text_val, 34.0, 700.0, cover_fg)
+                .w(width - 24.0)
+                .absolute(0.0, 0.0);
+            let mask = el()
+                .absolute(0.0, 0.0)
+                .h(48.0)
+                .live_width(&s.fill)
+                .clip_x()
+                .child(ink);
+            let mut active_block = col().w_full().gap(6.0).child(
+                el().size(width - 24.0, 48.0)
+                    .child(label_color(
+                        &text_val,
+                        34.0,
+                        700.0,
+                        Color::srgba_u8(255, 255, 255, 195),
+                    ))
+                    .child(mask),
+            );
+            if s.show_translation && !line.translated_lyric.is_empty() {
+                active_block = active_block.child(label_color(
+                    &line.translated_lyric,
+                    16.0,
+                    400.0,
+                    Color::srgba_u8(230, 230, 236, 175),
+                ));
+            }
+            stack = stack.child(
+                active_block
+                    .key(format!("lyric-line-{idx}"))
+                    .scale(1.0)
+                    .scale_motion(motion::SETTLE)
+                    .opacity_motion(Curve::tween(0.22, Easing::EASE_OUT))
+                    .transition(Transition::offset(0.0, 10.0).combined(Transition::opacity()))
+                    .transition_motion(
+                        Curve::tween(0.20, Easing::EASE_OUT),
+                        Curve::tween(0.14, Easing::EASE_IN),
+                    ),
+            );
+        } else {
+            let dist = idx.abs_diff(cur) as f32;
+            let op = (0.82 - dist * 0.06).clamp(0.66, 0.76);
+            stack = stack.child(
+                col()
+                    .key(format!("lyric-line-{idx}"))
+                    .w_full()
+                    .gap(3.0)
+                    .scale(0.97)
+                    .scale_motion(motion::SETTLE)
+                    .opacity(op)
+                    .opacity_motion(Curve::tween(0.22, Easing::EASE_OUT))
+                    .child(label(&text_val, 22.0, 600.0, 0xf4f4f6).max_lines(2))
+                    .child(if s.show_translation && !line.translated_lyric.is_empty() {
+                        label(&line.translated_lyric, 13.0, 400.0, 0xd4d4dc).max_lines(1)
+                    } else {
+                        el()
+                    }),
+            );
+        }
+    }
+
+    col()
+        .w(width)
+        .h(height)
+        .justify_between()
+        .child(el().grow(1.0).min_h(0.0).w_full().center().child(stack))
+        .child(row().w_full().justify_end().child(actions))
+}

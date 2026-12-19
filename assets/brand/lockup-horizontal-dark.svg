@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 256" fill="none">
+  <title>Rplayer Horizontal Lockup Dark</title>
+  <g transform="translate(10, 4) translate(128, 126) scale(0.965) translate(-128, -126)">
+    <path d="M 43 62.45 A 6 6 0 0 1 47.26 56.71 L 91.26 43.35 A 6 6 0 0 1 99 49.09 L 99 188.55 A 6 6 0 0 1 94.74 194.29 L 50.74 207.65 A 6 6 0 0 1 43 201.91 Z" fill="#F0EDE6" />
+    <path d="M 112 51 Q 112 45, 117.97 44.44 Q 138.5 42.5, 159.17 47.57 Q 165 49, 164.17 54.94 L 145.83 187.06 Q 145 193, 139.11 191.86 Q 128.5 189.8, 117.89 191.86 Q 112 193, 112 187 Z" fill="#729BD1" />
+    <path d="M 175.01 71.44 A 7 7 0 0 1 188.05 68.99 L 219.77 125.73 A 7 7 0 0 1 218.61 134.1 L 172.63 180.05 A 7 7 0 0 1 160.75 174.13 Z" fill="#F0EDE6" />
+  </g>
+  <g transform="translate(272, 0)">
+    <path d="M 0 72 L 42 72 A 33 33 0 0 1 52.8 136.2 L 77 184 L 54.5 184 L 32.5 138 L 20 138 L 20 184 L 0 184 Z M 20 89.5 L 42 89.5 A 15.5 15.5 0 0 1 42 120.5 L 20 120.5 Z" fill="#F0EDE6" fill-rule="evenodd" clip-rule="evenodd" />
+    <path d="M 92 100 L 110 100 L 110 104.5 A 39 44.5 0 1 1 110 179.5 L 110 216 L 92 216 Z M 110 142 A 21 28.5 0 1 0 152 142 A 21 28.5 0 1 0 110 142 Z" fill="#F0EDE6" fill-rule="evenodd" clip-rule="evenodd" />
+    <path d="M 187 68 L 205 68 L 205 184 L 187 184 Z" fill="#F0EDE6" />
+    <path d="M 281 100 L 299 100 L 299 184 L 281 184 L 281 179.5 A 39 44.5 0 1 1 281 104.5 Z M 281 142 A 21 28.5 0 1 0 239 142 A 21 28.5 0 1 0 281 142 Z" fill="#F0EDE6" fill-rule="evenodd" clip-rule="evenodd" />
+    <path d="M 311 100 L 330 100 L 350 161 L 370 100 L 389 100 L 351 216 L 332 216 L 340.5 190 Z" fill="#F0EDE6" />
+    <path d="M 477.5 149 L 416.67 149 A 22 28.5 0 0 0 455.8 158.75 L 470.36 168.16 A 40 44.5 0 1 1 477.5 149 Z M 416.67 135 A 22 28.5 0 0 1 459.33 135 Z" fill="#F0EDE6" fill-rule="evenodd" clip-rule="evenodd" />
+    <path d="M 495 100 L 513 100 L 513 114 C 518.5 103.5, 527.5 98, 540 98 L 546 98 L 546 115.5 L 538.5 115.5 C 522.5 115.5, 513 123, 513 138 L 513 184 L 495 184 Z" fill="#F0EDE6" />
+  </g>
+</svg>

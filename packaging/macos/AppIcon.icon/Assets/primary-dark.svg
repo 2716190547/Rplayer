@@ -1,0 +1,7 @@
+<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>Rplayer primary</title>
+  <g transform="translate(128, 128) scale(0.8181818181818182) translate(-128, -128) translate(128, 126) scale(0.965) translate(-128, -126)">
+    <path d="M 43 62.45 A 6 6 0 0 1 47.26 56.71 L 91.26 43.35 A 6 6 0 0 1 99 49.09 L 99 188.55 A 6 6 0 0 1 94.74 194.29 L 50.74 207.65 A 6 6 0 0 1 43 201.91 Z" fill="#F0EDE6" />
+    <path d="M 175.01 71.44 A 7 7 0 0 1 188.05 68.99 L 219.77 125.73 A 7 7 0 0 1 218.61 134.1 L 172.63 180.05 A 7 7 0 0 1 160.75 174.13 Z" fill="#F0EDE6" />
+  </g>
+</svg>

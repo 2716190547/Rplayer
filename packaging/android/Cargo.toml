@@ -1,0 +1,12 @@
+[package]
+name = "rplayer-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+rune.workspace = true
+splayer = { path = "../../apps/splayer" }

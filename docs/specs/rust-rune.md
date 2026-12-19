@@ -1,6 +1,6 @@
 # SPlayer 的 Rust + Rune 全平台迁移规划
 
-**状态**　规划稿，2026-12-18。现有实现基线为 `91366f8`。此次仅整理仓库和确定验证计划，尚未引入 Rune。
+**状态**　2026-12-19 已接入 macOS 和 Web 原型、iOS 编译验证与部分共享播放规则。下文保留最初规划和基线，实际进度与阻塞项见[阶段任务表](rust-rune-tasks.md)。
 
 **首个里程碑**　在本机 macOS 上，用现有 Rust 1.100.0 和 Xcode 跑通一首本地歌曲的播放、暂停、拖动和逐字歌词。随后让同一套界面和播放逻辑在 Windows、Linux、iOS、Android、Web 上运行相同样例。每个平台单独验收，原有 Tauri 和 Vue Web 客户端继续可用。
 
@@ -45,7 +45,7 @@ Offline Package 区分元数据、一次播放所需的资源及可持久化的�
 
 ## 3. 目标架构与依赖方向
 
-第一个真实 Rust 模块落地时再创建根 Cargo workspace。先设两个成员，业务按模块组织，
+根 Cargo workspace 已有两个成员，业务按模块组织，
 仅在需要隔离平台依赖或出现第二个独立调用方时拆新 crate。
 
 ```text
@@ -83,7 +83,8 @@ src/ + windows/ + functions/   现有客户端和 Web 服务，按平台逐步�
 本机已安装 Rust `1.100.0-aarch64-apple-darwin`，默认 stable 为 1.100.1。使用
 `cargo +1.100.0` 或仅对单条命令设置 `RUSTUP_TOOLCHAIN=1.100.0`。复用 Xcode 27.3
 （27C47）及 macOS、iOS、Simulator 27.3 SDK，保持全局 rustup 和 Xcode 选择不变。
-当前 1.100.0 只安装了 macOS ARM64 target，`simctl` 未列出已安装的模拟器运行时。按目标补齐即可。
+1.100.0 已安装 macOS ARM64、wasm32、iOS ARM64 真机与模拟器 target。
+`simctl` 未列出已安装的模拟器运行时。
 
 候选上游版本为 [anomalyco/rune 的固定提交](https://github.com/anomalyco/rune/tree/4434ae9f6e82bdee833be66cec7bae3db52e33b3)。
 其 [开发工具链](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/rust-toolchain.toml)
@@ -106,7 +107,7 @@ Rune 仍是预发布版本，首次通过后将完整 Git revision 和 Cargo.loc
 ## 5. 六端验证矩阵
 
 先让六端运行同一段有使用许可的短音频、逐字歌词和两首队列，记录每端的构建、出声、拖动、切歌和恢复结果。
-只编译通过的目标标记为“已编译”，实际运行通过才进入该平台试用。下表均为待验证项。
+只编译通过的目标标记为“已编译”，实际运行通过才进入该平台试用。下表列出各端的验证目标。
 
 | 平台 | 构建起点与复用项 | 主要验收项与失败处理 |
 | --- | --- | --- |
@@ -180,9 +181,9 @@ Rune 仍是预发布版本，首次通过后将完整 Git revision 和 Cargo.loc
 | 歌词语言和时钟 | 5 项语言测试通过，时钟插值、暂停、拖动冻结和上界抽查通过 | Node 环境，未运行整套 Vitest |
 | Rust 1.100.0、Xcode 27.3 | `cargo check --locked` 和库测试通过，CUE 1 项通过 | 在无预存 schema 的隔离副本构建，macOS 生成的 4 个文件与原件逐字节一致 |
 
-未跑 Rune 程序、Windows 或 Linux 构建、移动真机、浏览器端到端测试和性能基准。P0 的媒体与性能基线仍待采集。
+规划时未跑 Rune 程序、Windows 或 Linux 构建、移动真机、浏览器端到端测试和性能基准。后续采样与限制见[阶段任务表](rust-rune-tasks.md)。
 
-## 8. 本轮范围
+## 8. 初始规划范围（2026-12-18）
 
 本轮清理已失效的 Electron 构建入口、旧根 workspace 和重复说明，保留现有客户端、测试样例、
 [历史规划](../history/NEXT_COMPATIBILITY_ROADMAP_PRD.md)和[交接记录](../history/交接文档.md)。

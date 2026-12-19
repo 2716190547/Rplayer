@@ -1,0 +1,2254 @@
+pub mod account_sync;
+mod audio;
+mod brand;
+pub mod color;
+pub mod desktop;
+pub mod icons;
+mod lyrics;
+pub mod pages;
+mod settings;
+pub mod tray;
+pub mod ui;
+mod views_pages;
+mod views_shell;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+use account_sync::{AccountCmd, AccountEvent, AccountHandle, LikeChange};
+use audio::Audio;
+use color::{AccentPreset, CoverPalette};
+use desktop::{ControlCommand, DesktopHub, SurfaceId};
+use pages::{
+    CatalogRow, CloseBehavior, CoverLayout, EqPreset, LayoutMode, LikedTab, ModalKind, PageId,
+    PageState, RepeatMode, SubAlbumCard, SubArtistCard, catalog_row_from_online,
+    default_local_catalog, sample_catalog,
+};
+use rune::{
+    AppSpec, CloseResponse, Color, Curve, Cx, Easing, El, Image, ImageCache, Live, PlayerState,
+    QuitReason, QuitResponse, TextEdit, Transition, Tx, Waker, col, el, row,
+};
+use splayer_core::netease::{OnlineTrack, SessionState};
+use std::{
+    cell::Cell,
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+    time::Duration,
+};
+use tray::{TrayCommand, TrayController, TraySnapshot};
+use ui::{LayoutClass, Locale, Palette, Strings, ThemeMode};
+use views_pages::{page_content, render_modal};
+use views_shell::{
+    MOBILE_HEADER_H, MOBILE_PLAYER_BAR_H, MOBILE_TAB_BAR_H, PLAYER_BAR_H, QUEUE_DRAWER_W,
+    SIDEBAR_COLLAPSED_W, SIDEBAR_EXPANDED_W, full_player, mobile_player_bar, mobile_tab_bar,
+    player_bar, queue_drawer, sidebar, top_header,
+};
+
+const WIDTH: f32 = 532.0;
+const FONT: f32 = 34.0;
+
+pub struct Session {
+    #[cfg(target_arch = "wasm32")]
+    pending_cache: Option<PathBuf>,
+    path: PathBuf,
+    wake: Waker,
+    pub audio: Audio,
+    cover: Option<Image>,
+    lines: Vec<lyrics::Line>,
+    pub line: Option<usize>,
+    fill: Live<f32>,
+    progress: Live<f32>,
+    bar_width: Cell<f32>,
+    preview: Option<u64>,
+    second: u64,
+    elapsed_ms: u64,
+    visible: bool,
+    pub theme: ThemeMode,
+    pub locale: Locale,
+    pub accent_preset: AccentPreset,
+    pub layout_mode: LayoutMode,
+    pub repeat_mode: RepeatMode,
+    pub cover_layout: CoverLayout,
+    pub sidebar_collapsed: bool,
+    pub mobile_drawer_open: bool,
+    pub full_mobile_lyrics: bool,
+    pub queue_open: bool,
+    pub volume: f32,
+    pub muted: bool,
+    pub playback_rate: f32,
+    pub show_remaining: bool,
+    pub eq_enabled: bool,
+    pub eq_preset: EqPreset,
+    pub sleep_timer_min: Option<u32>,
+    pub lyric_offset_ms: i64,
+    pub shortcuts: bool,
+    pub show_translation: bool,
+    pub bar_lyrics: bool,
+    pub save_translation: bool,
+    pub online_covers: bool,
+    pub record_history: bool,
+    lyric_import: rune::Latest<Result<Vec<lyrics::Line>, String>>,
+    lyric_export: rune::Latest<Result<(), String>>,
+    original_lyrics: Option<Vec<lyrics::Line>>,
+    pub motion_enabled: bool,
+    pub fullscreen: bool,
+    pub close_behavior: CloseBehavior,
+    pub close_remember: bool,
+    pub onboarding_completed: bool,
+    pub background_mode: bool,
+    pub tray: Option<TrayController>,
+    pub modal: Option<(String, String)>,
+    pub modal_kind: Option<ModalKind>,
+    pub search_input: TextEdit,
+    pub new_playlist_input: TextEdit,
+    pub cookie_input: TextEdit,
+    pub cover_palette: CoverPalette,
+    pub pages: PageState,
+    pub hub: DesktopHub,
+    pub account: Option<AccountHandle>,
+    pub active_online_track: Option<CatalogRow>,
+    pending_likes: VecDeque<LikeChange>,
+    pub pending_online_play_id: Option<String>,
+    img_cache: ImageCache,
+    visible_covers: HashSet<String>,
+}
+
+pub type State = Option<Session>;
+
+fn setup(state: &mut State, wake: Waker) {
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let path = PathBuf::from("low.wav");
+    #[cfg(target_os = "ios")]
+    let path = std::env::current_exe()
+        .expect("无法定位 iOS 应用包")
+        .with_file_name("low.wav");
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    let path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            // macOS .app 安装包把默认样本放在 Contents/Resources/ 下，优先读取包内资源。
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(bundled) = exe
+                    .parent()
+                    .and_then(|dir| dir.parent())
+                    .map(|contents| contents.join("Resources/low.wav"))
+                    .filter(|p| p.is_file())
+                {
+                    return bundled;
+                }
+            }
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/p0-01/low.wav")
+        });
+    let mut session = Session::open(path, wake);
+    settings::load_preferences(&mut session);
+    session.start_tray();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    session.start_account_sync();
+    *state = Some(session);
+}
+
+fn palette_for_path(path: &std::path::Path) -> CoverPalette {
+    if path.file_name().is_some_and(|n| n == "high.wav") {
+        CoverPalette {
+            accent: 0xf97316,
+            bg_primary: 0x1e1310,
+            bg_secondary: 0x382018,
+        }
+    } else if path.file_name().is_some_and(|n| n == "album.wav") {
+        CoverPalette {
+            accent: 0x8b5cf6,
+            bg_primary: 0x151120,
+            bg_secondary: 0x281e3f,
+        }
+    } else {
+        CoverPalette::default()
+    }
+}
+
+impl Session {
+    fn local_media(
+        path: &std::path::Path,
+        wake: &Waker,
+        img_cache: &ImageCache,
+    ) -> (Audio, Option<Image>, Vec<lyrics::Line>) {
+        #[cfg(target_os = "android")]
+        {
+            // 两首离线样本直接从 APK 内存流播放，无需共享存储权限。
+            let (audio, cover, lines): (&[u8], &[u8], &[u8]) = match path.to_str() {
+                Some("high.wav") => (
+                    include_bytes!("../../../fixtures/p0-01/high.wav"),
+                    include_bytes!("../../../fixtures/p0-01/high.png"),
+                    include_bytes!("../../../fixtures/p0-01/high.json"),
+                ),
+                _ => (
+                    include_bytes!("../../../fixtures/p0-01/low.wav"),
+                    include_bytes!("../../../fixtures/p0-01/low.png"),
+                    include_bytes!("../../../fixtures/p0-01/low.json"),
+                ),
+            };
+            let stream = rune::MediaStream::from_bytes(audio.into(), "audio/wav", "wav");
+            (
+                Audio::open(rune::MediaSource::Stream(stream), wake.clone()),
+                Some(img_cache.load(cover.to_vec())),
+                serde_json::from_slice(lines).unwrap_or_default(),
+            )
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            let cover = path.with_extension("png");
+            (
+                Audio::open(path, wake.clone()),
+                cover
+                    .is_file()
+                    .then(|| img_cache.file_scaled(cover, 512.0, 2.0)),
+                lyrics::load(path),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let name = path.to_string_lossy();
+            (
+                Audio::open(rune::MediaSource::Url(web::audio_url(&name)), wake.clone()),
+                Some(img_cache.load(web::cover_bytes(&name))),
+                serde_json::from_str(&web::lyrics_json(&name)).unwrap_or_default(),
+            )
+        }
+    }
+
+    pub fn open(path: PathBuf, wake: Waker) -> Self {
+        let img_cache = ImageCache::new(wake.clone());
+        let (audio, cover, lines) = Self::local_media(&path, &wake, &img_cache);
+        let pages = PageState::new(default_local_catalog(&path));
+        let mut hub = DesktopHub::new(pages.library.iter().map(|r| r.id.clone()).collect());
+        hub.subscribe(SurfaceId::Main, true);
+        hub.subscribe(SurfaceId::Tray, false);
+        hub.subscribe(SurfaceId::GlobalHotkey, false);
+        let cover_palette = palette_for_path(&path);
+        Self {
+            audio,
+            cover,
+            lines,
+            #[cfg(target_arch = "wasm32")]
+            pending_cache: Some(path.clone()),
+            path,
+            lyric_import: rune::Latest::new(wake.clone()),
+            lyric_export: rune::Latest::new(wake.clone()),
+            wake,
+            line: None,
+            preview: None,
+            second: 0,
+            elapsed_ms: 0,
+            visible: false,
+            fill: Live::new(0.0),
+            progress: Live::new(0.0),
+            bar_width: Cell::new(WIDTH),
+            theme: ThemeMode::System,
+            locale: Locale::ZhCn,
+            accent_preset: AccentPreset::default(),
+            layout_mode: LayoutMode::Default,
+            repeat_mode: RepeatMode::List,
+            cover_layout: CoverLayout::Centered,
+            sidebar_collapsed: false,
+            mobile_drawer_open: false,
+            full_mobile_lyrics: false,
+            queue_open: false,
+            volume: 0.25,
+            muted: false,
+            playback_rate: 1.0,
+            show_remaining: false,
+            eq_enabled: false,
+            eq_preset: EqPreset::Flat,
+            sleep_timer_min: None,
+            lyric_offset_ms: 0,
+            shortcuts: true,
+            show_translation: true,
+            bar_lyrics: true,
+            save_translation: true,
+            online_covers: true,
+            record_history: true,
+            original_lyrics: None,
+            motion_enabled: true,
+            fullscreen: false,
+            close_behavior: CloseBehavior::Ask,
+            close_remember: false,
+            onboarding_completed: false,
+            background_mode: false,
+            tray: None,
+            modal: None,
+            modal_kind: None,
+            search_input: TextEdit::new(""),
+            new_playlist_input: TextEdit::new(""),
+            cookie_input: TextEdit::new(""),
+            cover_palette,
+            pages,
+            hub,
+            account: None,
+            active_online_track: None,
+            pending_likes: VecDeque::new(),
+            pending_online_play_id: None,
+            img_cache,
+            visible_covers: HashSet::new(),
+        }
+    }
+
+    pub fn start_tray(&mut self) {
+        if self.tray.is_some() {
+            return;
+        }
+        self.tray = TrayController::start(self.wake.clone());
+        self.sync_tray();
+    }
+
+    pub fn tray_snapshot(&self) -> TraySnapshot {
+        TraySnapshot {
+            title: self.current_title().to_string(),
+            artist: self.current_artist().to_string(),
+            playing: self.audio.state == PlayerState::Playing,
+            liked: self.current_track_liked(),
+            background_mode: self.background_mode,
+            zh: self.locale == Locale::ZhCn,
+        }
+    }
+
+    pub fn sync_tray(&mut self) {
+        if self.tray.is_none() {
+            return;
+        }
+        let snap = self.tray_snapshot();
+        if let Some(tray) = &mut self.tray {
+            tray.sync(snap);
+        }
+    }
+
+    /// 进入后台托盘轻量模式：关闭主窗口（由 Rune 释放 GPU 与交换链），保留音频与托盘。
+    pub fn enter_background_mode(&mut self, tx: &mut Tx) {
+        self.background_mode = true;
+        self.visible = false;
+        self.modal = None;
+        self.modal_kind = None;
+        self.close_remember = false;
+        self.mobile_drawer_open = false;
+        self.hub.dispatch(ControlCommand::HideMain);
+        tx.cancel_quit();
+        self.sync_tray();
+        tx.close_window();
+    }
+
+    pub fn exit_background_mode(&mut self) {
+        if !self.background_mode {
+            return;
+        }
+        self.background_mode = false;
+        self.hub.dispatch(ControlCommand::ShowMain);
+        self.sync_tray();
+    }
+
+    pub fn complete_onboarding(&mut self) {
+        self.onboarding_completed = true;
+        settings::save_preference("onboarding_completed", true.into());
+    }
+
+    pub fn set_close_behavior(&mut self, behavior: CloseBehavior) {
+        self.close_behavior = behavior;
+        settings::save_preference("close_behavior", behavior.as_str().into());
+    }
+
+    pub fn quit_app(&mut self, tx: &mut Tx) {
+        self.modal = None;
+        self.modal_kind = None;
+        self.close_remember = false;
+        self.tray = None;
+        tx.quit();
+    }
+
+    pub fn handle_tray_command(&mut self, cmd: TrayCommand) {
+        match cmd {
+            #[cfg(target_os = "windows")]
+            TrayCommand::TaskbarTheme(dark) => {
+                if let Some(tray) = &self.tray {
+                    tray.update_taskbar_icon(dark);
+                }
+            }
+            TrayCommand::ShowMain => self.exit_background_mode(),
+            TrayCommand::TogglePlay => self.press(),
+            TrayCommand::Next => self.next_track(),
+            TrayCommand::Prev => self.prev_track(),
+            TrayCommand::ToggleLike => self.toggle_current_like(),
+            TrayCommand::Quit => {
+                self.tray = None;
+            }
+        }
+    }
+
+    pub fn start_account_sync(&mut self) {
+        if self.account.is_some() {
+            return;
+        }
+        let handle = AccountHandle::start(self.wake.clone());
+        handle.send(AccountCmd::Startup);
+        self.account = Some(handle);
+    }
+
+    pub fn send_account_cmd(&self, cmd: AccountCmd) {
+        if let Some(handle) = &self.account {
+            handle.send(cmd);
+        }
+    }
+
+    fn image_for(&self, url: Option<&str>, size: f32) -> Option<Image> {
+        if self.background_mode || !self.online_covers {
+            return None;
+        }
+        let url = url.filter(|u| !u.trim().is_empty())?;
+        self.account.as_ref()?.cover(&self.img_cache, url, size)
+    }
+
+    fn current_cover(&self) -> Option<Image> {
+        match &self.active_online_track {
+            Some(track) => self.image_for(track.cover_url.as_deref(), 256.0),
+            None => self.cover.clone(),
+        }
+    }
+
+    pub fn open_playlist(&mut self, playlist_id: &str) {
+        self.pages.selected_playlist = Some(playlist_id.to_string());
+        self.pages.navigate(PageId::Collection);
+        self.fullscreen = false;
+        let need_fetch = self
+            .pages
+            .playlists
+            .iter()
+            .find(|p| p.id == playlist_id)
+            .is_some_and(|p| p.is_online && !p.tracks_loaded);
+        if need_fetch {
+            self.send_account_cmd(AccountCmd::LoadPlaylistDetail(playlist_id.to_string()));
+        }
+    }
+
+    fn load_online_likes(&mut self, ids: Vec<String>, tracks: Vec<OnlineTrack>) {
+        self.pages.online_liked_ids = ids;
+        self.pages.online_liked_tracks = tracks.into_iter().map(catalog_row_from_online).collect();
+        self.pages.sync_liked_playlist();
+        // 账号线程顺序处理命令。同步结果或失败回滚到达时，保留之后的点击。
+        for change in &self.pending_likes {
+            self.pages.apply_online_like(change);
+        }
+        self.hub.liked = self.current_track_liked();
+    }
+
+    pub fn apply_account_event(&mut self, evt: AccountEvent) {
+        match evt {
+            AccountEvent::LegacyAvailability(ok) => {
+                self.pages.legacy_import_available = ok;
+            }
+            AccountEvent::SyncStatus {
+                syncing,
+                message,
+                error,
+            } => {
+                self.pages.is_syncing = syncing;
+                self.pages.sync_status = message;
+                self.pages.sync_error = error;
+            }
+            AccountEvent::AccountHydrated(payload) => {
+                let was_logged_in = self.pages.is_logged_in();
+                if let Some(profile) = payload.profile {
+                    self.pages.session = SessionState::Active { profile };
+                }
+                if let Some(lv) = payload.level {
+                    self.pages.user_level = Some(lv);
+                }
+                if !payload.playlists.is_empty() {
+                    self.pages.merge_playlists(&payload.playlists);
+                }
+                self.load_online_likes(payload.liked_ids, payload.liked_tracks);
+                if !was_logged_in && self.pages.is_logged_in() {
+                    self.pages.liked_tab = LikedTab::Online;
+                }
+                if !payload.daily_songs.is_empty() {
+                    self.pages.daily_songs = payload
+                        .daily_songs
+                        .into_iter()
+                        .map(catalog_row_from_online)
+                        .collect();
+                }
+                self.pages.cloud_count = payload.cloud_count;
+                self.pages.cloud_size_bytes = payload.cloud_size;
+                self.pages.cloud_max_size_bytes = payload.cloud_max_size;
+                if !payload.cloud_tracks.is_empty() {
+                    self.pages.cloud_tracks = payload
+                        .cloud_tracks
+                        .into_iter()
+                        .map(catalog_row_from_online)
+                        .collect();
+                }
+                if !payload.sub_albums.is_empty() {
+                    self.pages.sub_albums =
+                        payload.sub_albums.iter().map(SubAlbumCard::from).collect();
+                }
+                if !payload.sub_artists.is_empty() {
+                    self.pages.sub_artists = payload
+                        .sub_artists
+                        .iter()
+                        .map(|a| SubArtistCard {
+                            id: a.id.clone(),
+                            name: a.name.clone(),
+                            cover_url: a.cover.clone(),
+                            album_count: a.album_count,
+                            accent: pages::accent_for_key(&a.id),
+                        })
+                        .collect();
+                }
+                if !payload.history.is_empty() {
+                    self.pages.history = payload
+                        .history
+                        .into_iter()
+                        .map(|h| catalog_row_from_online(h.track))
+                        .collect();
+                    self.pages.history_total = payload.history_total.max(self.pages.history.len());
+                }
+                if !payload.search_history.is_empty() {
+                    self.pages.search_history = payload.search_history;
+                }
+                self.pages.last_synced_at = payload.last_synced_at;
+            }
+            AccountEvent::PlaylistDetailLoaded {
+                playlist_id,
+                tracks,
+            } => {
+                let rows: Vec<_> = tracks.into_iter().map(catalog_row_from_online).collect();
+                if let Some(pl) = self
+                    .pages
+                    .playlists
+                    .iter_mut()
+                    .find(|p| p.id == playlist_id)
+                {
+                    pl.track_ids = rows.iter().map(|t| t.id.clone()).collect();
+                    pl.track_count = rows.len().max(pl.track_count);
+                    pl.tracks = rows;
+                    pl.tracks_loaded = true;
+                }
+            }
+            AccountEvent::OnlineSearchLoaded { query, tracks } => {
+                self.pages.online_search_query = query;
+                self.pages.online_search_results =
+                    tracks.into_iter().map(catalog_row_from_online).collect();
+            }
+            AccountEvent::OnlinePlayReady {
+                track_id,
+                url,
+                lines,
+            } => {
+                if self.pending_online_play_id.as_deref() != Some(track_id.as_str()) {
+                    return;
+                }
+                self.pending_online_play_id = None;
+                let audio = Audio::open(rune::MediaSource::Url(url), self.wake.clone());
+                self.replace_audio(audio, lines);
+                self.audio.toggle();
+                self.pages.sync_error = None;
+            }
+            AccountEvent::OnlinePlayFailed { track_id, reason } => {
+                if self.pending_online_play_id.as_deref() != Some(track_id.as_str()) {
+                    return;
+                }
+                self.pending_online_play_id = None;
+                self.pages.sync_status = "无法播放在线曲目".to_string();
+                self.pages.sync_error = Some(reason.clone());
+                self.modal = Some(("播放提示".to_string(), reason));
+            }
+            AccountEvent::LikeSaved => {
+                self.pending_likes.pop_front();
+            }
+            AccountEvent::LikedTracksLoaded {
+                ids,
+                tracks,
+                failed_change,
+            } => {
+                if let Some(reason) = failed_change {
+                    self.pending_likes.pop_front();
+                    let message = if reason.is_empty() {
+                        "网易云未确认本次操作，请稍后重试".to_string()
+                    } else {
+                        reason
+                    };
+                    self.pages.sync_error = Some(format!("红心同步失败：{message}"));
+                    self.modal = Some(("红心同步失败".to_string(), message));
+                }
+                self.load_online_likes(ids, tracks);
+            }
+            AccountEvent::LoggedOut => {
+                self.pages.session = SessionState::Anonymous;
+                self.pages.user_level = None;
+                self.pages.playlists.retain(|p| !p.is_online);
+                self.pages.selected_playlist = self.pages.playlists.first().map(|p| p.id.clone());
+                self.pending_likes.clear();
+                self.pages.online_liked_ids.clear();
+                self.pages.online_liked_tracks.clear();
+                self.pages.daily_songs.clear();
+                self.pages.cloud_tracks.clear();
+                self.pages.cloud_count = 0;
+                self.pages.cloud_size_bytes = 0;
+                self.pages.cloud_max_size_bytes = 0;
+                self.pages.sub_albums.clear();
+                self.pages.sub_artists.clear();
+                self.pages.online_search_results.clear();
+                self.pages.liked_tab = LikedTab::Local;
+                self.pages.is_syncing = false;
+                self.pages.sync_status = "已退出登录".to_string();
+                self.pages.sync_error = None;
+                self.pages.last_synced_at = None;
+                self.active_online_track = None;
+                self.pending_online_play_id = None;
+            }
+        }
+    }
+
+    pub fn current_track_id(&self) -> &str {
+        if let Some(t) = &self.active_online_track {
+            return t.id.as_str();
+        }
+        self.path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("low")
+    }
+
+    pub fn current_title(&self) -> &str {
+        if let Some(t) = &self.active_online_track {
+            return t.title.as_str();
+        }
+        let id = self.current_track_id();
+        self.pages
+            .library
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.title.as_str())
+            .unwrap_or_else(|| {
+                self.path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("未命名曲目")
+            })
+    }
+
+    pub fn current_artist(&self) -> &str {
+        if let Some(t) = &self.active_online_track {
+            return t.artist.as_str();
+        }
+        let id = self.current_track_id();
+        self.pages
+            .library
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.artist.as_str())
+            .unwrap_or("Rplayer 本地音频")
+    }
+
+    pub fn current_album(&self) -> &str {
+        if let Some(t) = &self.active_online_track {
+            return t.album.as_str();
+        }
+        let id = self.current_track_id();
+        self.pages
+            .library
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.album.as_str())
+            .unwrap_or("P0 离线基准辑")
+    }
+
+    pub fn current_track_liked(&self) -> bool {
+        if let Some(track) = &self.active_online_track {
+            self.pages.online_liked_ids.contains(&track.id)
+        } else {
+            self.pages
+                .liked_ids
+                .iter()
+                .any(|id| id == self.current_track_id())
+        }
+    }
+
+    pub fn toggle_current_like(&mut self) {
+        if let Some(row) = &self.active_online_track {
+            if !self.pages.is_logged_in() {
+                self.modal = Some(("喜欢歌曲".into(), "请先登录网易云账号".into()));
+                return;
+            }
+            let Some(track) = row.online_track.clone() else {
+                self.modal = Some(("喜欢歌曲".into(), "缺少在线曲目信息，请重新加载歌曲".into()));
+                return;
+            };
+            let change = LikeChange {
+                track,
+                like: !self.current_track_liked(),
+            };
+            if !self
+                .account
+                .as_ref()
+                .is_some_and(|handle| handle.send(AccountCmd::ToggleLike(change.clone())))
+            {
+                self.modal = Some((
+                    "红心同步失败".into(),
+                    "账号同步服务不可用，请重启应用".into(),
+                ));
+                return;
+            }
+            self.pages.apply_online_like(&change);
+            self.pending_likes.push_back(change);
+            self.pages.liked_tab = LikedTab::Online;
+        } else {
+            let id = self.current_track_id().to_string();
+            self.pages.toggle_like(&id);
+            self.pages.liked_tab = LikedTab::Local;
+        }
+        self.hub.dispatch(ControlCommand::ToggleLike);
+        self.hub.liked = self.current_track_liked();
+    }
+
+    pub fn set_volume(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.volume = v;
+        self.muted = v <= 0.001;
+        self.audio.set_volume(if self.muted { 0.0 } else { v });
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        self.audio
+            .set_volume(if self.muted { 0.0 } else { self.volume });
+    }
+
+    fn replace_audio(&mut self, audio: Audio, lines: Vec<lyrics::Line>) {
+        audio.set_volume(if self.muted { 0.0 } else { self.volume });
+        self.audio = audio;
+        self.lyric_import.cancel();
+        self.original_lyrics = None;
+        self.lines = lines;
+        self.line = None;
+        self.preview = None;
+        self.second = 0;
+        self.fill.set(0.0);
+        self.progress.set(0.0);
+    }
+
+    fn reload_local_media(&mut self) {
+        let (audio, cover, lines) = Self::local_media(&self.path, &self.wake, &self.img_cache);
+        self.cover = cover;
+        self.replace_audio(audio, lines);
+    }
+
+    fn request_online_audio(&mut self, track_id: String) {
+        self.pending_online_play_id = Some(track_id.clone());
+        self.lyric_import.cancel();
+        self.original_lyrics = None;
+        self.lines.clear();
+        self.line = None;
+        self.pages.sync_status = "正在获取在线音频地址…".to_string();
+        self.send_account_cmd(AccountCmd::PlayOnlineTrack { track_id });
+    }
+
+    /// 播放任意本地或网易云在线曲目。
+    pub fn play_catalog_row(&mut self, item: CatalogRow) {
+        let online = item.source == "netease";
+        let playable = item.path.as_ref().filter(|p| {
+            if cfg!(any(target_arch = "wasm32", target_os = "android")) {
+                matches!(p.to_str(), Some("low.wav" | "high.wav"))
+            } else {
+                p.is_file()
+            }
+        });
+        if !online && playable.is_none() {
+            let reason = if self.pages.demo_loaded && item.path.is_none() {
+                "万首样本仅用于浏览和排序。切回本地曲库即可播放音频。"
+            } else {
+                "找不到本地音频文件。"
+            };
+            self.modal = Some(("无法播放".into(), reason.into()));
+            return;
+        }
+        if self.record_history {
+            self.pages.record_history(item.clone());
+            self.pages.history_total = self.pages.history_total.max(self.pages.history.len());
+        }
+        if online {
+            self.cover_palette = CoverPalette {
+                accent: item.accent,
+                bg_primary: color::lerp_rgb(item.accent, 0x0a0a0e, 0.84),
+                bg_secondary: color::lerp_rgb(item.accent, 0x101018, 0.72),
+            };
+            self.request_online_audio(item.id.clone());
+            self.active_online_track = Some(item);
+            return;
+        }
+        self.active_online_track = None;
+        self.pending_online_play_id = None;
+        if let Some(target_path) = playable {
+            let queue = &mut self.hub.queue;
+            if let Some(index) = (0..queue.len()).find(|&i| queue.get(i) == Some(&item.id)) {
+                queue.select(index);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.pending_cache = Some(target_path.clone());
+            }
+            self.cover_palette = palette_for_path(target_path);
+            self.path.clone_from(target_path);
+            self.reload_local_media();
+            self.audio.toggle();
+        }
+    }
+
+    /// 切换到指定曲目（如果磁盘上存在对应音频则重新打开并播放）。
+    pub fn play_track_id(&mut self, id: &str) {
+        if let Some(item) = self.pages.library.iter().find(|r| r.id == id).cloned() {
+            self.play_catalog_row(item);
+        }
+    }
+
+    pub fn next_track(&mut self) {
+        let notice = self.hub.dispatch(ControlCommand::Next);
+        if let Some(tid) = notice.track_id {
+            self.play_track_id(&tid);
+        }
+    }
+
+    pub fn prev_track(&mut self) {
+        let notice = self.hub.dispatch(ControlCommand::Prev);
+        if let Some(tid) = notice.track_id {
+            self.play_track_id(&tid);
+        }
+    }
+
+    pub fn press(&mut self) {
+        if matches!(self.audio.state, PlayerState::Failed(_)) {
+            // 只重建出错的媒体，保留账号线程、托盘和用户队列。
+            if let Some(track) = &self.active_online_track {
+                if self.pending_online_play_id.is_none() {
+                    self.request_online_audio(track.id.clone());
+                }
+            } else {
+                self.reload_local_media();
+            }
+        } else {
+            self.audio.toggle();
+            self.hub.dispatch(ControlCommand::TogglePlay);
+            if self.record_history && self.audio.state != PlayerState::Playing {
+                let id = self.current_track_id().to_string();
+                if let Some(item) = self.pages.library.iter().find(|r| r.id == id).cloned() {
+                    self.pages.record_history(item);
+                }
+            }
+        }
+    }
+
+    fn dismiss(&mut self, tx: &mut Tx, navigate_back: bool) -> bool {
+        if self.modal.is_some() || self.modal_kind.is_some() {
+            if matches!(self.modal_kind, Some(ModalKind::CloseConfirm { .. })) {
+                tx.cancel_quit();
+            }
+            self.modal = None;
+            self.modal_kind = None;
+            self.close_remember = false;
+        } else if self.queue_open {
+            self.queue_open = false;
+        } else if self.mobile_drawer_open {
+            self.mobile_drawer_open = false;
+        } else if self.fullscreen {
+            self.fullscreen = false;
+        } else {
+            return navigate_back && self.pages.go_back();
+        }
+        true
+    }
+
+    fn shortcut(&mut self, event: &rune::KeyEvent, repeat: bool) -> bool {
+        use rune::{Key, Mods};
+        if !self.shortcuts
+            || self.modal.is_some()
+            || self.modal_kind.is_some()
+            || self.mobile_drawer_open
+        {
+            return false;
+        }
+        match (&event.key, event.mods) {
+            (Key::Left, Mods::NONE) => self.audio.seek(self.audio.media_ms().saturating_sub(5000)),
+            (Key::Right, Mods::NONE) => self.audio.seek(self.audio.media_ms().saturating_add(5000)),
+            (Key::Up, Mods::NONE) => self.set_volume(self.volume + 0.05),
+            (Key::Down, Mods::NONE) => self.set_volume(self.volume - 0.05),
+            (Key::Left, Mods::SHIFT) if !repeat => self.prev_track(),
+            (Key::Right, Mods::SHIFT) if !repeat => self.next_track(),
+            (Key::Text(key), Mods::NONE) if !repeat => match key.as_str() {
+                " " => self.press(),
+                "m" => self.toggle_mute(),
+                "q" => self.queue_open = !self.queue_open,
+                "f" => self.fullscreen = !self.fullscreen,
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn lyric_index_at(&self, ms: u64) -> Option<usize> {
+        lyrics::current(&self.lines, ms, self.lyric_offset_ms)
+    }
+
+    fn refresh(&mut self, ms: u64) -> bool {
+        let line = self.lyric_index_at(ms);
+        let second = ms / 1000;
+        let changed = self.line != line || self.second != second;
+        self.line = line;
+        self.second = second;
+        if self.fullscreen {
+            let shifted = ms.saturating_add_signed(self.lyric_offset_ms);
+            let chars = line.map_or(0.0, |i| lyrics::filled_chars(&self.lines[i], shifted));
+            self.fill.set(chars * FONT);
+        }
+        self.progress
+            .set(self.bar_width.get() * ms as f32 / self.audio.duration_ms.max(1) as f32);
+        changed
+    }
+
+    fn preset_color(&self, preset: AccentPreset, dark: bool) -> u32 {
+        let source = if let Some(track) = &self.active_online_track {
+            track.cover_url.as_ref().map(|_| track.accent)
+        } else {
+            self.cover
+                .as_ref()
+                .filter(|img| img.error().is_none())
+                .map(|_| self.cover_palette.accent)
+        };
+        preset.rgb(dark, source)
+    }
+
+    pub fn active_palette(&self, system_dark: bool) -> Palette {
+        let accent = self.preset_color(self.accent_preset, self.theme.resolve_is_dark(system_dark));
+        let mut p = Palette::for_mode(self.theme, system_dark, Some(accent));
+        if self.fullscreen && p.is_dark {
+            p.bg =
+                color::background_color(self.cover_palette, self.elapsed_ms, self.motion_enabled);
+        }
+        p
+    }
+}
+
+pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
+    let Some(s) = state else { return false };
+    let file_changed = lyrics::poll_files(s);
+    let account_events = s
+        .account
+        .as_ref()
+        .map(AccountHandle::drain)
+        .unwrap_or_default();
+    let had_account_events = !account_events.is_empty();
+    for evt in account_events {
+        s.apply_account_event(evt);
+    }
+    let tray_cmds = s
+        .tray
+        .as_ref()
+        .map(TrayController::drain)
+        .unwrap_or_default();
+    let had_tray_cmds = !tray_cmds.is_empty();
+    for cmd in tray_cmds {
+        s.handle_tray_command(cmd);
+    }
+    let now = (seconds * 1000.0) as u64;
+    let win_visible = tx.window_visible();
+    let restored = !s.visible && win_visible;
+    s.visible = win_visible;
+    if restored && s.background_mode {
+        s.exit_background_mode();
+    }
+    s.hub.set_visible(SurfaceId::Main, s.visible);
+    let changed = s.audio.sync(now, restored);
+    #[cfg(target_arch = "wasm32")]
+    web::sync_media_session(
+        &s.path.file_name().unwrap_or_default().to_string_lossy(),
+        s.audio.state == PlayerState::Playing,
+        s.audio.media_ms() as f64 / 1000.0,
+        s.audio.duration_ms as f64 / 1000.0,
+    );
+    #[cfg(target_arch = "wasm32")]
+    if s.pending_cache.is_some()
+        && s.audio.state == PlayerState::Playing
+        && !s.audio.seeking()
+        && splayer_core::cache::take_due(&mut s.pending_cache, &s.path, s.audio.media_ms())
+            .is_some()
+    {
+        web::save_samples();
+    }
+    if changed || had_account_events || had_tray_cmds || restored {
+        s.sync_tray();
+    }
+    // 后台轻量模式或窗口不可见时，彻底停止高频帧调度、歌词逐字刷新与背景呼吸动画。
+    if !s.visible || s.background_mode {
+        return file_changed || had_account_events || had_tray_cmds;
+    }
+    s.hub.push_visual_frame();
+    // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
+    let animate = s.fullscreen && s.motion_enabled && s.audio.state == PlayerState::Playing;
+    if animate {
+        s.elapsed_ms = now;
+    }
+    if animate || (s.audio.ticking() && s.preview.is_none()) {
+        tx.wake_after(Duration::ZERO);
+    }
+    let ms = s.preview.unwrap_or_else(|| s.audio.position(now));
+    let moved = s.refresh(ms);
+    // 不在此处调用 tx.instant()，避免播放轮询与用户点击同帧时打断页面/抽屉/弹窗过渡动效。
+    file_changed || had_account_events || had_tray_cmds || changed || moved || restored || animate
+}
+
+/// 移动端 / 窄视口完整响应式壳（避让 macOS 红绿灯顶栏 + 悬浮 Mini 播放条 + 底部四栏 Tab 导航 + 「更多」侧滑抽屉）。
+fn mobile_shell(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    usable_w: f32,
+    usable_h: f32,
+    safe: [f32; 4],
+    layout: LayoutClass,
+) -> El {
+    let [top, right, bottom, left] = safe;
+    let body_h =
+        (usable_h - MOBILE_HEADER_H - MOBILE_PLAYER_BAR_H - MOBILE_TAB_BAR_H - 12.0).max(1.0);
+    let mut root = el()
+        .key("shell-mobile")
+        .w_full()
+        .h_full()
+        .fill(Color::srgb(palette.bg))
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .pt(top)
+                .pr(right)
+                .pb(bottom)
+                .pl(left)
+                .child(top_header(s, strings, palette, usable_w, layout))
+                .child(
+                    el().w(usable_w)
+                        .h(body_h)
+                        .child(page_content(s, strings, palette, usable_w, layout)),
+                )
+                .child(
+                    el().w(usable_w)
+                        .pb(8.0)
+                        .pt(4.0)
+                        .child(mobile_player_bar(s, strings, palette, usable_w)),
+                )
+                .child(mobile_tab_bar(s, strings, palette, usable_w)),
+        );
+
+    if s.mobile_drawer_open {
+        let drawer_w = (usable_w * 0.80).clamp(240.0, 288.0);
+        root = root
+            .child(
+                el().key("mobile-drawer-backdrop")
+                    .role("button")
+                    .label("关闭菜单")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(Color::srgba_u8(
+                        0,
+                        0,
+                        0,
+                        if palette.is_dark { 142 } else { 88 },
+                    ))
+                    .transition(Transition::opacity())
+                    .transition_motion(
+                        Curve::tween(0.16, Easing::EASE_OUT),
+                        Curve::tween(0.12, Easing::EASE_IN),
+                    )
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.mobile_drawer_open = false;
+                        }
+                    }),
+            )
+            .child(
+                el().key("mobile-drawer-panel")
+                    .absolute(left, top)
+                    .w(drawer_w)
+                    .h(usable_h)
+                    .transition(Transition::offset(-28.0, 0.0).combined(Transition::opacity()))
+                    .transition_motion(
+                        Curve::tween(0.22, Easing::EASE_OUT),
+                        Curve::tween(0.16, Easing::EASE_IN),
+                    )
+                    .shadow(
+                        16.0,
+                        38.0,
+                        Color::srgba_u8(0, 0, 0, if palette.is_dark { 110 } else { 36 }),
+                    )
+                    .child(sidebar(
+                        s, strings, palette, usable_h, false, true, drawer_w, false,
+                    )),
+            );
+    }
+
+    if s.queue_open {
+        let drawer_w = (usable_w - 32.0).clamp(260.0, 332.0);
+        root = root
+            .child(
+                el().key("mobile-queue-backdrop")
+                    .role("button")
+                    .label("关闭队列")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(Color::srgba_u8(
+                        0,
+                        0,
+                        0,
+                        if palette.is_dark { 142 } else { 88 },
+                    ))
+                    .transition(Transition::opacity())
+                    .transition_motion(
+                        Curve::tween(0.16, Easing::EASE_OUT),
+                        Curve::tween(0.12, Easing::EASE_IN),
+                    )
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.queue_open = false;
+                        }
+                    }),
+            )
+            .child(
+                el().key("shell-queue")
+                    .absolute(left + usable_w - drawer_w, top)
+                    .w(drawer_w)
+                    .h(usable_h)
+                    .transition(Transition::offset(28.0, 0.0).combined(Transition::opacity()))
+                    .transition_motion(
+                        Curve::tween(0.22, Easing::EASE_OUT),
+                        Curve::tween(0.16, Easing::EASE_IN),
+                    )
+                    .child(queue_drawer(s, strings, palette, usable_h, drawer_w)),
+            );
+    }
+
+    root
+}
+
+fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let mut safe = cx.safe_area();
+    safe[2] = safe[2].max(cx.keyboard_inset());
+    let [top, right, bottom, left] = safe;
+    let (w, h) = cx.window_size();
+    let system_dark = cx.system_dark();
+    let usable_w = (w - left - right).max(1.0);
+    let usable_h = (h - top - bottom).max(1.0);
+    let layout = if cfg!(any(target_os = "android", target_os = "ios")) && usable_h < 500.0 {
+        LayoutClass::Compact
+    } else {
+        LayoutClass::from_viewport(usable_w)
+    };
+    let Some(s) = state else {
+        return col().w_full().h_full().fill(Color::srgb(
+            Palette::for_mode(ThemeMode::System, system_dark, None).bg,
+        ));
+    };
+
+    let palette = s.active_palette(system_dark);
+    let strings = Strings::for_locale(s.locale);
+    let hover_enter = Curve::tween(0.14, Easing::EASE_OUT);
+    let hover_exit = Curve::tween(0.18, Easing::EASE_OUT);
+
+    // 保留两个稳定的图层。上滑时底页只保留退出画面，避免播放期间持续重建隐藏的列表。
+    let mut base = el().key("base-layer").w_full().h_full();
+    if !s.fullscreen {
+        let shell = if layout.is_mobile() {
+            mobile_shell(s, &strings, palette, usable_w, usable_h, safe, layout)
+        } else {
+            el().absolute(left, top)
+                .size(usable_w, usable_h)
+                .child(desktop_shell(
+                    s, &strings, palette, usable_w, usable_h, layout,
+                ))
+        };
+        base = base.child(
+            el().key("shell-content")
+                .w_full()
+                .h_full()
+                .transition(Transition::identity().fade_last(0.01))
+                .transition_motion(rune::Anim::INSTANT, Curve::tween(0.39, Easing::EASE_IN))
+                .mount_whole()
+                .child(shell),
+        );
+    }
+    let mut root = el()
+        .key("app-root")
+        .w_full()
+        .h_full()
+        .fill(Color::srgb(palette.bg))
+        .hover_motion_within(hover_enter, hover_exit)
+        .child(base);
+    if s.fullscreen {
+        root = root.child(
+            el().key("fullscreen-overlay")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .transition(Transition::move_edge(rune::Edge::Bottom).fade_last(0.02))
+                .transition_motion(
+                    Curve::tween(0.36, Easing::EASE_OUT),
+                    Curve::tween(0.26, Easing::EASE_IN),
+                )
+                .child(full_player(s, &strings, palette, w, h, safe)),
+        );
+    }
+    if let Some(modal) = render_modal(s, &strings, palette, usable_w) {
+        root = root.child(
+            el().absolute(left, top)
+                .size(usable_w, usable_h)
+                .child(modal),
+        );
+    }
+    root
+}
+
+fn desktop_shell(
+    s: &Session,
+    strings: &Strings,
+    palette: Palette,
+    usable_w: f32,
+    usable_h: f32,
+    layout: LayoutClass,
+) -> El {
+    // 平板断点自动折叠侧栏，但不覆盖用户在桌面宽屏下的显式偏好。
+    let effective_collapsed = s.sidebar_collapsed || layout.is_tablet();
+    let side_w = if effective_collapsed {
+        SIDEBAR_COLLAPSED_W
+    } else {
+        SIDEBAR_EXPANDED_W
+    };
+    // 只有剩余内容宽度充裕时才并排停靠队列抽屉，否则改为右侧悬浮覆盖层，避免挤压正文。
+    let dock_queue = !layout.is_tablet() && (usable_w - side_w) >= 860.0;
+    let docked_drawer_w = if s.queue_open && dock_queue {
+        QUEUE_DRAWER_W
+    } else {
+        0.0
+    };
+    let overlay_queue = s.queue_open && !dock_queue;
+    let queue_panel = |height: f32| {
+        queue_drawer(s, strings, palette, height, QUEUE_DRAWER_W)
+            .key("shell-queue")
+            .transition(Transition::offset(28.0, 0.0).combined(Transition::opacity()))
+            .transition_motion(
+                Curve::tween(0.22, Easing::EASE_OUT),
+                Curve::tween(0.16, Easing::EASE_IN),
+            )
+    };
+
+    let mut shell = match s.layout_mode {
+        LayoutMode::Default => {
+            let body_h = (usable_h - PLAYER_BAR_H).max(200.0);
+            let main_w = (usable_w - side_w - docked_drawer_w).max(260.0);
+            let content_row = row()
+                .key("shell-default-body")
+                .w(usable_w)
+                .h(body_h)
+                .child(sidebar(
+                    s,
+                    strings,
+                    palette,
+                    body_h,
+                    effective_collapsed,
+                    false,
+                    side_w,
+                    layout.is_tablet(),
+                ))
+                .child(
+                    col()
+                        .key("shell-main-col")
+                        .w(main_w)
+                        .h(body_h)
+                        .child(top_header(s, strings, palette, main_w, layout))
+                        .child(page_content(s, strings, palette, main_w, layout)),
+                )
+                .child(if s.queue_open && dock_queue {
+                    queue_panel(body_h)
+                } else {
+                    el().key("shell-queue-empty")
+                });
+            col()
+                .key("shell-default")
+                .w_full()
+                .h_full()
+                .fill(Color::srgb(palette.bg))
+                .child(content_row)
+                .child(player_bar(s, strings, palette, usable_w))
+        }
+        LayoutMode::SidebarFull => {
+            let right_w = (usable_w - side_w).max(260.0);
+            let body_h = (usable_h - PLAYER_BAR_H).max(200.0);
+            let main_w = (right_w - docked_drawer_w).max(260.0);
+            row()
+                .key("shell-sidebar-full")
+                .w_full()
+                .h_full()
+                .fill(Color::srgb(palette.bg))
+                .child(sidebar(
+                    s,
+                    strings,
+                    palette,
+                    usable_h,
+                    effective_collapsed,
+                    false,
+                    side_w,
+                    layout.is_tablet(),
+                ))
+                .child(
+                    col()
+                        .key("shell-sf-right")
+                        .w(right_w)
+                        .h(usable_h)
+                        .child(
+                            row()
+                                .key("shell-sf-body")
+                                .w(right_w)
+                                .h(body_h)
+                                .child(
+                                    col()
+                                        .key("shell-main-col")
+                                        .w(main_w)
+                                        .h(body_h)
+                                        .child(top_header(s, strings, palette, main_w, layout))
+                                        .child(page_content(s, strings, palette, main_w, layout)),
+                                )
+                                .child(if s.queue_open && dock_queue {
+                                    queue_panel(body_h)
+                                } else {
+                                    el().key("shell-queue-empty")
+                                }),
+                        )
+                        .child(player_bar(s, strings, palette, right_w)),
+                )
+        }
+        LayoutMode::Floating => {
+            let side_h = (usable_h - 24.0).max(200.0);
+            let main_w = (usable_w - side_w - 24.0 - docked_drawer_w).max(260.0);
+            let dock_area_w = (usable_w - side_w - 24.0).max(260.0);
+            let root_row = row()
+                .key("shell-floating-body")
+                .w_full()
+                .h_full()
+                .pt(12.0)
+                .pr(12.0)
+                .pb(12.0)
+                .pl(12.0)
+                .gap(12.0)
+                .fill(Color::srgb(palette.bg))
+                .child(sidebar(
+                    s,
+                    strings,
+                    palette,
+                    side_h,
+                    effective_collapsed,
+                    false,
+                    side_w,
+                    layout.is_tablet(),
+                ))
+                .child(
+                    col()
+                        .key("shell-main-col")
+                        .w(main_w)
+                        .h(side_h)
+                        .child(top_header(s, strings, palette, main_w, layout))
+                        .child(page_content(s, strings, palette, main_w, layout)),
+                )
+                .child(if s.queue_open && dock_queue {
+                    queue_panel(side_h)
+                } else {
+                    el().key("shell-queue-empty")
+                });
+            el().key("shell-floating")
+                .w_full()
+                .h_full()
+                .fill(Color::srgb(palette.bg))
+                .child(root_row)
+                .child(
+                    row()
+                        .key("shell-floating-dock")
+                        .absolute(side_w + 24.0, usable_h - PLAYER_BAR_H - 18.0)
+                        .w(dock_area_w)
+                        .justify_center()
+                        .child(player_bar(s, strings, palette, dock_area_w)),
+                )
+        }
+    };
+
+    if overlay_queue {
+        let overlay_h = (usable_h - PLAYER_BAR_H).max(200.0);
+        shell = shell
+            .child(
+                el().key("overlay-queue-backdrop")
+                    .role("button")
+                    .label("关闭队列")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h(overlay_h)
+                    .fill(Color::srgba_u8(
+                        0,
+                        0,
+                        0,
+                        if palette.is_dark { 96 } else { 42 },
+                    ))
+                    .transition(Transition::opacity())
+                    .transition_motion(
+                        Curve::tween(0.16, Easing::EASE_OUT),
+                        Curve::tween(0.12, Easing::EASE_IN),
+                    )
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.queue_open = false;
+                        }
+                    }),
+            )
+            .child(
+                el().key("shell-queue-overlay")
+                    .absolute((usable_w - QUEUE_DRAWER_W).max(0.0), 0.0)
+                    .w(QUEUE_DRAWER_W)
+                    .h(overlay_h)
+                    .child(queue_panel(overlay_h)),
+            );
+    }
+
+    shell
+}
+
+pub fn load_demo_library(session: &mut Session, count: usize) {
+    session.pages.replace_library(sample_catalog(count), true);
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn set_app_handle(handle: rune::AppHandle<State>) {
+    let open_handle = handle.clone();
+    let quit_handle = handle;
+    tray::register_window_hooks(move || open_handle.open(), move || quit_handle.quit());
+}
+
+/// 拦截用户主动关闭窗口（红叉 / Cmd+W），按偏好直接动作或弹出确认框。
+pub fn on_close_request(state: &mut State, tx: &mut Tx) -> CloseResponse {
+    let Some(s) = state else {
+        return CloseResponse::Close;
+    };
+    match s.close_behavior {
+        CloseBehavior::Background => {
+            s.enter_background_mode(tx);
+            CloseResponse::Defer
+        }
+        CloseBehavior::Quit => {
+            s.quit_app(tx);
+            CloseResponse::Defer
+        }
+        CloseBehavior::Ask => {
+            s.close_remember = false;
+            s.modal_kind = Some(ModalKind::CloseConfirm { from_quit: false });
+            CloseResponse::Defer
+        }
+    }
+}
+
+/// 拦截 Cmd+Q / Dock 退出；系统关机/注销时直接放行，用户主动退出时按偏好提示是否保留后台。
+pub fn on_quit_request(state: &mut State, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
+    if reason.is_session_end() {
+        return QuitResponse::Quit;
+    }
+    let Some(s) = state else {
+        return QuitResponse::Quit;
+    };
+    match s.close_behavior {
+        CloseBehavior::Quit => QuitResponse::Quit,
+        CloseBehavior::Background => {
+            if !s.background_mode {
+                s.enter_background_mode(tx);
+            }
+            QuitResponse::Defer
+        }
+        CloseBehavior::Ask => {
+            if s.background_mode {
+                s.exit_background_mode();
+                tray::request_open_main();
+            }
+            s.close_remember = false;
+            s.modal_kind = Some(ModalKind::CloseConfirm { from_quit: true });
+            QuitResponse::Defer
+        }
+    }
+}
+
+/// 点击 Dock 图标或重新打开应用时退出轻量后台模式并交由 Rune 恢复主窗口。
+pub fn on_reopen(state: &mut State, _has_visible_windows: bool, _tx: &mut Tx) -> bool {
+    if let Some(s) = state {
+        s.exit_background_mode();
+    }
+    false
+}
+
+/// 窗口显隐切换时同步轻量模式可见性标志。
+pub fn on_visibility(state: &mut State, visible: bool, _tx: &mut Tx) {
+    if let Some(s) = state {
+        s.visible = visible;
+        s.hub.set_visible(SurfaceId::Main, visible);
+        if visible {
+            s.exit_background_mode();
+        }
+    }
+}
+
+/// 进程退出前立刻移除系统菜单栏托盘图标，避免残留。
+pub fn on_quit(state: &mut State, _tx: &mut Tx) {
+    if let Some(s) = state {
+        s.tray = None;
+    }
+}
+
+pub fn app() -> AppSpec<State> {
+    AppSpec {
+        min_size: Some((390.0, 580.0)),
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(|state, event, tx| {
+            let Some(s) = state else { return false };
+            if tx.text_focused() {
+                return false;
+            }
+            if event.key == rune::Key::Escape {
+                return s.dismiss(tx, cfg!(target_os = "android"));
+            }
+            s.shortcut(event, tx.key_repeat())
+        }),
+        ..AppSpec::new("Rplayer", (1240.0, 820.0), || None, view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::PageId;
+    use rune::{Env, Runtime};
+    use std::sync::Arc;
+
+    #[test]
+    fn playback_shortcuts_respect_focus_modifiers_and_disabled_state() {
+        use rune::{Key, KeyEvent, Mods};
+        let s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.on_key = app().on_key;
+        rt.frame(0.0);
+        let up = KeyEvent {
+            key: Key::Up,
+            mods: Mods::NONE,
+        };
+        rt.key(up.clone());
+        rt.frame(0.016);
+        assert!((rt.state.as_ref().unwrap().volume - 0.30).abs() < 0.001);
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: Mods::SHIFT,
+        });
+        rt.frame(0.016);
+        assert!((rt.state.as_ref().unwrap().volume - 0.30).abs() < 0.001);
+        rt.click("header-search-input");
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Text("m".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(0.016);
+        let s = rt.state.as_mut().unwrap();
+        assert!(!s.muted);
+        assert_eq!(s.search_input.text, "m");
+        s.shortcuts = false;
+        assert!(!s.shortcut(&up, false));
+    }
+
+    #[test]
+    fn back_unwinds_panels_before_navigation_and_then_yields_to_android() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Settings);
+        s.fullscreen = true;
+        s.queue_open = true;
+        s.modal_kind = Some(ModalKind::TrackInfo);
+        s.shortcuts = false;
+        let mut tx = Tx::default();
+        assert!(s.dismiss(&mut tx, true));
+        assert!(s.modal_kind.is_none() && s.queue_open);
+        assert!(s.dismiss(&mut tx, true));
+        assert!(!s.queue_open && s.fullscreen);
+        assert!(s.dismiss(&mut tx, true));
+        assert!(!s.fullscreen && s.pages.page == PageId::Settings);
+        assert!(!s.dismiss(&mut tx, false));
+        assert!(s.dismiss(&mut tx, true));
+        assert_eq!(s.pages.page, PageId::Home);
+        assert!(!s.dismiss(&mut tx, true));
+    }
+
+    #[test]
+    fn compact_keyboard_and_landscape_keep_controls_inside_safe_area() {
+        for (w, h, keyboard) in [(360.0, 640.0, 320.0), (854.0, 393.0, 0.0)] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.fullscreen = keyboard == 0.0;
+            let mut rt = Runtime::new(Some(s), view, (w, h), Env::new(false, 3.0));
+            rt.set_safe_area([24.0, 10.0, 22.0, 18.0]);
+            rt.set_keyboard_inset(keyboard);
+            rt.frame(0.0);
+            for key in ["timeline", "play"] {
+                let ([x, y, width, height], _) = rt.presented(key).unwrap();
+                assert!(
+                    x >= 17.9 && x + width <= w - 9.9,
+                    "{key} x={x}, width={width}"
+                );
+                assert!(
+                    y >= 23.9 && y + height <= h - keyboard.max(22.0) + 0.1,
+                    "{key} y={y}, height={height}, h={h}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_cover_reveals_player_over_visible_shell_then_releases_it() {
+        let s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.click("bar-open-full");
+        for _ in 0..7 {
+            rt.frame(0.016);
+        }
+        let ([_, y, _, _], alpha) = rt.presented("fullscreen-overlay").unwrap();
+        assert!(
+            y > 0.0 && y < 820.0 && alpha > 0.99,
+            "y={y}, opacity={alpha}"
+        );
+        assert!(rt.presented("shell-content").unwrap().1 > 0.99);
+        for _ in 0..25 {
+            rt.frame(0.016);
+        }
+        assert!(rt.presented("shell-content").is_none());
+        assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
+        rt.click("exit-fullscreen");
+        for _ in 0..20 {
+            rt.frame(0.016);
+        }
+        assert!(rt.find("bar-open-full").is_some());
+        assert!(rt.presented("fullscreen-overlay").is_none());
+    }
+
+    #[test]
+    fn settings_sections_expose_actions_on_desktop_and_mobile() {
+        use pages::SettingsTab::*;
+        for (tab, key) in [
+            (Hotkeys, "shortcuts"),
+            (Lyric, "show_translation"),
+            (ExternalLyric, "import-lyrics"),
+            (Download, "save_translation"),
+            (MediaSource, "source-library"),
+            (LocalCache, "refresh-images"),
+            (Other, "record_history"),
+        ] {
+            for w in [360.0, 1240.0] {
+                let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+                s.pages.page = PageId::Settings;
+                s.pages.settings_tab = tab;
+                let mut rt = Runtime::new(Some(s), view, (w, 820.0), Env::new(false, 2.0));
+                rt.frame(0.0);
+                let ([x, _, width, _], _) =
+                    rt.presented(key).unwrap_or_else(|| panic!("missing {key}"));
+                assert!(x >= 0.0 && x + width <= w, "{key} {x} {width} @ {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn sorted_library_click_plays_the_displayed_track_and_updates_queue() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/p0-01/low.wav");
+        let mut s = Session::open(path, Arc::new(|| {}));
+        s.muted = true;
+        s.pages.page = PageId::Library;
+        s.pages.library[1].title = "000".into();
+        s.pages.cycle_library_sort();
+        let item = s.pages.library_row(0);
+        assert_ne!(s.current_track_id(), item.id);
+        let key = format!("lib-row-{}", item.id);
+        let id = item.id.clone();
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.click(&key);
+        rt.frame(0.016);
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.current_track_id(), id);
+        assert_eq!(s.hub.queue.current(), Some(&id));
+    }
+
+    #[test]
+    fn compact_touch_seeks_inside_safe_area() {
+        use rune::TouchPhase;
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (393.0, 852.0), Env::new(true, 3.0));
+        rt.set_safe_area([59.0, 0.0, 34.0, 0.0]);
+        rt.frame(0.0);
+        let (x, y) = rt.find("timeline").unwrap();
+        let (_, play_y) = rt.find("play").unwrap();
+        assert!(y > 59.0 && play_y + 21.0 <= 852.0 - 34.0);
+        let target = x + (393.0 - 32.0) * 0.25;
+        rt.touch(1, TouchPhase::Started, x, y, 0.0);
+        rt.touch(1, TouchPhase::Moved, target, y, 0.03);
+        rt.frame(0.04);
+        assert_eq!(rt.state.as_ref().unwrap().preview, Some(15000));
+        rt.touch(1, TouchPhase::Ended, target, y, 0.05);
+        rt.frame(0.06);
+        let s = rt.state.as_ref().unwrap();
+        assert!(s.audio.seeking());
+        assert_eq!(s.preview, None);
+    }
+
+    #[test]
+    fn drag_previews_then_seeks_on_release() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(
+            Some(s),
+            view,
+            (680.0, 450.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+        let (x, y) = rt.find("timeline").unwrap();
+        let bar_w = rt.state.as_ref().unwrap().bar_width.get();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + bar_w * 0.25, y);
+        rt.frame(0.016);
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.preview, Some(15000));
+        assert!(!s.audio.seeking());
+        rt.pointer_up(x + bar_w * 0.25, y);
+        rt.frame(0.016);
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.preview, None);
+        assert!(s.audio.seeking());
+    }
+
+    #[test]
+    fn virtual_library_can_scroll_to_the_last_track_and_back() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.page = PageId::Library;
+        load_demo_library(&mut s, 10_000);
+        let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("lib-row-t-00000").is_some());
+        assert!(rt.find("lib-row-t-09999").is_none());
+        rt.update(|_, tx| tx.scroll_into_view("lib-row-t-09999"));
+        for _ in 0..16 {
+            rt.frame(0.05);
+        }
+        assert!(rt.find("lib-row-t-09999").is_some());
+        assert!(rt.find("lib-row-t-00000").is_none());
+        assert!(rt.scroll_max_f64("page-scroll").unwrap().1 > 500_000.0);
+        rt.update(|_, tx| tx.scroll_into_view("lib-row-t-00000"));
+        for _ in 0..16 {
+            rt.frame(0.05);
+        }
+        assert!(rt.find("lib-row-t-00000").is_some());
+    }
+
+    #[test]
+    fn settings_theme_locale_motion_modal_and_ten_thousand_library() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        load_demo_library(&mut s, 10_000);
+        s.modal = Some(("提示".to_string(), "测试弹窗".to_string()));
+        let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+
+        // 关闭弹窗
+        let (cx, cy) = rt.find("modal-close").unwrap();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().modal.is_none());
+
+        // 切至曲库页（万首仅渲染可视窗口切片）
+        let (lx, ly) = rt.find("nav-library").unwrap();
+        rt.pointer_down(lx, ly);
+        rt.pointer_up(lx, ly);
+        rt.frame(0.016);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Library);
+        assert!(rt.find("lib-row-t-00000").is_some());
+        assert!(rt.find("lib-row-t-09999").is_none());
+
+        // 切至设置页并切换主题、语言与动效开关
+        let (sx, sy) = rt.find("nav-settings").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        for key in ["theme-light", "toggle-locale", "toggle-motion"] {
+            let (bx, by) = rt.find(key).unwrap();
+            rt.pointer_down(bx, by);
+            rt.pointer_up(bx, by);
+            rt.frame(0.016);
+        }
+        let st = rt.state.as_ref().unwrap();
+        assert_eq!(st.theme, ThemeMode::Light);
+        assert_eq!(st.locale, Locale::EnUs);
+        assert!(!st.motion_enabled);
+    }
+
+    #[test]
+    fn theme_defaults_to_system_and_follows_os_appearance() {
+        let s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        assert_eq!(s.theme, ThemeMode::System);
+        assert!(s.active_palette(true).is_dark);
+        assert!(!s.active_palette(false).is_dark);
+    }
+
+    #[test]
+    fn cerulean_and_cover_fallback_follow_resolved_theme() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        assert_eq!(s.accent_preset, AccentPreset::Cerulean);
+        for preset in [AccentPreset::Cerulean, AccentPreset::Cover] {
+            s.accent_preset = preset;
+            s.theme = ThemeMode::Light;
+            let p = s.active_palette(true);
+            assert_eq!(
+                (p.bg, p.panel, p.accent, p.accent_ink),
+                (0xfaf9f6, 0xf3f2ee, 0x3d6599, 0xfaf9f6)
+            );
+            s.theme = ThemeMode::Dark;
+            let p = s.active_palette(false);
+            assert_eq!(
+                (p.bg, p.panel, p.accent, p.accent_ink),
+                (0x1b1b1a, 0x161615, 0x729bd1, 0x1b1b1a)
+            );
+        }
+        s.accent_preset = AccentPreset::Terracotta;
+        assert_eq!(s.active_palette(true).accent, 0xd97757);
+        assert_eq!(AccentPreset::Cover.rgb(false, Some(0xab4567)), 0xab4567);
+    }
+
+    #[test]
+    fn accent_contrast_on_buttons_badges_and_selected_rows() {
+        for dark in [true, false] {
+            let presets = AccentPreset::ALL.map(|preset| preset.rgb(dark, None));
+            for accent in presets
+                .into_iter()
+                .chain([0, 0xffffff, 0x777777, 0x888888, 0xffff00])
+            {
+                let p = Palette::for_mode(ThemeMode::System, dark, Some(accent));
+                assert!(color::contrast(p.accent_ink, p.accent) >= 4.5);
+                for bg in [p.panel, p.surface, p.bg, p.surface_alt] {
+                    assert!(color::contrast(p.accent_fg, bg) >= 4.5, "{p:?}");
+                    assert!(color::contrast(p.text, bg) >= 4.5);
+                }
+                for bg in [p.panel, p.surface, p.bg] {
+                    assert!(color::contrast(p.muted, bg) >= 4.5);
+                    assert!(color::contrast(p.danger, bg) >= 4.5);
+                    let tinted = color::lerp_rgb(bg, accent, 0.16);
+                    assert!(color::contrast(p.accent_fg, tinted) >= 4.5, "{p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn brand_navigation_and_short_onboarding() {
+        for size in [(1440.0, 900.0), (840.0, 900.0), (393.0, 852.0)] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.pages.navigate(PageId::Library);
+            s.mobile_drawer_open = size.0 < 600.0;
+            let mut rt = Runtime::new(Some(s), view, size, Env::new(true, 2.0));
+            rt.frame(0.0);
+            let (x, y) = rt.find("sidebar-logo").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            let s = rt.state.as_ref().unwrap();
+            assert_eq!(s.pages.page, PageId::Home, "{size:?}");
+            assert!(!s.mobile_drawer_open);
+        }
+        for locale in [Locale::ZhCn, Locale::EnUs] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.locale = locale;
+            s.pages.navigate(PageId::Onboarding);
+            let mut rt = Runtime::new(Some(s), view, (390.0, 580.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            let (x, y) = rt.find("ob-next").unwrap();
+            assert!(
+                x < 390.0 && y + 18.0 <= 580.0 - MOBILE_PLAYER_BAR_H - MOBILE_TAB_BAR_H,
+                "{x} {y}"
+            );
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(rt.state.as_ref().unwrap().pages.onboarding_step, 1);
+        }
+    }
+
+    #[test]
+    fn fullscreen_player_toggles_motion_and_keeps_controls() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        let (fx, fy) = rt.find("toggle-fullscreen").unwrap();
+        rt.pointer_down(fx, fy);
+        rt.pointer_up(fx, fy);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().fullscreen);
+        assert!(rt.find("timeline").is_some());
+        assert!(rt.find("play").is_some());
+        let (mx, my) = rt.find("toggle-motion").unwrap();
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.016);
+        assert!(!rt.state.as_ref().unwrap().motion_enabled);
+    }
+
+    #[test]
+    fn desktop_shell_navigation_layout_and_queue_drawer() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Home);
+        assert!(rt.find("hero-play").is_some());
+
+        for (nav, expected) in [
+            ("nav-stats", PageId::Stats),
+            ("nav-folders", PageId::Folders),
+            ("nav-artists", PageId::Artists),
+            ("nav-albums", PageId::Albums),
+            ("nav-liked", PageId::Liked),
+            ("nav-daily", PageId::Daily),
+            ("nav-streaming", PageId::Streaming),
+        ] {
+            let (nx, ny) = rt.find(nav).unwrap();
+            rt.pointer_down(nx, ny);
+            rt.pointer_up(nx, ny);
+            rt.frame(0.016);
+            assert_eq!(rt.state.as_ref().unwrap().pages.page, expected);
+        }
+
+        // 切换布局模式与右侧队列抽屉
+        let (lx, ly) = rt.find("header-layout").unwrap();
+        rt.pointer_down(lx, ly);
+        rt.pointer_up(lx, ly);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.as_ref().unwrap().layout_mode,
+            LayoutMode::SidebarFull
+        );
+
+        let (qx, qy) = rt.find("bar-queue-toggle").unwrap();
+        rt.pointer_down(qx, qy);
+        rt.pointer_up(qx, qy);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().queue_open);
+        assert!(rt.find("close-queue-drawer").is_some());
+    }
+
+    #[test]
+    fn home_hero_queue_does_not_overlap_quick_row_or_continue_section() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        // 模拟真实的 5 首日推（主焦点 1 首 + 右侧 4 行预览总高 192px，高于左侧 152px 封面）。
+        s.pages.daily_songs = sample_catalog(5);
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        let (_, quick_y) = rt.find("qa-daily").expect("qa-daily exists");
+        let (_, lib_y) = rt.find("home-goto-lib").expect("home-goto-lib exists");
+        let preview_ids: Vec<String> = rt.state.as_ref().unwrap().pages.daily_songs[1..5]
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        let (_, first_y) = rt
+            .find(&format!("hero-track-{}", preview_ids[0]))
+            .expect("first hero track");
+        let (_, last_y) = rt
+            .find(&format!("hero-track-{}", preview_ids[3]))
+            .expect("last hero track");
+        assert!(
+            first_y < last_y && last_y + 24.0 <= quick_y - 18.0,
+            "hero_queue overlaps quick_row: first={first_y}, last={last_y}, quick={quick_y}, lib={lib_y}"
+        );
+        assert!(
+            quick_y < lib_y - 24.0,
+            "quick_row too close to continue section"
+        );
+    }
+
+    #[test]
+    fn account_hydration_updates_ui_and_logout_preserves_local_state() {
+        use crate::account_sync::AccountHydratePayload;
+        use splayer_core::netease::{OnlineArtist, OnlineTrack, PlaylistSummary, UserProfile};
+
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        let local_pl_count = s.pages.playlists.len();
+        s.apply_account_event(AccountEvent::AccountHydrated(Box::new(
+            AccountHydratePayload {
+                profile: Some(UserProfile {
+                    user_id: 1024,
+                    nickname: "测试云用户".to_string(),
+                    avatar_url: None,
+                    background_url: None,
+                    signature: None,
+                    vip_type: Some(11),
+                    gender: None,
+                    province: None,
+                    city: None,
+                }),
+                level: Some(8),
+                playlists: vec![PlaylistSummary {
+                    id: "9999".to_string(),
+                    name: "我喜欢的音乐".to_string(),
+                    cover: None,
+                    description: None,
+                    track_count: Some(42),
+                    owner: Some("测试云用户".to_string()),
+                    user_id: Some(1024),
+                    subscribed: false,
+                }],
+                liked_ids: vec!["555".to_string()],
+                liked_tracks: vec![OnlineTrack {
+                    id: "555".to_string(),
+                    source: "netease".to_string(),
+                    title: "云端夜曲".to_string(),
+                    comment: None,
+                    artists: vec![OnlineArtist {
+                        id: "1".to_string(),
+                        name: "示例歌手".to_string(),
+                    }],
+                    album: None,
+                    duration: 210_000,
+                    cover: None,
+                    cover_original: None,
+                    quality: None,
+                    fee: Some(0),
+                    cloud: Some(false),
+                }],
+                daily_songs: Vec::new(),
+                cloud_tracks: Vec::new(),
+                cloud_count: 12,
+                cloud_size: 1024 * 1024 * 256,
+                cloud_max_size: 1024 * 1024 * 1024 * 60,
+                sub_albums: Vec::new(),
+                sub_artists: Vec::new(),
+                history: Vec::new(),
+                history_total: 10,
+                search_history: Vec::new(),
+                last_synced_at: Some(1),
+            },
+        )));
+        assert!(s.pages.is_logged_in());
+        assert_eq!(s.pages.user_level, Some(8));
+        assert_eq!(s.pages.liked_tab, LikedTab::Online);
+        assert_eq!(s.pages.playlists.len(), local_pl_count + 1);
+        assert!(s.pages.is_liked("555"));
+
+        s.apply_account_event(AccountEvent::LoggedOut);
+        assert!(!s.pages.is_logged_in());
+        assert_eq!(s.pages.playlists.len(), local_pl_count);
+        assert!(s.pages.online_liked_ids.is_empty());
+    }
+
+    #[test]
+    fn retry_local_media_keeps_session_and_resets_progress() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.pages.navigate(PageId::History);
+        s.volume = 0.7;
+        s.preview = Some(5_000);
+        s.audio.state = PlayerState::Failed("读取失败".into());
+        s.press();
+        assert_eq!(s.pages.page, PageId::History);
+        assert_eq!(s.volume, 0.7);
+        assert_eq!(s.preview, None);
+        assert_eq!(s.audio.state, PlayerState::Loading);
+    }
+
+    #[test]
+    fn history_only_loads_visible_covers_and_releases_them_on_navigation() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.pages.page = PageId::History;
+        s.pages.history = sample_catalog(100);
+        for row in &mut s.pages.history {
+            row.cover_url = Some(format!("https://example.invalid/{}", row.id));
+        }
+        let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.frame(0.2);
+        let first = rt.state.as_ref().unwrap().visible_covers.clone();
+        assert!((1..=16).contains(&first.len()), "{first:?}");
+        rt.wheel(640.0, 420.0, -980.0);
+        for _ in 0..12 {
+            rt.frame(0.05);
+        }
+        let next = &rt.state.as_ref().unwrap().visible_covers;
+        assert!((1..=16).contains(&next.len()));
+        assert_ne!(&first, next);
+        rt.update(|state, _| state.as_mut().unwrap().pages.navigate(PageId::Home));
+        rt.frame(0.2);
+        rt.frame(0.2);
+        assert!(rt.state.as_ref().unwrap().visible_covers.is_empty());
+    }
+
+    #[test]
+    fn breakpoints_follow_legacy_thresholds() {
+        assert_eq!(LayoutClass::from_viewport(393.0), LayoutClass::Compact);
+        assert_eq!(LayoutClass::from_viewport(767.0), LayoutClass::Compact);
+        assert_eq!(LayoutClass::from_viewport(768.0), LayoutClass::Tablet);
+        assert_eq!(LayoutClass::from_viewport(1023.0), LayoutClass::Tablet);
+        assert_eq!(LayoutClass::from_viewport(1024.0), LayoutClass::Desktop);
+        assert_eq!(LayoutClass::from_viewport(1439.0), LayoutClass::Desktop);
+        assert_eq!(LayoutClass::from_viewport(1440.0), LayoutClass::Wide);
+        assert_eq!(ui::grid_cols(362.0, 160.0, 14.0, 2, 5), 2);
+        assert_eq!(ui::grid_cols(960.0, 168.0, 14.0, 2, 5), 5);
+        assert_eq!(ui::clamp_modal_width(390.0, 500.0), 358.0);
+    }
+
+    #[test]
+    fn mobile_shell_drawer_navigation_and_portrait_full_player() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (393.0, 852.0), Env::new(false, 3.0));
+        rt.set_safe_area([59.0, 0.0, 34.0, 0.0]);
+        rt.frame(0.0);
+
+        // 移动端具备底部四栏 Tab、悬浮迷你播放条与首页推荐入口
+        assert!(rt.find("mobile-tab-bar").is_some());
+        assert!(rt.find("tab-home").is_some());
+        assert!(rt.find("tab-liked").is_some());
+        assert!(rt.find("tab-library").is_some());
+        assert!(rt.find("tab-more").is_some());
+        assert!(rt.find("mobile-player-bar").is_some());
+        assert!(rt.find("qa-daily").is_some());
+        assert!(rt.find("nav-forward").is_none());
+        assert!(rt.find("header-layout").is_none());
+
+        // 点击「更多」打开侧滑导航抽屉并切换至设置页，抽屉应自动收起
+        let (mx, my) = rt.find("tab-more").unwrap();
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().mobile_drawer_open);
+        let (sx, sy) = rt.find("nav-settings").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        let st = rt.state.as_ref().unwrap();
+        assert_eq!(st.pages.page, PageId::Settings);
+        assert!(!st.mobile_drawer_open);
+
+        // 展开全屏竖版播放器并切换封面 ↔ 歌词
+        let (bx, by) = rt.find("mobile-bar-open-full").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().fullscreen);
+        let y = rt.presented("fullscreen-overlay").unwrap().0[1];
+        assert!(y > 0.0 && y <= 852.0, "展开应从底部开始，y={y}");
+        for _ in 0..8 {
+            rt.frame(0.016);
+        }
+        let middle = rt.presented("fullscreen-overlay").unwrap().0[1];
+        assert!(middle > 0.0 && middle < y, "展开时应逐渐上移，y={middle}");
+        for _ in 0..20 {
+            rt.frame(0.016);
+        }
+        assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
+        assert!(rt.find("full-mobile-toggle").is_some());
+        let (tx, ty) = rt.find("full-mobile-toggle").unwrap();
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().full_mobile_lyrics);
+        let (ex, ey) = rt.find("exit-fullscreen").unwrap();
+        rt.pointer_down(ex, ey);
+        rt.pointer_up(ex, ey);
+        rt.frame(0.016);
+        assert!(!rt.state.as_ref().unwrap().fullscreen);
+    }
+
+    #[test]
+    fn tablet_auto_collapses_sidebar_and_overlays_queue_without_mutating_pref() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (840.0, 900.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        // 平板视口自动折叠，但不篡改用户的桌面偏好 sidebar_collapsed，且底部展开按钮已移除。
+        assert!(!rt.state.as_ref().unwrap().sidebar_collapsed);
+        assert!(rt.find("toggle-sidebar-expand").is_none());
+        assert!(rt.find("sidebar-logo").is_some());
+
+        let (qx, qy) = rt.find("bar-queue-toggle").unwrap();
+        rt.pointer_down(qx, qy);
+        rt.pointer_up(qx, qy);
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().queue_open);
+        assert!(rt.find("shell-queue-overlay").is_some());
+        assert!(rt.find("close-queue-drawer").is_some());
+    }
+
+    #[test]
+    fn collapsed_sidebar_logo_expands_sidebar_and_old_button_removed() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.sidebar_collapsed = true;
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("toggle-sidebar-expand").is_none());
+        let (lx, ly) = rt.find("sidebar-logo").unwrap();
+        rt.pointer_down(lx, ly);
+        rt.pointer_up(lx, ly);
+        rt.frame(0.016);
+        assert!(!rt.state.as_ref().unwrap().sidebar_collapsed);
+    }
+
+    #[test]
+    fn close_confirm_enters_lightweight_background_and_reopen_restores() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        s.modal_kind = Some(ModalKind::CloseConfirm { from_quit: false });
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("close-confirm-background").is_some());
+        assert!(rt.find("close-confirm-quit").is_some());
+        assert!(rt.find("close-confirm-cancel").is_some());
+
+        // 选择保留后台运行 -> 进入轻量模式、关闭弹窗、停止主界面帧计数。
+        let (bx, by) = rt.find("close-confirm-background").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        let st = rt.state.as_ref().unwrap();
+        assert!(st.background_mode);
+        assert!(!st.visible);
+        assert!(st.modal_kind.is_none());
+        assert_eq!(st.hub.frame_pushes(SurfaceId::Main), 0);
+
+        // 恢复主窗口后退出轻量模式。
+        rt.state
+            .as_mut()
+            .unwrap()
+            .handle_tray_command(TrayCommand::ShowMain);
+        assert!(!rt.state.as_ref().unwrap().background_mode);
+    }
+
+    #[test]
+    fn close_behavior_round_trips_and_defaults_to_ask() {
+        assert_eq!(CloseBehavior::default(), CloseBehavior::Ask);
+        assert_eq!(
+            CloseBehavior::from_str_lossy("background"),
+            CloseBehavior::Background
+        );
+        assert_eq!(CloseBehavior::from_str_lossy("quit"), CloseBehavior::Quit);
+        assert_eq!(CloseBehavior::from_str_lossy("unknown"), CloseBehavior::Ask);
+        assert_eq!(CloseBehavior::Background.as_str(), "background");
+    }
+}

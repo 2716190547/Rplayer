@@ -72,3 +72,4 @@
   有限生命周期的订阅保存并调用清理函数。Tauri 的 `listen()` 异步返回
   `unlisten`，清理要覆盖卸载早于注册完成的情况。
 - 提交消息使用单行 Conventional Commits，摘要用中文（如 `docs: 更新仓库指引`）。
+- 桌面体验测试约定（macOS）：Rust + Rune 原生版（`apps/splayer`）打包安装为 `/Applications/Rplayer.app`（保留现有 `/Applications/SPlayer.app` 作为回退基准，不覆盖它）。此后修改代码（尤其是 `apps/splayer`、`crates/` 或相关桌面功能）后，在构建验证通过时自动执行 `bash scripts/install_macos_app.sh` 完成 Release 构建、重新打包安装到 `/Applications/Rplayer.app` 并重启应用。
