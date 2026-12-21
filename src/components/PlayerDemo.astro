@@ -1,4 +1,14 @@
 ---
+import { getImage } from 'astro:assets';
+import heroLight from '../assets/art/hero-light.webp';
+import heroDark from '../assets/art/hero-dark.webp';
+
+const wcLight1x = await getImage({ src: heroLight, width: 960, format: 'webp' });
+const wcLight2x = await getImage({ src: heroLight, width: 1280, format: 'webp' });
+const wcDark1x = await getImage({ src: heroDark, width: 960, format: 'webp' });
+const wcDark2x = await getImage({ src: heroDark, width: 1280, format: 'webp' });
+const wcBackdropBg = `image-set(url("${wcLight1x.src}") 1x var(--rp-light-img-type), url("${wcLight2x.src}") 2x var(--rp-light-img-type), url("${wcDark1x.src}") 1x var(--rp-dark-img-type), url("${wcDark2x.src}") 2x var(--rp-dark-img-type))`;
+
 interface Props {
 	lang: 'en' | 'zh';
 }
@@ -6,471 +16,2712 @@ interface Props {
 const { lang } = Astro.props;
 const zh = lang === 'zh';
 
-const copy = zh
-	? {
-			label: 'Rplayer 桌面工作台交互预览',
-			tabs: ['首页', '曲库', '歌词', '队列'],
-			heroTitle: '晨曦低频测试 · 440Hz',
-			heroSub: 'Rplayer 声学实验室 · P0 离线基准辑',
-			play: '播放 / 暂停',
-			lyrics: [
-				'晨光照过安静的暖纸桌面',
-				'逐字高亮随播放时钟自然推进',
-				'零 Electron 开销，保留原生响应速度',
-				'本地曲库与可选云端服务统一管理',
-			],
-			queue: [
-				{ title: '晨曦低频测试 · 440Hz', artist: 'Rplayer 声学实验室', dur: '00:20' },
-				{ title: '暮光高频测试 · 660Hz', artist: 'Rplayer 声学实验室', dur: '00:20' },
-				{ title: '午后雨声 · FLAC 24-bit', artist: '本地文件夹', dur: '03:42' },
-			],
-			note: '以上为官网交互演示数据，非真实在线曲库或音频流。',
-		}
-	: {
-			label: 'Interactive preview of the Rplayer desktop workbench',
-			tabs: ['Home', 'Library', 'Lyrics', 'Queue'],
-			heroTitle: 'Morning Warmth · 440Hz',
-			heroSub: 'Rplayer Acoustic Lab · Offline Sample Pack',
-			play: 'Play / Pause',
-			lyrics: [
-				'Warm paper canvas with calm cerulean ink',
-				'Word-by-word timing follows the playback clock',
-				'Zero Electron overhead, pure Rust and Rune UI',
-				'Local SQLite library with optional cloud sync',
-			],
-			queue: [
-				{ title: 'Morning Warmth · 440Hz', artist: 'Rplayer Acoustic Lab', dur: '00:20' },
-				{ title: 'Dusk Harmonic · 660Hz', artist: 'Rplayer Acoustic Lab', dur: '00:20' },
-				{ title: 'Quiet Rain · FLAC 24-bit', artist: 'Local Folder', dur: '03:42' },
-			],
-			note: 'Interactive demo data shown on this website; no audio stream is fetched.',
-		};
+const t = {
+	ariaWorkbench: zh ? 'Rplayer 交互式 3D 工作台模拟器' : 'Interactive 3D Rplayer workbench simulator',
+	sidebarToggle: zh ? '折叠/展开侧边栏' : 'Toggle sidebar',
+	groupDiscover: zh ? '发现与曲库' : 'Discover',
+	groupPersonal: zh ? '个人' : 'Personal',
+	nav: [
+		{ id: 'home', group: 0, label: zh ? '现在就听' : 'Listen Now' },
+		{ id: 'library', group: 0, label: zh ? '曲库' : 'Library' },
+		{ id: 'lyrics', group: 0, label: zh ? '歌词' : 'Lyrics' },
+		{ id: 'queue', group: 0, label: zh ? '队列' : 'Queue' },
+		{ id: 'liked', group: 1, label: zh ? '我喜欢' : 'Liked' },
+		{ id: 'settings', group: 1, label: zh ? '设置' : 'Settings' },
+	],
+	statusReady: zh ? '本地曲库 · 已索引' : 'Library · Indexed',
+	statusPlaying: zh ? '正在播放' : 'Now Playing',
+	statusPaused: zh ? '已暂停' : 'Paused',
+	playLabel: zh ? '播放或暂停演示' : 'Play or pause demo',
+	prevLabel: zh ? '上一首' : 'Previous track',
+	nextLabel: zh ? '下一首' : 'Next track',
+	likeLabel: zh ? '收藏当前曲目' : 'Like current track',
+	repeatLabel: zh ? '切换循环模式' : 'Toggle repeat mode',
+	themeHint: zh ? '点击色板实时切换 Rplayer 内置强调色预设' : 'Try real Rplayer built-in accent presets live',
+	searchPlaceholder: zh ? '筛选标题、歌手或专辑...' : 'Filter title, artist, or album...',
+	transToggle: zh ? '译文' : 'Trans',
+	romaToggle: zh ? '音译' : 'Roma',
+	offsetLabel: zh ? '时间偏移' : 'Offset',
+	exportLrc: zh ? '导出 .lrc' : 'Export .lrc',
+	openLyrics: zh ? '逐字歌词' : 'Lyrics',
+	openQueue: zh ? '查看队列' : 'Queue',
+	statsTitle: zh ? '曲库概览' : 'Library Status',
+	tracksLabel: zh ? '本地曲目' : 'Tracks',
+	cueLabel: zh ? 'CUE 分轨' : 'CUE Sheets',
+	cacheLabel: zh ? '离线缓存' : 'Cache',
+};
+
+const tracks = [
+	{
+		id: 'warmth',
+		title: zh ? '晨曦暖纸 · 440Hz' : 'Morning Paper · 440Hz',
+		artist: zh ? 'Rplayer 声学实验室' : 'Rplayer Acoustic Lab',
+		album: zh ? 'P0 离线基准辑' : 'Offline Sample Pack',
+		codec: 'FLAC 24-bit',
+		format: '.ttml',
+		dur: '03:24',
+		durSec: 204,
+		source: 'local',
+		liked: true,
+		coverA: '#3d6599',
+		coverB: '#1f3654',
+		lyrics: zh
+			? [
+					{ l: '晨光照过安静的暖纸桌面', tr: 'Morning light drifts across the warm paper desk', ro: 'chén guāng zhào guò ān jìng de nuǎn zhǐ zhuō miàn' },
+					{ l: '逐字高亮随播放时钟自然推进', tr: 'Word-level highlights glide smoothly on the clock', ro: 'zhú zì gāo liàng suí bō fàng shí zhōng zì rán tuī jìn' },
+					{ l: '零 Electron 开销，保留原生响应速度', tr: 'Zero Electron overhead, pure native responsiveness', ro: 'líng Electron kāi xiāo, bǎo liú yuán shēng xiǎng yìng sù dù' },
+					{ l: '本地曲库与可选云端服务统一管理', tr: 'Local library and optional cloud stay cleanly unified', ro: 'běn dì qǔ kù yǔ kě xuǎn yún duān fú wù tǒng yī guǎn lǐ' },
+				]
+			: [
+					{ l: 'Warm paper canvas with calm cerulean ink', tr: '温润纸面配以克制的霁蓝墨色', ro: 'scene · 01' },
+					{ l: 'Word-by-word timing follows the playback clock', tr: '逐字时间轴随播放时钟平稳推进', ro: 'scene · 02' },
+					{ l: 'Zero Electron overhead, pure Rust and Rune UI', tr: '零 Electron 开销，纯粹 Rust 与 Rune 界面', ro: 'scene · 03' },
+					{ l: 'Local SQLite library with optional cloud sync', tr: '本地 SQLite 曲库与可选云端同步', ro: 'scene · 04' },
+				],
+	},
+	{
+		id: 'dusk',
+		title: zh ? '暮色和声 · 660Hz' : 'Dusk Harmonic · 660Hz',
+		artist: zh ? 'Rplayer 声学实验室' : 'Rplayer Acoustic Lab',
+		album: zh ? 'P0 离线基准辑' : 'Offline Sample Pack',
+		codec: 'FLAC 24-bit',
+		format: '.yrc',
+		dur: '02:48',
+		durSec: 168,
+		source: 'local',
+		liked: false,
+		coverA: '#c27646',
+		coverB: '#5c3119',
+		lyrics: zh
+			? [
+					{ l: '晚霞把窗口染成柔和的陶土橙', tr: 'Evening haze tints the frame in gentle terracotta', ro: 'wǎn xiá bǎ chuāng kǒu rǎn chéng róu hé de táo tǔ chéng' },
+					{ l: '每一声呼吸都被无损采样完整留存', tr: 'Every breath stays intact in lossless resolution', ro: 'měi yī shēng hū xī dōu bèi wú sǔn cǎi yàng liú cún' },
+					{ l: '托盘轻量后台模式让显卡安静下来', tr: 'Tray lightweight mode lets GPU surfaces rest', ro: 'tuō pán qīng liàng hòu tái mó shì ràng xiǎn kǎ ān jìng' },
+					{ l: '只保留旋律在耳机里缓缓流动', tr: 'Leaving only the melody drifting through your headphones', ro: 'zhǐ bǎo liú xuán lǜ zài ěr jī lǐ huǎn huǎn liú dòng' },
+				]
+			: [
+					{ l: 'Terracotta dusk softens the studio edges', tr: '陶土橙黄昏抚平工作室的边界', ro: 'scene · 01' },
+					{ l: 'Lossless samples keep every overtone intact', tr: '无损采样完整保留每一缕泛音', ro: 'scene · 02' },
+					{ l: 'Menu bar tray mode frees the GPU while playing', tr: '托盘后台模式在播放时释放 GPU 表面', ro: 'scene · 03' },
+					{ l: 'Only calm melody stays inside the room', tr: '只有克制的旋律停留在房间里', ro: 'scene · 04' },
+				],
+	},
+	{
+		id: 'rain',
+		title: zh ? '午后雨声 · 静默' : 'Quiet Rain · Lo-Fi',
+		artist: zh ? '本地唱片目录' : 'Local Vinyl Folder',
+		album: zh ? '雨天笔记本' : 'Rainy Day Notes',
+		codec: 'WAV 16-bit',
+		format: '.lrc',
+		dur: '03:42',
+		durSec: 222,
+		source: 'local',
+		liked: true,
+		coverA: '#2a7b76',
+		coverB: '#163f3d',
+		lyrics: zh
+			? [
+					{ l: '雨滴敲打屋檐，节奏不疾不徐', tr: 'Rain taps the eaves with an unhurried pulse', ro: 'yǔ dī qiāo dǎ wū yán, jié zòu bù jí bù xú' },
+					{ l: 'CUE 分轨让整张专辑自动无缝衔接', tr: 'CUE sheets slice the full album seamlessly', ro: 'CUE fēn guǐ ràng zhěng zhāng zhuān jí wú fèng xián jiē' },
+					{ l: '简繁检索无需担心曲名编码差异', tr: 'OpenCC indexing bridges Simplified and Traditional', ro: 'jiǎn fán jiǎn suǒ wú xū dān xīn qǔ míng chā yì' },
+					{ l: '把喧嚣关在门外，安静听完这一首', tr: 'Keep the noise outside and finish this track', ro: 'bǎ xuān xiāo guān zài mén wài, ān jìng tīng wán' },
+				]
+			: [
+					{ l: 'Steady rain taps along the quiet glass', tr: '细雨均匀地敲打着安静的玻璃', ro: 'scene · 01' },
+					{ l: 'Native CUE parsing splits full discs effortlessly', tr: '原生 CUE 解析无缝切分整张唱片', ro: 'scene · 02' },
+					{ l: 'OpenCC matches Simplified and Traditional titles', tr: 'OpenCC 智能打通简繁曲名检索', ro: 'scene · 03' },
+					{ l: 'Turn down the noise and listen all the way through', tr: '关掉喧嚣，安静地听完这一首', ro: 'scene · 04' },
+				],
+	},
+	{
+		id: 'night',
+		title: zh ? '霁夜长街 · 云端' : 'Cerulean Night · Cloud',
+		artist: zh ? '可选在线曲目' : 'Optional Cloud Track',
+		album: zh ? '夜间电台' : 'Night Radio',
+		codec: 'FLAC 96kHz',
+		format: '.qrc',
+		dur: '04:08',
+		durSec: 248,
+		source: 'online',
+		liked: true,
+		coverA: '#5458a8',
+		coverB: '#25264f',
+		lyrics: zh
+			? [
+					{ l: '路灯映在潮湿的柏油路面上', tr: 'Streetlamps shimmer over the rain-cooled avenue', ro: 'lù dēng yìng zài cháo shī de bǎi yóu lù miàn shàng' },
+					{ l: '扫码登录后自动同步红心与歌单', tr: 'QR login keeps likes and playlists in sync', ro: 'sǎo mǎ dēng lù hòu zì dòng tóng bù hóng xīn' },
+					{ l: '本地与在线收藏独立计数互不重复', tr: 'Local and cloud likes deduplicate cleanly', ro: 'běn dì yǔ zài xiàn shōu cáng dú lì jì shù' },
+					{ l: '深夜里的热评也有温暖的回响', tr: 'Late-night song comments carry quiet echoes', ro: 'shēn yè lǐ de rè píng yě yǒu wēn nuǎn huí xiǎng' },
+				]
+			: [
+					{ l: 'Lanterns reflect across the midnight avenue', tr: '灯影映照在午夜微湿的长街', ro: 'scene · 01' },
+					{ l: 'Optional QR sign-in syncs playlists gently', tr: '可选扫码登录，温和同步歌单与红心', ro: 'scene · 02' },
+					{ l: 'Local and cloud hearts count without duplicates', tr: '本地与云端红心独立去重计数', ro: 'scene · 03' },
+					{ l: 'Read-only song comments echo after midnight', tr: '深夜的只读评论里藏着微弱回声', ro: 'scene · 04' },
+				],
+	},
+];
+
+// Matches apps/splayer/src/color.rs AccentPreset with WCAG AA verified tokens
+const palettes = [
+	{
+		id: 'default-light',
+		label: zh ? '暖纸霁蓝' : 'Warm Paper',
+		swatch: '#F4F2ED',
+		accentSwatch: '#3D6599',
+		vars: {
+			'--wb-bg': '#EFECE5',
+			'--wb-canvas': '#F4F2ED',
+			'--wb-surface': '#FAF9F6',
+			'--wb-border': '#DFDCD3',
+			'--wb-text': '#232321',
+			'--wb-muted': '#5A5853',
+			'--wb-accent': '#3D6599',
+			'--wb-accent-soft': '#E6EEF6',
+			'--wb-accent-text': '#294A75',
+			'--wb-on-accent': '#FAF9F6',
+			'--wb-sel': '#E6EEF6',
+		},
+	},
+	{
+		id: 'default-dark',
+		label: zh ? '暖炭清蓝' : 'Warm Charcoal',
+		swatch: '#1B1B1A',
+		accentSwatch: '#729BD1',
+		vars: {
+			'--wb-bg': '#161615',
+			'--wb-canvas': '#1B1B1A',
+			'--wb-surface': '#232321',
+			'--wb-border': '#31302D',
+			'--wb-text': '#F0EDE6',
+			'--wb-muted': '#A8A49B',
+			'--wb-accent': '#729BD1',
+			'--wb-accent-soft': '#212E3D',
+			'--wb-accent-text': '#A9C6EB',
+			'--wb-on-accent': '#161615',
+			'--wb-sel': '#27313D',
+		},
+	},
+	{
+		id: 'terracotta',
+		label: zh ? '陶土橙' : 'Terracotta',
+		swatch: '#FAF9F6',
+		accentSwatch: '#D97757',
+		vars: {
+			'--wb-bg': '#F2EDE7',
+			'--wb-canvas': '#F7F3EE',
+			'--wb-surface': '#FAF9F6',
+			'--wb-border': '#E4DDD3',
+			'--wb-text': '#242220',
+			'--wb-muted': '#5E5851',
+			'--wb-accent': '#D97757',
+			'--wb-accent-soft': '#F8EAE4',
+			'--wb-accent-text': '#944123',
+			'--wb-on-accent': '#1B1B1A',
+			'--wb-sel': '#F6E6DF',
+		},
+	},
+	{
+		id: 'crimson',
+		label: zh ? '绯红' : 'Crimson',
+		swatch: '#FAF9F6',
+		accentSwatch: '#E11D48',
+		vars: {
+			'--wb-bg': '#F1ECEE',
+			'--wb-canvas': '#F6F2F3',
+			'--wb-surface': '#FAF9F9',
+			'--wb-border': '#E2DADF',
+			'--wb-text': '#242122',
+			'--wb-muted': '#5E5558',
+			'--wb-accent': '#E11D48',
+			'--wb-accent-soft': '#FCE8ED',
+			'--wb-accent-text': '#A51234',
+			'--wb-on-accent': '#FAF9F6',
+			'--wb-sel': '#F9E3E9',
+		},
+	},
+	{
+		id: 'indigo',
+		label: zh ? '靛蓝' : 'Indigo',
+		swatch: '#FAF9F6',
+		accentSwatch: '#5255E0',
+		vars: {
+			'--wb-bg': '#EDEEF4',
+			'--wb-canvas': '#F3F4F8',
+			'--wb-surface': '#FAFAFC',
+			'--wb-border': '#DCE0EB',
+			'--wb-text': '#21222A',
+			'--wb-muted': '#555868',
+			'--wb-accent': '#5255E0',
+			'--wb-accent-soft': '#EAEBFC',
+			'--wb-accent-text': '#393BA8',
+			'--wb-on-accent': '#FAF9F6',
+			'--wb-sel': '#E6E7FA',
+		},
+	},
+	{
+		id: 'teal',
+		label: zh ? '翡翠' : 'Teal',
+		swatch: '#FAF9F6',
+		accentSwatch: '#0D9488',
+		vars: {
+			'--wb-bg': '#EBF1F0',
+			'--wb-canvas': '#F1F6F5',
+			'--wb-surface': '#F9FCFB',
+			'--wb-border': '#D6E2E0',
+			'--wb-text': '#1F2524',
+			'--wb-muted': '#505E5B',
+			'--wb-accent': '#0D9488',
+			'--wb-accent-soft': '#E1F2F0',
+			'--wb-accent-text': '#0B5E56',
+			'--wb-on-accent': '#161615',
+			'--wb-sel': '#DCEEEB',
+		},
+	},
+];
+
+const navIcons: Record<string, string> = {
+	home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/>',
+	library: '<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>',
+	lyrics: '<path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/><circle cx="19" cy="12" r="2"/>',
+	queue: '<path d="M3 6h13"/><path d="M3 12h13"/><path d="M3 18h9"/><path d="m16 14 5 3-5 3z"/>',
+	liked: '<path d="M19.5 12.6 12 20l-7.5-7.4A4.6 4.6 0 0 1 11 6l1 1 1-1a4.6 4.6 0 0 1 6.5 6.6Z"/>',
+	settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+};
 ---
 
-<section class="rp-demo" aria-label={copy.label} data-rp-demo>
-	<div class="rp-demo-frame">
-		<div class="rp-demo-sidebar" role="tablist" aria-label={zh ? '工作台视图' : 'Workbench views'}>
-			<div class="rp-demo-dots" aria-hidden="true">
-				<span></span><span></span><span></span>
+<section class="rp-wb-section" aria-label={t.ariaWorkbench}>
+	<div class="rp-wc-stage" id="rp-wc-stage">
+		<div class="rp-wc-backdrop" style={`background-image: ${wcBackdropBg};`} aria-hidden="true">
+			<div class="rp-wc-vignette"></div>
+		</div>
+
+		<div class="rp-wb-3d" id="rp-wb-3d">
+			<div
+				class="rp-app-window"
+				id="rp-workbench"
+				data-page="home"
+				data-sidebar="open"
+				data-playing="false"
+				data-layout="default"
+			>
+				<div class="rp-wb-sheen" aria-hidden="true"></div>
+
+				<!-- Left Sidebar -->
+				<aside class="rp-sb" id="rp-wb-sidebar">
+					<div class="rp-sb-lights" aria-hidden="true">
+						<span class="rp-traffic">
+							<i class="tl-r"></i><i class="tl-y"></i><i class="tl-g"></i>
+						</span>
+					</div>
+
+					<div class="rp-sb-top">
+						<div class="rp-sb-brand">
+							<svg viewBox="32 32 192 186" fill="none" aria-hidden="true">
+								<path d="M 43 62.45 A 6 6 0 0 1 47.26 56.71 L 91.26 43.35 A 6 6 0 0 1 99 49.09 L 99 188.55 A 6 6 0 0 1 94.74 194.29 L 50.74 207.65 A 6 6 0 0 1 43 201.91 Z" fill="var(--wb-text)" />
+								<path d="M 112 51 Q 112 45, 117.97 44.44 Q 138.5 42.5, 159.17 47.57 Q 165 49, 164.17 54.94 L 145.83 187.06 Q 145 193, 139.11 191.86 Q 128.5 189.8, 117.89 191.86 Q 112 193, 112 187 Z" fill="var(--wb-accent)" />
+								<path d="M 175.01 71.44 A 7 7 0 0 1 188.05 68.99 L 219.77 125.73 A 7 7 0 0 1 218.61 134.1 L 172.63 180.05 A 7 7 0 0 1 160.75 174.13 Z" fill="var(--wb-text)" />
+							</svg>
+							<span class="rp-sb-brand-name">Rplayer</span>
+						</div>
+						<button
+							type="button"
+							class="rp-ico-btn rp-sb-toggle"
+							id="rp-sb-toggle"
+							aria-label={t.sidebarToggle}
+							title={t.sidebarToggle}
+						>
+							<svg class="rp-sb-logo-col" viewBox="32 32 192 186" fill="none" aria-hidden="true">
+								<path d="M 43 62.45 A 6 6 0 0 1 47.26 56.71 L 91.26 43.35 A 6 6 0 0 1 99 49.09 L 99 188.55 A 6 6 0 0 1 94.74 194.29 L 50.74 207.65 A 6 6 0 0 1 43 201.91 Z" fill="var(--wb-text)" />
+								<path d="M 112 51 Q 112 45, 117.97 44.44 Q 138.5 42.5, 159.17 47.57 Q 165 49, 164.17 54.94 L 145.83 187.06 Q 145 193, 139.11 191.86 Q 128.5 189.8, 117.89 191.86 Q 112 193, 112 187 Z" fill="var(--wb-accent)" />
+								<path d="M 175.01 71.44 A 7 7 0 0 1 188.05 68.99 L 219.77 125.73 A 7 7 0 0 1 218.61 134.1 L 172.63 180.05 A 7 7 0 0 1 160.75 174.13 Z" fill="var(--wb-text)" />
+							</svg>
+							<svg class="rp-sb-ico-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<rect width="18" height="18" x="3" y="3" rx="2" />
+								<path d="M9 3v18" />
+								<path d="m16 15-3-3 3-3" />
+							</svg>
+							<svg class="rp-sb-ico-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<rect width="18" height="18" x="3" y="3" rx="2" />
+								<path d="M9 3v18" />
+								<path d="m14 9 3 3-3 3" />
+							</svg>
+						</button>
+					</div>
+
+					<nav class="rp-sb-nav" aria-label={zh ? '工作台导航' : 'Workbench navigation'}>
+						<span class="rp-sb-thumb" id="rp-sb-thumb" aria-hidden="true"></span>
+						<span class="rp-sb-group-lbl">{t.groupDiscover}</span>
+						{t.nav.filter((n) => n.group === 0).map((item, idx) => (
+							<button
+								type="button"
+								class:list={['rp-sb-item', { 'is-on': idx === 0 }]}
+								data-page-tab={item.id}
+								data-title={item.label}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={navIcons[item.id]}></svg>
+								<span class="rp-sb-label">{item.label}</span>
+							</button>
+						))}
+						<span class="rp-sb-sep" aria-hidden="true"></span>
+						<span class="rp-sb-group-lbl">{t.groupPersonal}</span>
+						{t.nav.filter((n) => n.group === 1).map((item) => (
+							<button
+								type="button"
+								class="rp-sb-item"
+								data-page-tab={item.id}
+								data-title={item.label}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={navIcons[item.id]}></svg>
+								<span class="rp-sb-label">{item.label}</span>
+								{item.id === 'liked' && <span class="rp-sb-badge rp-mono" id="rp-liked-badge">3</span>}
+							</button>
+						))}
+					</nav>
+
+					<div class="rp-sb-status-wrap">
+						<div class="rp-sb-status">
+							<span class="rp-status-dot" aria-hidden="true"></span>
+							<span class="rp-sb-status-text">{t.statusReady}</span>
+						</div>
+					</div>
+				</aside>
+
+				<!-- Main Area -->
+				<div class="rp-wb-main">
+					<div class="rp-wb-canvas">
+						<div class="rp-canvas-head">
+							<h3 id="rp-page-title">{t.nav[0].label}</h3>
+							<div class="rp-canvas-head-right">
+								<span class="rp-chip-pill rp-mono" id="rp-codec-pill">FLAC 24-bit · .ttml</span>
+								<button type="button" class="rp-head-btn" id="rp-head-lyrics" title={t.openLyrics} aria-label={t.openLyrics}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/>
+									</svg>
+								</button>
+							</div>
+						</div>
+
+						<div class="rp-pages">
+							<!-- 1. Home (Now Listening) -->
+							<div class="rp-page is-active" data-page-panel="home">
+								<div class="rp-card rp-now-card">
+									<div class="rp-now-glow" id="rp-now-glow" aria-hidden="true"></div>
+									<div class="rp-now-left">
+										<div class="rp-album-art" id="rp-hero-cover" style={`--cov-a:${tracks[0].coverA};--cov-b:${tracks[0].coverB};`}>
+											<span class="rp-vinyl-disc" aria-hidden="true"></span>
+										</div>
+										<div class="rp-now-info">
+											<div class="rp-now-row1">
+												<span class="rp-state-pill" id="rp-play-pill">
+													<i class="rp-state-dot" aria-hidden="true"></i>
+													<span id="rp-play-state">{t.statusPaused}</span>
+												</span>
+												<span class="rp-mono rp-now-fmt" id="rp-hero-fmt">{tracks[0].format}</span>
+											</div>
+											<div class="rp-now-title" id="rp-hero-title">{tracks[0].title}</div>
+											<div class="rp-now-sub" id="rp-hero-sub">{tracks[0].artist} · {tracks[0].album}</div>
+										</div>
+									</div>
+
+									<div class="rp-now-right">
+										<div class="rp-mode-segs" role="group" aria-label={zh ? '歌词格式预览' : 'Lyric format preview'}>
+											{['.ttml', '.yrc', '.lrc'].map((f, i) => (
+												<button type="button" class:list={['rp-seg-btn', 'rp-mono', { 'is-on': i === 0 }]} data-hero-fmt={f}>{f}</button>
+											))}
+										</div>
+										<button type="button" class="rp-hero-play-btn" id="rp-hero-play" aria-label={t.playLabel}>
+											<svg class="rp-ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+											<svg class="rp-ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2"/></svg>
+										</button>
+									</div>
+								</div>
+
+								<!-- Live Mini Lyric & Waveform Card -->
+								<div class="rp-card rp-wave-card">
+									<div class="rp-wave-left">
+										<div class="rp-card-head">
+											<span class="rp-card-title">{zh ? '实时歌词与声学时钟' : 'Live Lyric Clock'}</span>
+											<button type="button" class="rp-ghost-btn" id="rp-jump-lyrics">
+												<span>{zh ? '展开歌词' : 'Full view'}</span>
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+											</button>
+										</div>
+										<p class="rp-mini-lyric-prev" id="rp-mini-prev">{tracks[0].lyrics[0].l}</p>
+										<p class="rp-mini-lyric-now" id="rp-mini-now">{tracks[0].lyrics[1].l}</p>
+										<p class="rp-mini-lyric-tr" id="rp-mini-tr">{tracks[0].lyrics[1].tr}</p>
+									</div>
+									<div class="rp-wave-rail" aria-hidden="true">
+										<div class="rp-eq-bars" id="rp-eq-bars">
+											{[28, 52, 74, 42, 86, 60, 48, 78, 36, 64, 54, 40].map((h, i) => (
+												<i style={`--bar-h:${h}%;--bar-i:${i};`}></i>
+											))}
+										</div>
+										<div class="rp-wave-meta">
+											<span class="rp-mono" id="rp-wave-clock">01:08</span>
+											<span class="rp-mono" id="rp-wave-dur">{tracks[0].dur}</span>
+										</div>
+									</div>
+								</div>
+
+								<!-- Bottom Split: Quick Tracks + Library Status -->
+								<div class="rp-bottom-grid">
+									<div class="rp-card rp-tracks-card">
+										<div class="rp-card-head">
+											<span class="rp-card-title">{zh ? '快速选曲' : 'Quick Play'}</span>
+											<button type="button" class="rp-ghost-btn" id="rp-all-lib-btn">
+												<span>{zh ? '打开曲库' : 'View library'}</span>
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+											</button>
+										</div>
+										<div class="rp-quick-grid" id="rp-quick-tracks">
+											{tracks.map((tr, i) => (
+												<button type="button" class:list={['rp-track-pill', { 'is-on': i === 0 }]} data-track-idx={i}>
+													<span class="rp-track-dot" style={`background:${tr.coverA};`} aria-hidden="true"></span>
+													<span class="rp-track-pill-txt">
+														<strong>{tr.title}</strong>
+														<small>{tr.artist}</small>
+													</span>
+													<span class="rp-mono rp-track-pill-dur">{tr.dur}</span>
+												</button>
+											))}
+										</div>
+									</div>
+
+									<div class="rp-status-col">
+										<div class="rp-card rp-stats-card">
+											<div class="rp-card-head">
+												<span class="rp-card-title">{t.statsTitle}</span>
+												<span class="rp-mono rp-stats-ver">v0.2.0</span>
+											</div>
+											<div class="rp-stats-grid">
+												<div class="rp-rt-col">
+													<span class="rp-rt-lbl">{t.tracksLabel}</span>
+													<strong class="rp-mono">1,248</strong>
+												</div>
+												<div class="rp-rt-col has-sep">
+													<span class="rp-rt-lbl">{t.cueLabel}</span>
+													<strong class="rp-mono">34</strong>
+												</div>
+												<div class="rp-rt-col has-sep">
+													<span class="rp-rt-lbl">{t.cacheLabel}</span>
+													<strong class="rp-mono">2.4 <small>GB</small></strong>
+												</div>
+											</div>
+										</div>
+										<div class="rp-card rp-mini-note-card">
+											<span class="rp-badge-soft">SQLite</span>
+											<span>{zh ? '数据独立于旧版 SPlayer.app' : 'Isolated from legacy SPlayer.app'}</span>
+										</div>
+									</div>
+								</div>
+							</div>
+
+							<!-- 2. Library -->
+							<div class="rp-page" data-page-panel="library">
+								<div class="rp-lib-toolbar">
+									<input type="search" class="rp-search-input" id="rp-lib-search" placeholder={t.searchPlaceholder} aria-label={t.searchPlaceholder} />
+									<div class="rp-filter-pills">
+										<button type="button" class="rp-mini-btn is-on" data-sort="default">{zh ? '默认' : 'Default'}</button>
+										<button type="button" class="rp-mini-btn" data-sort="dur">{zh ? '时长' : 'Length'}</button>
+									</div>
+								</div>
+								<div class="rp-card rp-table-card" id="rp-lib-list">
+									{tracks.map((tr, i) => (
+										<button type="button" class:list={['rp-lib-row', { 'is-on': i === 0 }]} data-track-idx={i} data-search={`${tr.title} ${tr.artist} ${tr.album}`.toLowerCase()} data-dur={tr.durSec}>
+											<span class="rp-lib-cov" style={`background:linear-gradient(135deg,${tr.coverA},${tr.coverB});`} aria-hidden="true"></span>
+											<span class="rp-lib-main">
+												<strong>{tr.title}</strong>
+												<small>{tr.artist} · {tr.album}</small>
+											</span>
+											<span class="rp-fmt-tag rp-mono">{tr.format}</span>
+											<span class="rp-mono rp-lib-dur">{tr.dur}</span>
+										</button>
+									))}
+								</div>
+							</div>
+
+							<!-- 3. Lyrics (Word-by-word) -->
+							<div class="rp-page" data-page-panel="lyrics">
+								<div class="rp-lyric-toolbar">
+									<div class="rp-mode-segs" id="rp-lyric-fmts">
+										{['.ttml', '.yrc', '.qrc', '.lrc'].map((f, i) => (
+											<button type="button" class:list={['rp-seg-btn', 'rp-mono', { 'is-on': i === 0 }]} data-lyric-fmt={f}>{f}</button>
+										))}
+									</div>
+									<div class="rp-lyric-controls">
+										<button type="button" class="rp-mini-btn is-on" id="rp-toggle-trans">{t.transToggle}</button>
+										<button type="button" class="rp-mini-btn" id="rp-toggle-roma">{t.romaToggle}</button>
+										<div class="rp-offset-box" role="group" aria-label={t.offsetLabel}>
+											<button type="button" id="rp-off-minus">−</button>
+											<span class="rp-mono" id="rp-off-val">0.0s</span>
+											<button type="button" id="rp-off-plus">+</button>
+										</div>
+									</div>
+								</div>
+								<div class="rp-card rp-lyric-stage" id="rp-lyric-stage">
+									{tracks[0].lyrics.map((row, i) => (
+										<div class:list={['rp-lyric-item', { 'is-now': i === 1 }]} data-lyric-row={i}>
+											<p class="rp-lyric-roma" hidden>{row.ro}</p>
+											<p class="rp-lyric-main">{row.l}</p>
+											<p class="rp-lyric-trans">{row.tr}</p>
+										</div>
+									))}
+								</div>
+							</div>
+
+							<!-- 4. Queue -->
+							<div class="rp-page" data-page-panel="queue">
+								<div class="rp-card rp-table-card" id="rp-queue-list">
+									{tracks.map((tr, i) => (
+										<button type="button" class:list={['rp-lib-row', { 'is-on': i === 0 }]} data-track-idx={i}>
+											<span class="rp-mono rp-q-num">{String(i + 1).padStart(2, '0')}</span>
+											<span class="rp-lib-main">
+												<strong>{tr.title}</strong>
+												<small>{tr.artist}</small>
+											</span>
+											<span class="rp-fmt-tag rp-mono">{tr.codec}</span>
+											<span class="rp-mono rp-lib-dur">{tr.dur}</span>
+										</button>
+									))}
+								</div>
+							</div>
+
+							<!-- 5. Liked (deduplicated local vs cloud) -->
+							<div class="rp-page" data-page-panel="liked">
+								<div class="rp-lib-toolbar">
+									<div class="rp-filter-pills" id="rp-liked-tabs">
+										<button type="button" class="rp-mini-btn is-on" data-liked-filter="all">{zh ? '全部' : 'All'} (<span id="rp-cnt-all">3</span>)</button>
+										<button type="button" class="rp-mini-btn" data-liked-filter="local">{zh ? '本地' : 'Local'} (<span id="rp-cnt-local">2</span>)</button>
+										<button type="button" class="rp-mini-btn" data-liked-filter="online">{zh ? '在线' : 'Cloud'} (<span id="rp-cnt-online">1</span>)</button>
+									</div>
+									<span class="rp-hint-small">{zh ? '按来源独立去重计数' : 'Deduplicated per source'}</span>
+								</div>
+								<div class="rp-card rp-table-card" id="rp-liked-list">
+									{tracks.map((tr, i) => (
+										<button
+											type="button"
+											class:list={['rp-lib-row', { 'is-on': i === 0 }]}
+											data-liked-idx={i}
+											hidden={!tr.liked}
+										>
+											<span class="rp-lib-cov" style={`background:linear-gradient(135deg,${tr.coverA},${tr.coverB});`} aria-hidden="true"></span>
+											<span class="rp-lib-main">
+												<strong>{tr.title}</strong>
+												<small>{tr.artist}</small>
+											</span>
+											<span class="rp-fmt-tag rp-mono">{tr.source === 'local' ? (zh ? '本地' : 'LOCAL') : (zh ? '在线' : 'CLOUD')}</span>
+											<span class="rp-mono rp-lib-dur">{tr.dur}</span>
+										</button>
+									))}
+									<div class="rp-empty-note" id="rp-liked-empty" hidden>
+										{zh ? '当前来源暂无收藏曲目' : 'No liked tracks in this tab'}
+									</div>
+								</div>
+							</div>
+
+							<!-- 6. Settings / About -->
+							<div class="rp-page" data-page-panel="settings">
+								<div class="rp-card rp-settings-card">
+									<div class="rp-set-row">
+										<div>
+											<strong>{zh ? '界面布局模式' : 'Layout Mode'}</strong>
+											<small>{zh ? '对应客户端「默认 / 通高侧栏 / 悬浮 Dock」' : 'Default / Full Sidebar / Floating Dock'}</small>
+										</div>
+										<div class="rp-mode-segs" id="rp-layout-segs">
+											{[
+												{ id: 'default', lbl: zh ? '默认' : 'Default' },
+												{ id: 'full', lbl: zh ? '通高' : 'Full' },
+												{ id: 'float', lbl: zh ? '悬浮' : 'Float' },
+											].map((m, i) => (
+												<button type="button" class:list={['rp-seg-btn', { 'is-on': i === 0 }]} data-layout-mode={m.id}>{m.lbl}</button>
+											))}
+										</div>
+									</div>
+									<div class="rp-set-row">
+										<div>
+											<strong>{zh ? '接收 Beta 测试版更新' : 'Receive Beta Updates'}</strong>
+											<small>{zh ? '开启后按 SemVer 比较正式版与预发布版' : 'Compare SemVer stable and prerelease tags'}</small>
+										</div>
+										<button type="button" class="rp-switch" id="rp-beta-switch" role="switch" aria-checked="false" aria-label={zh ? '接收 Beta 测试版更新' : 'Receive Beta Updates'}>
+											<i></i>
+										</button>
+									</div>
+									<div class="rp-set-row">
+										<div>
+											<strong>{zh ? '桌面托盘轻量后台' : 'Lightweight Tray Mode'}</strong>
+											<small>{zh ? '关闭窗口后继续播放并释放 GPU 表面' : 'Keep audio playing while freeing GPU surfaces'}</small>
+										</div>
+										<button type="button" class="rp-switch" id="rp-tray-switch" role="switch" aria-checked="true" aria-label={zh ? '桌面托盘轻量后台' : 'Lightweight Tray Mode'}>
+											<i></i>
+										</button>
+									</div>
+									<div class="rp-set-row">
+										<div>
+											<strong>{zh ? '当前版本' : 'Current Version'}</strong>
+											<small>Rust 1.100.0 · Rune GPU Native · AGPL-3.0</small>
+										</div>
+										<span class="rp-badge-soft rp-mono" id="rp-set-channel">v0.2.0 · Stable</span>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Integrated Player Bar -->
+					<div class="rp-player-bar">
+						<div class="rp-pb-left">
+							<span class="rp-pb-cov" id="rp-pb-cov" style={`background:linear-gradient(135deg,${tracks[0].coverA},${tracks[0].coverB});`} aria-hidden="true"></span>
+							<div class="rp-pb-meta">
+								<strong id="rp-pb-title">{tracks[0].title}</strong>
+								<small id="rp-pb-artist">{tracks[0].artist}</small>
+							</div>
+							<button type="button" class="rp-pb-ico" id="rp-pb-like" aria-pressed="true" aria-label={t.likeLabel} title={t.likeLabel}>
+								<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+									<path d="M19.5 12.6 12 20l-7.5-7.4A4.6 4.6 0 0 1 11 6l1 1 1-1a4.6 4.6 0 0 1 6.5 6.6Z"/>
+								</svg>
+							</button>
+						</div>
+
+						<div class="rp-pb-center">
+							<div class="rp-pb-ctrls">
+								<button type="button" class="rp-pb-ico" id="rp-pb-prev" aria-label={t.prevLabel}>
+									<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6L18 18V6z"/></svg>
+								</button>
+								<button type="button" class="rp-pb-play" id="rp-pb-play" aria-label={t.playLabel}>
+									<svg class="rp-ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+									<svg class="rp-ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2"/></svg>
+								</button>
+								<button type="button" class="rp-pb-ico" id="rp-pb-next" aria-label={t.nextLabel}>
+									<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>
+								</button>
+							</div>
+							<div class="rp-pb-progress-wrap">
+								<span class="rp-mono" id="rp-pb-cur">01:08</span>
+								<button type="button" class="rp-pb-scrub" id="rp-pb-scrub" aria-label={zh ? '播放进度' : 'Playback progress'}>
+									<span class="rp-pb-fill" id="rp-pb-fill" style="width:33%;"></span>
+								</button>
+								<span class="rp-mono" id="rp-pb-dur">{tracks[0].dur}</span>
+							</div>
+						</div>
+
+						<div class="rp-pb-right">
+							<button type="button" class="rp-pb-ico" id="rp-pb-repeat" aria-label={t.repeatLabel} title={t.repeatLabel}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+								</svg>
+							</button>
+							<button type="button" class="rp-pb-ico" id="rp-pb-queue" aria-label={t.openQueue} title={t.openQueue}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+									<path d="M3 6h14"/><path d="M3 12h14"/><path d="M3 18h10"/>
+								</svg>
+							</button>
+						</div>
+					</div>
+				</div>
 			</div>
-			{copy.tabs.map((name, idx) => (
+		</div>
+	</div>
+
+	<!-- Bottom Accent Preset Swatches -->
+	<div class="rp-wb-bar" id="rp-theme-bar">
+		<span class="rp-wb-hint">{t.themeHint}</span>
+		<div class="rp-wb-swatches" role="radiogroup" aria-label={t.themeHint}>
+			{palettes.map((p) => (
 				<button
 					type="button"
-					role="tab"
-					class:list={['rp-demo-tab', { 'is-active': idx === 0 }]}
-					aria-selected={idx === 0 ? 'true' : 'false'}
-					data-demo-tab={idx}
+					class="rp-wb-swatch"
+					data-palette-id={p.id}
+					data-vars={JSON.stringify(p.vars)}
+					aria-checked="false"
 				>
-					{name}
+					<span class="rp-wb-swatch-dot" style={`background:${p.swatch};border-color:${p.accentSwatch};`}>
+						<i style={`background:${p.accentSwatch};`}></i>
+					</span>
+					<span>{p.label}</span>
 				</button>
 			))}
 		</div>
-
-		<div class="rp-demo-main">
-			<div class="rp-demo-panel is-active" data-demo-panel="0">
-				<div class="rp-demo-hero-row">
-					<div class="rp-demo-cover" aria-hidden="true">
-						<span class="rp-demo-disc"></span>
-					</div>
-					<div>
-						<div class="rp-demo-title">{copy.heroTitle}</div>
-						<div class="rp-demo-sub">{copy.heroSub}</div>
-						<div class="rp-demo-tags">
-							<span>FLAC</span>
-							<span>TTML</span>
-							<span>Rust + Rune</span>
-						</div>
-					</div>
-				</div>
-				<div class="rp-demo-list">
-					{copy.queue.map((t, i) => (
-						<div class:list={['rp-demo-track', { 'is-active': i === 0 }]} data-demo-track={i}>
-							<span class="rp-demo-track-name">{t.title}</span>
-							<span class="rp-demo-track-meta">{t.artist}</span>
-							<span class="rp-demo-track-dur">{t.dur}</span>
-						</div>
-					))}
-				</div>
-			</div>
-
-			<div class="rp-demo-panel" data-demo-panel="1" hidden>
-				<div class="rp-demo-sub" style="margin-bottom:0.75rem;">
-					{zh ? 'SQLite 本地曲库 · CUE 分轨 · 标签编辑' : 'Local SQLite Library · CUE Sheets · Tag Editor'}
-				</div>
-				<div class="rp-demo-list">
-					{copy.queue.map((t) => (
-						<div class="rp-demo-track">
-							<span class="rp-demo-track-name">{t.title}</span>
-							<span class="rp-demo-track-meta">{t.artist}</span>
-							<span class="rp-demo-track-dur">{t.dur}</span>
-						</div>
-					))}
-				</div>
-			</div>
-
-			<div class="rp-demo-panel" data-demo-panel="2" hidden>
-				<div class="rp-demo-lyrics">
-					{copy.lyrics.map((line, i) => (
-						<p class:list={['rp-demo-lyric', { 'is-now': i === 1 }]} data-demo-lyric={i}>{line}</p>
-					))}
-				</div>
-			</div>
-
-			<div class="rp-demo-panel" data-demo-panel="3" hidden>
-				<div class="rp-demo-sub" style="margin-bottom:0.75rem;">
-					{zh ? '播放队列 · 3 首曲目' : 'Up Next · 3 Tracks'}
-				</div>
-				<div class="rp-demo-list">
-					{copy.queue.map((t, i) => (
-						<div class:list={['rp-demo-track', { 'is-active': i === 0 }]}>
-							<span class="rp-demo-track-name">{`${i + 1}. ${t.title}`}</span>
-							<span class="rp-demo-track-dur">{t.dur}</span>
-						</div>
-					))}
-				</div>
-			</div>
-		</div>
 	</div>
-
-	<div class="rp-demo-bar">
-		<div class="rp-demo-bar-meta">
-			<span class="rp-demo-bar-title" data-demo-now>{copy.heroTitle}</span>
-			<span class="rp-demo-bar-sub">{copy.heroSub}</span>
-		</div>
-		<button type="button" class="rp-demo-play" data-demo-play aria-label={copy.play}>
-			<span data-demo-play-text>{zh ? '模拟播放' : 'Play'}</span>
-		</button>
-		<div class="rp-demo-progress" aria-hidden="true">
-			<span class="rp-demo-progress-fill" data-demo-fill></span>
-		</div>
-	</div>
-	<p class="rp-demo-note">{copy.note}</p>
 </section>
 
 <style>
-	.rp-demo {
-		margin-inline: auto;
-		max-width: 960px;
+	.rp-wb-section {
+		margin-top: 2.25rem;
 	}
 
-	.rp-demo-frame {
-		display: grid;
-		grid-template-columns: 1fr;
-		border: 1px solid var(--rp-border);
-		border-bottom: none;
-		border-radius: 1.15rem 1.15rem 0 0;
-		background: var(--rp-surface);
+	.rp-wc-stage {
+		position: relative;
+		border-radius: 22px;
+		padding: clamp(1rem, 3vw, 2.5rem);
 		overflow: hidden;
-		box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.28);
+		border: 1px solid var(--rp-border);
+		background: var(--rp-surface);
 	}
 
-	@media (min-width: 720px) {
-		.rp-demo-frame {
-			grid-template-columns: 176px minmax(0, 1fr);
-		}
+	.rp-wc-backdrop {
+		position: absolute;
+		inset: -24px;
+		z-index: 0;
+		background-size: cover;
+		background-position: center;
+		background-repeat: no-repeat;
+		transform: translate3d(var(--bg-px, 0px), var(--bg-parallax, 0px), 0) scale(1.06);
 	}
 
-	.rp-demo-sidebar {
-		background: var(--rp-chrome);
-		border-bottom: 1px solid var(--rp-border);
-		padding: 0.75rem;
-		display: flex;
-		flex-direction: row;
-		align-items: center;
-		gap: 0.35rem;
-		overflow-x: auto;
+	.rp-wc-vignette {
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(circle at 50% 45%, transparent 52%, rgba(28, 26, 22, 0.08) 100%);
 	}
 
-	@media (min-width: 720px) {
-		.rp-demo-sidebar {
-			border-bottom: none;
-			border-right: 1px solid var(--rp-border);
-			flex-direction: column;
-			align-items: stretch;
-			padding: 0.9rem 0.75rem;
-		}
+	.rp-wb-3d {
+		position: relative;
+		z-index: 1;
+		transform-origin: 50% 72%;
+		transform:
+			perspective(1200px)
+			translate3d(0, var(--scroll-ty, 0px), 0)
+			scale(var(--scroll-sc, 1))
+			rotateX(var(--tilt-x, 0deg))
+			rotateY(var(--tilt-y, 0deg));
 	}
 
-	.rp-demo-dots {
-		display: none;
-		gap: 0.4rem;
-		padding: 0.15rem 0.35rem 0.65rem;
+	.rp-app-window {
+		--wb-bg: #efece5;
+		--wb-canvas: #f4f2ed;
+		--wb-surface: #faf9f6;
+		--wb-border: #dfdcd3;
+		--wb-text: #232321;
+		--wb-muted: #5a5853;
+		--wb-accent: #3d6599;
+		--wb-accent-soft: #e6eef6;
+		--wb-accent-text: #294a75;
+		--wb-on-accent: #faf9f6;
+		--wb-sel: #e6eef6;
+
+		position: relative;
+		display: grid;
+		grid-template-columns: 188px minmax(0, 1fr);
+		min-height: 520px;
+		border-radius: 12px;
+		overflow: hidden;
+		background: var(--wb-canvas);
+		color: var(--wb-text);
+		font-size: 13px;
+		box-shadow:
+			0 var(--win-shadow-y, 30px) 74px -16px rgba(24, 22, 18, 0.28),
+			0 12px 28px -8px rgba(24, 22, 18, 0.14),
+			0 0 0 1px rgba(0, 0, 0, 0.08);
+		transition:
+			grid-template-columns 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			background-color 0.24s ease,
+			color 0.24s ease;
 	}
 
-	@media (min-width: 720px) {
-		.rp-demo-dots {
-			display: flex;
-		}
+	.rp-app-window[data-layout='float'] {
+		padding: 8px;
+		gap: 8px;
+		background: var(--wb-bg);
 	}
 
-	.rp-demo-dots span {
-		width: 10px;
-		height: 10px;
-		border-radius: 999px;
-		background: var(--rp-border-strong);
+	.rp-app-window[data-layout='float'] .rp-sb,
+	.rp-app-window[data-layout='float'] .rp-wb-main {
+		border-radius: 10px;
+		border: 1px solid var(--wb-border);
+		overflow: hidden;
 	}
 
-	.rp-demo-tab {
-		appearance: none;
-		border: none;
-		background: transparent;
-		color: var(--rp-muted);
-		font: inherit;
-		font-size: 0.88rem;
-		font-weight: 500;
-		padding: 0.45rem 0.75rem;
-		border-radius: 0.5rem;
-		text-align: left;
-		cursor: pointer;
-		white-space: nowrap;
+	.rp-app-window.is-pulsing {
+		animation: rpThemePulse 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
-	.rp-demo-tab:hover {
-		background: var(--rp-selection);
-		color: var(--rp-text);
+	@keyframes rpThemePulse {
+		0% { transform: scale(1); }
+		40% { transform: scale(0.992); }
+		100% { transform: scale(1); }
 	}
 
-	.rp-demo-tab.is-active {
-		background: var(--rp-accent-soft);
-		color: var(--rp-accent-text);
-		font-weight: 600;
+	.rp-wb-sheen {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		z-index: 12;
+		background: radial-gradient(
+			620px circle at var(--sheen-x, 50%) var(--sheen-y, 20%),
+			rgba(255, 255, 255, 0.13),
+			transparent 62%
+		);
+		mix-blend-mode: soft-light;
 	}
 
-	.rp-demo-main {
-		padding: 1.35rem 1.5rem;
-		min-height: 224px;
+	.rp-mono {
+		font-family: ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, monospace;
+		font-variant-numeric: tabular-nums;
 	}
 
-	.rp-demo-hero-row {
-		display: flex;
-		align-items: center;
-		gap: 1.15rem;
-		margin-bottom: 1.15rem;
-	}
-
-	.rp-demo-cover {
-		width: 72px;
-		height: 72px;
-		border-radius: 0.9rem;
-		background: linear-gradient(135deg, #3d6599 0%, #5c998f 100%);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-	}
-
-	.rp-demo-disc {
-		width: 44px;
-		height: 44px;
-		border-radius: 999px;
-		background: radial-gradient(circle, #faf9f6 0 18%, #1b1b1a 20% 100%);
-		border: 2px solid rgba(255, 255, 255, 0.25);
-	}
-
-	.rp-demo-title {
-		font-size: 1.15rem;
-		font-weight: 650;
-		color: var(--rp-text);
-	}
-
-	.rp-demo-sub {
-		font-size: 0.85rem;
-		color: var(--rp-muted);
-		margin-top: 0.15rem;
-	}
-
-	.rp-demo-tags {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.35rem;
-		margin-top: 0.5rem;
-	}
-
-	.rp-demo-tags span {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.72rem;
-		padding: 0.1rem 0.45rem;
-		border-radius: 999px;
-		background: var(--rp-code-bg);
-		color: var(--rp-text-body);
-	}
-
-	.rp-demo-list {
+	/* Sidebar */
+	.rp-sb {
 		display: flex;
 		flex-direction: column;
-		gap: 0.4rem;
+		background: var(--wb-bg);
+		border-right: 1px solid var(--wb-border);
+		transition: background-color 0.24s ease, border-color 0.24s ease;
 	}
 
-	.rp-demo-track {
+	.rp-sb-lights {
+		display: flex;
+		align-items: center;
+		padding: 13px 14px 8px;
+	}
+
+	.rp-traffic {
+		display: inline-flex;
+		gap: 6px;
+	}
+
+	.rp-traffic i {
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		display: block;
+	}
+
+	.tl-r { background: #ec6a5e; }
+	.tl-y { background: #f4bf4f; }
+	.tl-g { background: #61c554; }
+
+	.rp-sb-top {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding: 0.5rem 0.75rem;
-		border-radius: 0.55rem;
-		background: var(--rp-canvas);
-		border: 1px solid var(--rp-border);
-		font-size: 0.86rem;
+		padding: 4px 10px 8px 14px;
 	}
 
-	.rp-demo-track.is-active {
-		border-color: var(--rp-accent);
-		background: var(--rp-accent-soft);
-		color: var(--rp-accent-text);
-	}
-
-	.rp-demo-track-name {
-		font-weight: 550;
-	}
-
-	.rp-demo-track-meta {
-		color: var(--rp-muted);
-		font-size: 0.8rem;
-		margin-left: auto;
-	}
-
-	.rp-demo-track-dur {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.78rem;
-		font-variant-numeric: tabular-nums;
-		color: var(--rp-muted);
-	}
-
-	.rp-demo-lyrics {
-		display: flex;
-		flex-direction: column;
-		gap: 0.65rem;
-		padding-block: 0.5rem;
-	}
-
-	.rp-demo-lyric {
-		margin: 0;
-		font-size: 1.05rem;
-		color: var(--rp-muted);
-		transition: color 0.2s ease, transform 0.2s ease;
-	}
-
-	.rp-demo-lyric.is-now {
-		font-size: 1.25rem;
-		font-weight: 650;
-		color: var(--rp-accent-text);
-	}
-
-	.rp-demo-bar {
-		display: flex;
-		flex-wrap: wrap;
+	.rp-sb-brand {
+		display: inline-flex;
 		align-items: center;
-		gap: 0.75rem 1rem;
-		padding: 0.8rem 1.25rem;
-		border: 1px solid var(--rp-border);
-		border-radius: 0 0 1.15rem 1.15rem;
-		background: var(--rp-chrome);
+		gap: 7px;
+		font-weight: 600;
+		font-size: 13.5px;
+		color: var(--wb-text);
 	}
 
-	.rp-demo-bar-meta {
+	.rp-sb-brand svg {
+		width: 19px;
+		height: 19px;
+	}
+
+	.rp-ico-btn {
+		position: relative;
+		width: 26px;
+		height: 26px;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--wb-muted);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		flex-shrink: 0;
+		transition: background-color 0.14s ease, color 0.14s ease;
+	}
+
+	.rp-ico-btn:hover {
+		background: color-mix(in srgb, var(--wb-text) 5%, transparent);
+		color: var(--wb-text);
+	}
+
+	.rp-ico-btn svg {
+		width: 15px;
+		height: 15px;
+	}
+
+	.rp-sb-logo-col,
+	.rp-sb-ico-open {
+		display: none;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] {
+		grid-template-columns: 70px minmax(0, 1fr);
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-lights {
+		justify-content: center;
+		padding: 12px 10px 4px;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-top {
+		justify-content: center;
+		padding: 0 8px 6px;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-brand,
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-group-lbl,
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-label,
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-badge,
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-status-text {
+		display: none;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-toggle {
+		width: 34px;
+		height: 34px;
+		border-radius: 8px;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-ico-close {
+		display: none;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-logo-col,
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-ico-open {
+		display: block;
+		position: absolute;
+		transition: opacity 0.18s ease;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-logo-col {
+		width: 19px;
+		height: 19px;
+		opacity: 1;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-ico-open {
+		opacity: 0;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-toggle:hover .rp-sb-logo-col {
+		opacity: 0;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-toggle:hover .rp-sb-ico-open {
+		opacity: 1;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-nav {
+		align-items: center;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-thumb {
+		width: 44px;
+		left: 50%;
+		right: auto;
+		margin-left: -22px;
+		border-radius: 10px;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-item {
+		width: 44px;
+		padding: 0;
+		justify-content: center;
+		border-radius: 10px;
+	}
+
+	.rp-app-window[data-sidebar='collapsed'] .rp-sb-status {
+		justify-content: center;
+		padding-inline: 0;
+	}
+
+	.rp-sb-nav {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		min-width: 160px;
+		gap: 3px;
+		padding: 4px 8px;
+		flex: 1;
 	}
 
-	.rp-demo-bar-title {
-		font-size: 0.88rem;
+	.rp-sb-group-lbl {
+		font-size: 10.5px;
 		font-weight: 600;
-		color: var(--rp-text);
+		color: var(--wb-muted);
+		padding: 6px 10px 2px;
+		opacity: 0.85;
 	}
 
-	.rp-demo-bar-sub {
-		font-size: 0.76rem;
-		color: var(--rp-muted);
+	.rp-sb-sep {
+		height: 1px;
+		margin: 5px 8px;
+		background: var(--wb-border);
 	}
 
-	.rp-demo-play {
-		appearance: none;
+	.rp-sb-thumb {
+		position: absolute;
+		left: 8px;
+		right: 8px;
+		top: 0;
+		height: 33px;
+		border-radius: 7px;
+		background: var(--wb-sel);
+		pointer-events: none;
+		z-index: 0;
+		transition:
+			transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+			background-color 0.24s ease;
+	}
+
+	.rp-sb-item {
+		position: relative;
+		z-index: 1;
+		height: 33px;
+		padding: 0 10px;
 		border: none;
-		border-radius: 999px;
-		padding: 0.42rem 1rem;
-		background: var(--rp-accent);
-		color: var(--rp-accent-invert);
-		font: inherit;
-		font-size: 0.82rem;
+		border-radius: 7px;
+		background: transparent;
+		color: var(--wb-muted);
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		font-size: 12.5px;
+		font-weight: 450;
+		cursor: pointer;
+		text-align: left;
+		transition: color 0.14s ease, background-color 0.14s ease;
+	}
+
+	.rp-sb-item svg {
+		width: 15px;
+		height: 15px;
+		flex-shrink: 0;
+	}
+
+	.rp-sb-item:hover:not(.is-on) {
+		background: color-mix(in srgb, var(--wb-text) 3.5%, transparent);
+		color: var(--wb-text);
+	}
+
+	.rp-sb-item.is-on {
+		color: var(--wb-accent-text);
 		font-weight: 600;
+	}
+
+	.rp-sb-badge {
+		margin-left: auto;
+		padding: 1px 6px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--wb-accent) 16%, transparent);
+		color: var(--wb-accent-text);
+		font-size: 10.5px;
+		font-weight: 600;
+	}
+
+	.rp-sb-status-wrap {
+		padding: 8px;
+		border-top: 1px solid var(--wb-border);
+	}
+
+	.rp-sb-status {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		padding: 4px 8px;
+		font-size: 11.5px;
+		color: var(--wb-muted);
+	}
+
+	.rp-status-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #2e8b57;
+		flex-shrink: 0;
+	}
+
+	/* Main Column */
+	.rp-wb-main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		background: var(--wb-canvas);
+	}
+
+	.rp-wb-canvas {
+		flex: 1;
+		min-width: 0;
+		padding: 16px 20px 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.rp-canvas-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		min-height: 28px;
+	}
+
+	.rp-canvas-head h3 {
+		margin: 0;
+		font-size: 17px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+	}
+
+	.rp-canvas-head-right {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.rp-chip-pill {
+		padding: 2px 8px;
+		border-radius: 999px;
+		border: 1px solid var(--wb-border);
+		background: var(--wb-surface);
+		color: var(--wb-muted);
+		font-size: 11px;
+	}
+
+	.rp-head-btn {
+		width: 28px;
+		height: 28px;
+		border-radius: 6px;
+		border: none;
+		background: transparent;
+		color: var(--wb-muted);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		cursor: pointer;
 	}
 
-	.rp-demo-progress {
+	.rp-head-btn:hover {
+		background: color-mix(in srgb, var(--wb-text) 5%, transparent);
+		color: var(--wb-text);
+	}
+
+	.rp-head-btn svg {
+		width: 15px;
+		height: 15px;
+	}
+
+	.rp-pages {
 		flex: 1;
-		min-width: 140px;
-		height: 5px;
+		min-height: 356px;
+	}
+
+	.rp-page {
+		display: none;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.rp-page.is-active {
+		display: flex;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.rp-page.is-active {
+			animation: rpPaneIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+	}
+
+	@keyframes rpPaneIn {
+		from { opacity: 0; transform: translate3d(0, 6px, 0); }
+		to { opacity: 1; transform: none; }
+	}
+
+	.rp-card {
+		background: var(--wb-surface);
+		border: 1px solid var(--wb-border);
+		border-radius: 10px;
+		box-shadow: 0 1px 2.5px rgba(28, 25, 20, 0.04);
+		transition: background-color 0.24s ease, border-color 0.24s ease;
+	}
+
+	/* Now Playing Hero Card */
+	.rp-now-card {
+		position: relative;
+		overflow: hidden;
+		padding: 18px 20px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+	}
+
+	.rp-now-glow {
+		position: absolute;
+		right: -60px;
+		top: -70px;
+		width: 240px;
+		height: 240px;
+		border-radius: 50%;
+		background: radial-gradient(circle, color-mix(in srgb, var(--wb-accent) 18%, transparent), transparent 68%);
+		pointer-events: none;
+	}
+
+	.rp-now-left {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		min-width: 0;
+		flex: 1;
+	}
+
+	.rp-album-art {
+		width: 68px;
+		height: 68px;
+		border-radius: 12px;
+		background: linear-gradient(135deg, var(--cov-a), var(--cov-b));
+		display: grid;
+		place-items: center;
+		flex-shrink: 0;
+		box-shadow: 0 8px 18px -6px rgba(0, 0, 0, 0.24);
+	}
+
+	.rp-vinyl-disc {
+		width: 42px;
+		height: 42px;
+		border-radius: 50%;
+		background: radial-gradient(circle, #faf9f6 0 16%, rgba(22, 22, 21, 0.92) 19% 68%, rgba(48, 48, 46, 0.85) 70% 100%);
+		border: 1.5px solid rgba(255, 255, 255, 0.24);
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.rp-app-window[data-playing='true'] .rp-vinyl-disc {
+			animation: rpSpinDisc 12s linear infinite;
+		}
+	}
+
+	@keyframes rpSpinDisc {
+		to { transform: rotate(360deg); }
+	}
+
+	.rp-now-info {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+
+	.rp-now-row1 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11.5px;
+	}
+
+	.rp-state-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 1px 7px;
 		border-radius: 999px;
-		background: var(--rp-border-strong);
+		background: var(--wb-accent-soft);
+		color: var(--wb-accent-text);
+		font-weight: 550;
+	}
+
+	.rp-state-dot {
+		width: 5px;
+		height: 5px;
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	.rp-now-fmt {
+		color: var(--wb-muted);
+	}
+
+	.rp-now-title {
+		font-size: 19px;
+		font-weight: 650;
+		letter-spacing: -0.02em;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-now-sub {
+		font-size: 12px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-now-right {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.rp-mode-segs {
+		display: inline-flex;
+		padding: 2px;
+		border-radius: 7px;
+		background: var(--wb-bg);
+		border: 1px solid var(--wb-border);
+		gap: 2px;
+	}
+
+	.rp-seg-btn {
+		padding: 4px 9px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--wb-muted);
+		font-size: 11px;
+		cursor: pointer;
+		transition: background-color 0.14s ease, color 0.14s ease;
+	}
+
+	.rp-seg-btn.is-on {
+		background: var(--wb-surface);
+		color: var(--wb-accent-text);
+		font-weight: 600;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+	}
+
+	.rp-hero-play-btn {
+		width: 52px;
+		height: 52px;
+		border: none;
+		border-radius: 50%;
+		background: var(--wb-accent);
+		color: var(--wb-on-accent);
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+		box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--wb-accent) 45%, transparent);
+		transition: transform 0.16s ease, opacity 0.14s ease;
+	}
+
+	.rp-hero-play-btn:hover {
+		opacity: 0.92;
+		transform: scale(1.03);
+	}
+
+	.rp-hero-play-btn:active {
+		transform: scale(0.95);
+	}
+
+	.rp-hero-play-btn svg {
+		width: 22px;
+		height: 22px;
+	}
+
+	.rp-ico-pause {
+		display: none;
+	}
+
+	.rp-app-window[data-playing='true'] .rp-ico-play {
+		display: none;
+	}
+
+	.rp-app-window[data-playing='true'] .rp-ico-pause {
+		display: block;
+	}
+
+	/* Wave / Mini Lyric Card */
+	.rp-wave-card {
+		padding: 14px 16px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 156px;
+		gap: 16px;
+		align-items: center;
+	}
+
+	.rp-wave-left {
+		min-width: 0;
+	}
+
+	.rp-card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+
+	.rp-card-title {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--wb-text);
+	}
+
+	.rp-ghost-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 6px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--wb-accent-text);
+		font-size: 11.5px;
+		font-weight: 550;
+		cursor: pointer;
+	}
+
+	.rp-ghost-btn:hover {
+		background: color-mix(in srgb, var(--wb-accent) 10%, transparent);
+	}
+
+	.rp-ghost-btn svg {
+		width: 12px;
+		height: 12px;
+	}
+
+	.rp-mini-lyric-prev {
+		margin: 0;
+		font-size: 12px;
+		color: var(--wb-muted);
+		opacity: 0.72;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-mini-lyric-now {
+		margin: 3px 0 2px;
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--wb-accent-text);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-mini-lyric-tr {
+		margin: 0;
+		font-size: 11.5px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-wave-rail {
+		border-left: 1px solid var(--wb-border);
+		padding-left: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.rp-eq-bars {
+		height: 46px;
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 3px;
+	}
+
+	.rp-eq-bars i {
+		flex: 1;
+		height: var(--bar-h);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--wb-accent) 55%, var(--wb-border));
+		transform-origin: bottom;
+		transition: background-color 0.2s ease, transform 0.25s ease;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.rp-app-window[data-playing='true'] .rp-eq-bars i {
+			background: var(--wb-accent);
+			animation: rpEqPulse 1.1s ease-in-out infinite alternate;
+			animation-delay: calc(var(--bar-i) * 90ms);
+		}
+	}
+
+	@keyframes rpEqPulse {
+		from { transform: scaleY(0.4); }
+		to { transform: scaleY(1); }
+	}
+
+	.rp-wave-meta {
+		display: flex;
+		justify-content: space-between;
+		font-size: 10.5px;
+		color: var(--wb-muted);
+	}
+
+	/* Bottom Grid */
+	.rp-bottom-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 252px;
+		gap: 12px;
+	}
+
+	.rp-tracks-card,
+	.rp-stats-card {
+		padding: 13px 15px;
+	}
+
+	.rp-tracks-card {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.rp-quick-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 7px 9px;
+		flex: 1;
+		align-content: center;
+	}
+
+	.rp-track-pill {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 9px;
+		border: 1px solid transparent;
+		border-radius: 7px;
+		background: var(--wb-canvas);
+		color: var(--wb-text);
+		cursor: pointer;
+		text-align: left;
+		min-width: 0;
+		transition: background-color 0.14s ease, border-color 0.14s ease;
+	}
+
+	.rp-track-pill:hover:not(.is-on) {
+		background: color-mix(in srgb, var(--wb-text) 4%, var(--wb-canvas));
+	}
+
+	.rp-track-pill.is-on {
+		background: var(--wb-sel);
+		border-color: color-mix(in srgb, var(--wb-accent) 40%, transparent);
+	}
+
+	.rp-track-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+
+	.rp-track-pill-txt {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.rp-track-pill-txt strong {
+		font-size: 12px;
+		font-weight: 550;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-track-pill.is-on .rp-track-pill-txt strong {
+		color: var(--wb-accent-text);
+	}
+
+	.rp-track-pill-txt small {
+		font-size: 10.5px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-track-pill-dur {
+		font-size: 10.5px;
+		color: var(--wb-muted);
+		flex-shrink: 0;
+	}
+
+	.rp-status-col {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.rp-stats-ver {
+		font-size: 11px;
+		color: var(--wb-muted);
+	}
+
+	.rp-stats-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 6px;
+	}
+
+	.rp-rt-col {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.rp-rt-col.has-sep {
+		border-left: 1px solid var(--wb-border);
+		padding-left: 9px;
+	}
+
+	.rp-rt-lbl {
+		font-size: 10.5px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-rt-col strong {
+		font-size: 15px;
+		font-weight: 650;
+		color: var(--wb-text);
+	}
+
+	.rp-rt-col small {
+		font-size: 10px;
+		font-weight: 400;
+		color: var(--wb-muted);
+	}
+
+	.rp-mini-note-card {
+		padding: 9px 12px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11.5px;
+		color: var(--wb-muted);
+	}
+
+	.rp-badge-soft {
+		padding: 2px 7px;
+		border-radius: 999px;
+		background: var(--wb-accent-soft);
+		color: var(--wb-accent-text);
+		font-size: 10.5px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	/* Library / Queue / Liked */
+	.rp-lib-toolbar,
+	.rp-lyric-toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	.rp-search-input {
+		flex: 1;
+		min-width: 180px;
+		height: 30px;
+		padding: 0 10px;
+		border-radius: 7px;
+		border: 1px solid var(--wb-border);
+		background: var(--wb-surface);
+		color: var(--wb-text);
+		font-size: 12px;
+		outline: none;
+	}
+
+	.rp-filter-pills,
+	.rp-lyric-controls {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.rp-mini-btn {
+		padding: 4px 9px;
+		border-radius: 6px;
+		border: 1px solid var(--wb-border);
+		background: var(--wb-surface);
+		color: var(--wb-muted);
+		font-size: 11.5px;
+		cursor: pointer;
+	}
+
+	.rp-mini-btn.is-on {
+		border-color: var(--wb-accent);
+		background: var(--wb-accent-soft);
+		color: var(--wb-accent-text);
+		font-weight: 600;
+	}
+
+	.rp-hint-small {
+		font-size: 11.5px;
+		color: var(--wb-muted);
+	}
+
+	.rp-table-card {
 		overflow: hidden;
 	}
 
-	.rp-demo-progress-fill {
-		display: block;
-		height: 100%;
-		width: 34%;
-		background: var(--rp-accent);
-		transition: width 0.25s linear;
+	.rp-lib-row[hidden],
+	.rp-lyric-roma[hidden],
+	.rp-lyric-trans[hidden],
+	.rp-empty-note[hidden] {
+		display: none;
 	}
 
-	.rp-demo-note {
-		margin: 0.65rem 0 0;
+	.rp-empty-note {
+		padding: 18px;
+		font-size: 12px;
+		color: var(--wb-muted);
 		text-align: center;
-		font-size: 0.78rem;
+	}
+
+	.rp-lib-row {
+		width: 100%;
+		padding: 9px 13px;
+		border: none;
+		border-bottom: 1px solid var(--wb-border);
+		background: transparent;
+		color: var(--wb-text);
+		display: grid;
+		grid-template-columns: 32px minmax(0, 1fr) auto auto;
+		align-items: center;
+		gap: 10px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.rp-lib-row:last-child {
+		border-bottom: none;
+	}
+
+	.rp-lib-row:hover,
+	.rp-lib-row.is-on {
+		background: var(--wb-sel);
+	}
+
+	.rp-lib-row.is-on .rp-lib-main strong {
+		color: var(--wb-accent-text);
+	}
+
+	.rp-lib-cov {
+		width: 30px;
+		height: 30px;
+		border-radius: 6px;
+	}
+
+	.rp-q-num {
+		font-size: 12px;
+		color: var(--wb-muted);
+		text-align: center;
+	}
+
+	.rp-lib-main {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.rp-lib-main strong {
+		font-size: 12.5px;
+		font-weight: 550;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-lib-main small {
+		font-size: 11px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-fmt-tag {
+		padding: 1px 6px;
+		border-radius: 4px;
+		background: var(--wb-accent-soft);
+		color: var(--wb-accent-text);
+		font-size: 10.5px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.rp-lib-dur {
+		font-size: 11.5px;
+		color: var(--wb-muted);
+	}
+
+	/* Lyrics Page */
+	.rp-offset-box {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 5px;
+		border-radius: 6px;
+		border: 1px solid var(--wb-border);
+		background: var(--wb-surface);
+		font-size: 11px;
+	}
+
+	.rp-offset-box button {
+		width: 20px;
+		height: 20px;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--wb-text);
+		cursor: pointer;
+	}
+
+	.rp-offset-box button:hover {
+		background: var(--wb-sel);
+	}
+
+	.rp-lyric-stage {
+		padding: 20px 22px;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.rp-lyric-item p {
+		margin: 0;
+		transition: color 0.18s ease, font-size 0.18s ease;
+	}
+
+	.rp-lyric-roma {
+		font-size: 11px;
+		color: var(--wb-muted);
+		margin-bottom: 2px;
+	}
+
+	.rp-lyric-main {
+		font-size: 15px;
+		color: var(--wb-muted);
+	}
+
+	.rp-lyric-trans {
+		font-size: 12px;
+		color: var(--wb-muted);
+		opacity: 0.78;
+		margin-top: 2px;
+	}
+
+	.rp-lyric-item.is-now .rp-lyric-main {
+		font-size: 19px;
+		font-weight: 650;
+		color: var(--wb-accent-text);
+	}
+
+	.rp-lyric-item.is-now .rp-lyric-trans {
+		color: var(--wb-text);
+		opacity: 0.85;
+	}
+
+	/* Settings Page */
+	.rp-settings-card {
+		padding: 6px 16px;
+	}
+
+	.rp-set-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 13px 0;
+		border-bottom: 1px solid var(--wb-border);
+	}
+
+	.rp-set-row:last-child {
+		border-bottom: none;
+	}
+
+	.rp-set-row strong {
+		display: block;
+		font-size: 13px;
+		font-weight: 550;
+	}
+
+	.rp-set-row small {
+		display: block;
+		font-size: 11.5px;
+		color: var(--wb-muted);
+		margin-top: 2px;
+	}
+
+	.rp-switch {
+		width: 36px;
+		height: 20px;
+		padding: 2px;
+		border: none;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--wb-text) 18%, transparent);
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+		flex-shrink: 0;
+		transition: background-color 0.2s ease;
+	}
+
+	.rp-switch i {
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+		transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.rp-switch[aria-checked='true'] {
+		background: var(--wb-accent);
+	}
+
+	.rp-switch[aria-checked='true'] i {
+		transform: translateX(16px);
+	}
+
+	/* Integrated Player Bar */
+	.rp-player-bar {
+		padding: 10px 18px;
+		border-top: 1px solid var(--wb-border);
+		background: var(--wb-bg);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+		align-items: center;
+		gap: 14px;
+	}
+
+	.rp-pb-left {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.rp-pb-cov {
+		width: 36px;
+		height: 36px;
+		border-radius: 7px;
+		flex-shrink: 0;
+	}
+
+	.rp-pb-meta {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.rp-pb-meta strong {
+		font-size: 12.5px;
+		font-weight: 600;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-pb-meta small {
+		font-size: 11px;
+		color: var(--wb-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.rp-pb-ico {
+		width: 28px;
+		height: 28px;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--wb-muted);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		flex-shrink: 0;
+		transition: color 0.14s ease, background-color 0.14s ease;
+	}
+
+	.rp-pb-ico:hover {
+		color: var(--wb-text);
+		background: color-mix(in srgb, var(--wb-text) 5%, transparent);
+	}
+
+	.rp-pb-ico svg {
+		width: 15px;
+		height: 15px;
+	}
+
+	#rp-pb-like[aria-pressed='false'] svg {
+		fill: none;
+	}
+
+	#rp-pb-like[aria-pressed='true'] {
+		color: var(--wb-accent);
+	}
+
+	#rp-pb-repeat[data-mode='one'] {
+		color: var(--wb-accent-text);
+		background: var(--wb-accent-soft);
+	}
+
+	.rp-pb-center {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 5px;
+	}
+
+	.rp-pb-ctrls {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.rp-pb-play {
+		width: 30px;
+		height: 30px;
+		border: none;
+		border-radius: 50%;
+		background: var(--wb-accent);
+		color: var(--wb-on-accent);
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+	}
+
+	.rp-pb-play svg {
+		width: 14px;
+		height: 14px;
+	}
+
+	.rp-pb-progress-wrap {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 10.5px;
+		color: var(--wb-muted);
+	}
+
+	.rp-pb-scrub {
+		position: relative;
+		flex: 1;
+		height: 14px;
+		padding: 0;
+		border: none;
+		background: transparent;
+		display: block;
+		cursor: pointer;
+	}
+
+	.rp-pb-scrub::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 50%;
+		height: 4px;
+		transform: translateY(-50%);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--wb-text) 14%, transparent);
+	}
+
+	.rp-pb-fill {
+		position: absolute;
+		left: 0;
+		top: 50%;
+		height: 4px;
+		transform: translateY(-50%);
+		border-radius: 999px;
+		background: var(--wb-accent);
+		pointer-events: none;
+	}
+
+	.rp-pb-right {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	/* Bottom Theme Swatches Bar */
+	.rp-wb-bar {
+		margin-top: 1.15rem;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 1.25rem;
+	}
+
+	.rp-wb-hint {
+		font-size: 0.8125rem;
 		color: var(--rp-muted);
+	}
+
+	.rp-wb-swatches {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.rp-wb-swatch {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.32rem 0.65rem;
+		border-radius: 999px;
+		border: 1px solid var(--rp-border);
+		background: var(--rp-surface);
+		color: var(--rp-muted);
+		font-size: 0.78rem;
+		cursor: pointer;
+		transition:
+			border-color 0.14s ease,
+			color 0.14s ease,
+			transform 0.14s ease;
+	}
+
+	.rp-wb-swatch:hover {
+		border-color: var(--rp-border-strong);
+		color: var(--rp-text);
+	}
+
+	.rp-wb-swatch[aria-checked='true'] {
+		border-color: var(--rp-accent);
+		color: var(--rp-text);
+		font-weight: 600;
+	}
+
+	.rp-wb-swatch-dot {
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		border: 1px solid;
+		display: grid;
+		place-items: center;
+	}
+
+	.rp-wb-swatch-dot i {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		display: block;
+	}
+
+	/* Mobile responsive workbench */
+	@media (max-width: 820px) {
+		.rp-app-window {
+			grid-template-columns: 1fr;
+		}
+		.rp-sb {
+			flex-direction: row;
+			align-items: center;
+			padding: 6px 10px;
+			border-right: none;
+			border-bottom: 1px solid var(--wb-border);
+			overflow-x: auto;
+		}
+		.rp-sb-lights,
+		.rp-sb-top,
+		.rp-sb-group-lbl,
+		.rp-sb-sep,
+		.rp-sb-badge,
+		.rp-sb-status-wrap,
+		.rp-sb-thumb {
+			display: none;
+		}
+		.rp-sb-nav {
+			flex-direction: row;
+			padding: 0;
+			gap: 4px;
+		}
+		.rp-sb-item {
+			padding: 0 9px;
+			white-space: nowrap;
+		}
+		.rp-sb-label {
+			font-size: 12px;
+		}
+		.rp-wave-card,
+		.rp-bottom-grid {
+			grid-template-columns: 1fr;
+		}
+		.rp-wave-rail {
+			border-left: none;
+			border-top: 1px solid var(--wb-border);
+			padding-left: 0;
+			padding-top: 10px;
+		}
+		.rp-quick-grid {
+			grid-template-columns: 1fr;
+		}
+		.rp-player-bar {
+			grid-template-columns: 1fr;
+			gap: 10px;
+		}
+		.rp-pb-right {
+			display: none;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.rp-app-window,
+		.rp-sb-thumb,
+		.rp-switch i,
+		.rp-wb-3d,
+		.rp-vinyl-disc,
+		.rp-eq-bars i {
+			transition: none;
+			animation: none;
+		}
 	}
 </style>
 
-<script define:vars={{ zh }}>
-	document.querySelectorAll('[data-rp-demo]').forEach((root) => {
-		const tabs = [...root.querySelectorAll('[data-demo-tab]')];
-		const panels = [...root.querySelectorAll('[data-demo-panel]')];
-		const lyrics = [...root.querySelectorAll('[data-demo-lyric]')];
-		const playBtn = root.querySelector('[data-demo-play]');
-		const playText = root.querySelector('[data-demo-play-text]');
-		const fill = root.querySelector('[data-demo-fill]');
+<script define:vars={{ zh, tracks, statusPlaying: t.statusPlaying, statusPaused: t.statusPaused }}>
+	const wb = document.getElementById('rp-workbench');
+	const stage = document.getElementById('rp-wc-stage');
+	const win3d = document.getElementById('rp-wb-3d');
+	if (wb && stage && win3d) {
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const navItems = Array.from(wb.querySelectorAll('.rp-sb-item'));
+		const sbThumb = document.getElementById('rp-sb-thumb');
+		const pages = Array.from(wb.querySelectorAll('.rp-page'));
+		const pageTitle = document.getElementById('rp-page-title');
+		const sbToggle = document.getElementById('rp-sb-toggle');
 
-		tabs.forEach((tab) => {
-			tab.addEventListener('click', () => {
-				const target = tab.getAttribute('data-demo-tab');
-				tabs.forEach((t) => {
-					const active = t === tab;
-					t.classList.toggle('is-active', active);
-					t.setAttribute('aria-selected', active ? 'true' : 'false');
-				});
-				panels.forEach((p) => {
-					const active = p.getAttribute('data-demo-panel') === target;
-					p.classList.toggle('is-active', active);
-					p.hidden = !active;
-				});
+		let trackIdx = 0;
+		let isPlaying = false;
+		let elapsed = 68;
+		let activeFmt = '.ttml';
+		let showTrans = true;
+		let showRoma = false;
+		let offsetTenths = 0;
+		let repeatMode = 'list';
+		let likedFilter = 'all';
+		const likedState = tracks.map((t) => Boolean(t.liked));
+		let timer = 0;
+		let inView = true;
+
+		const fmtTime = (s) => {
+			const clamped = Math.max(0, Math.floor(s));
+			return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+		};
+
+		const moveThumb = () => {
+			const active = wb.querySelector('.rp-sb-item.is-on');
+			if (sbThumb && active instanceof HTMLElement) {
+				sbThumb.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+			}
+		};
+
+		const switchPage = (id) => {
+			wb.setAttribute('data-page', id);
+			navItems.forEach((btn) => {
+				const on = btn.getAttribute('data-page-tab') === id;
+				btn.classList.toggle('is-on', on);
+				if (on && pageTitle) pageTitle.textContent = btn.getAttribute('data-title') || '';
+			});
+			pages.forEach((p) => p.classList.toggle('is-active', p.getAttribute('data-page-panel') === id));
+			moveThumb();
+		};
+
+		navItems.forEach((btn) => {
+			btn.addEventListener('click', () => switchPage(btn.getAttribute('data-page-tab') || 'home'));
+		});
+		sbToggle?.addEventListener('click', () => {
+			const col = wb.getAttribute('data-sidebar') === 'collapsed';
+			wb.setAttribute('data-sidebar', col ? 'open' : 'collapsed');
+			requestAnimationFrame(moveThumb);
+		});
+		document.getElementById('rp-head-lyrics')?.addEventListener('click', () => switchPage('lyrics'));
+		document.getElementById('rp-jump-lyrics')?.addEventListener('click', () => switchPage('lyrics'));
+		document.getElementById('rp-all-lib-btn')?.addEventListener('click', () => switchPage('library'));
+		document.getElementById('rp-pb-queue')?.addEventListener('click', () => switchPage('queue'));
+
+		const renderLiked = () => {
+			const allCount = likedState.filter(Boolean).length;
+			const localCount = tracks.filter((tr, i) => likedState[i] && tr.source === 'local').length;
+			const onlineCount = tracks.filter((tr, i) => likedState[i] && tr.source === 'online').length;
+			const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+			setTxt('rp-liked-badge', allCount);
+			setTxt('rp-cnt-all', allCount);
+			setTxt('rp-cnt-local', localCount);
+			setTxt('rp-cnt-online', onlineCount);
+
+			const container = document.getElementById('rp-liked-list');
+			if (!container) return;
+			let visibleCount = 0;
+			container.querySelectorAll('[data-liked-idx]').forEach((btn) => {
+				const idx = Number(btn.getAttribute('data-liked-idx') || 0);
+				const tr = tracks[idx];
+				const show = Boolean(likedState[idx] && (likedFilter === 'all' || tr.source === likedFilter));
+				btn.hidden = !show;
+				btn.classList.toggle('is-on', idx === trackIdx);
+				if (show) visibleCount += 1;
+			});
+			const emptyEl = document.getElementById('rp-liked-empty');
+			if (emptyEl) emptyEl.hidden = visibleCount > 0;
+		};
+
+		document.querySelectorAll('[data-liked-idx]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				loadTrack(Number(btn.getAttribute('data-liked-idx') || 0), true);
 			});
 		});
 
-		let timer = 0;
-		let pct = 34;
-		let lyricIdx = 1;
+		const renderLyrics = () => {
+			const tr = tracks[trackIdx];
+			const step = tr.durSec / tr.lyrics.length;
+			const activeLine = Math.min(tr.lyrics.length - 1, Math.max(0, Math.floor((elapsed + offsetTenths * 0.1) / step)));
+			const stageEl = document.getElementById('rp-lyric-stage');
+			if (stageEl) {
+				stageEl.querySelectorAll('[data-lyric-row]').forEach((item, i) => {
+					const row = tr.lyrics[i];
+					if (!row) return;
+					item.classList.toggle('is-now', i === activeLine);
+					const romaEl = item.querySelector('.rp-lyric-roma');
+					const mainEl = item.querySelector('.rp-lyric-main');
+					const transEl = item.querySelector('.rp-lyric-trans');
+					if (romaEl) {
+						romaEl.textContent = row.ro;
+						romaEl.hidden = !showRoma;
+					}
+					if (mainEl) mainEl.textContent = row.l;
+					if (transEl) {
+						transEl.textContent = row.tr;
+						transEl.hidden = !showTrans;
+					}
+				});
+			}
+			const prevLine = tr.lyrics[Math.max(0, activeLine - 1)];
+			const curLine = tr.lyrics[activeLine];
+			const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+			setTxt('rp-mini-prev', prevLine.l);
+			setTxt('rp-mini-now', curLine.l);
+			setTxt('rp-mini-tr', curLine.tr);
+		};
+
+		const syncProgressUI = () => {
+			const tr = tracks[trackIdx];
+			const pct = Math.max(0, Math.min(100, (elapsed / tr.durSec) * 100));
+			const fill = document.getElementById('rp-pb-fill');
+			if (fill instanceof HTMLElement) fill.style.width = `${pct.toFixed(1)}%`;
+			const tStr = fmtTime(elapsed);
+			['rp-pb-cur', 'rp-wave-clock'].forEach((id) => {
+				const el = document.getElementById(id);
+				if (el) el.textContent = tStr;
+			});
+			['rp-pb-dur', 'rp-wave-dur'].forEach((id) => {
+				const el = document.getElementById(id);
+				if (el) el.textContent = tr.dur;
+			});
+		};
+
+		const loadTrack = (idx, autoPlay = false) => {
+			trackIdx = (idx + tracks.length) % tracks.length;
+			const tr = tracks[trackIdx];
+			activeFmt = tr.format;
+			elapsed = 0;
+			const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+			setTxt('rp-hero-title', tr.title);
+			setTxt('rp-hero-sub', `${tr.artist} · ${tr.album}`);
+			setTxt('rp-hero-fmt', activeFmt);
+			setTxt('rp-codec-pill', `${tr.codec} · ${activeFmt}`);
+			setTxt('rp-pb-title', tr.title);
+			setTxt('rp-pb-artist', tr.artist);
+			const heroCov = document.getElementById('rp-hero-cover');
+			if (heroCov instanceof HTMLElement) {
+				heroCov.style.setProperty('--cov-a', tr.coverA);
+				heroCov.style.setProperty('--cov-b', tr.coverB);
+			}
+			const pbCov = document.getElementById('rp-pb-cov');
+			if (pbCov instanceof HTMLElement) {
+				pbCov.style.background = `linear-gradient(135deg,${tr.coverA},${tr.coverB})`;
+			}
+			const likeBtn = document.getElementById('rp-pb-like');
+			if (likeBtn) likeBtn.setAttribute('aria-pressed', String(likedState[trackIdx]));
+			wb.querySelectorAll('[data-track-idx]').forEach((el) => {
+				el.classList.toggle('is-on', Number(el.getAttribute('data-track-idx')) === trackIdx);
+			});
+			wb.querySelectorAll('[data-hero-fmt],[data-lyric-fmt]').forEach((el) => {
+				const f = el.getAttribute('data-hero-fmt') || el.getAttribute('data-lyric-fmt');
+				el.classList.toggle('is-on', f === activeFmt);
+			});
+			syncProgressUI();
+			renderLyrics();
+			renderLiked();
+			if (autoPlay) setPlaying(true);
+		};
+
+		const syncTimer = () => {
+			if (timer) { clearInterval(timer); timer = 0; }
+			if (!isPlaying || !inView || document.hidden) return;
+			timer = window.setInterval(() => {
+				const tr = tracks[trackIdx];
+				elapsed += 1;
+				if (elapsed >= tr.durSec) {
+					if (repeatMode === 'one') elapsed = 0;
+					else loadTrack(trackIdx + 1, true);
+					return;
+				}
+				syncProgressUI();
+				renderLyrics();
+			}, 1000);
+		};
+
 		const setPlaying = (on) => {
-			if (playText) {
-				playText.textContent = on ? (zh ? '暂停演示' : 'Pause') : zh ? '模拟播放' : 'Play';
+			isPlaying = on;
+			wb.setAttribute('data-playing', String(on));
+			const st = document.getElementById('rp-play-state');
+			if (st) st.textContent = on ? statusPlaying : statusPaused;
+			syncTimer();
+		};
+
+		document.getElementById('rp-hero-play')?.addEventListener('click', () => setPlaying(!isPlaying));
+		document.getElementById('rp-pb-play')?.addEventListener('click', () => setPlaying(!isPlaying));
+		document.getElementById('rp-pb-prev')?.addEventListener('click', () => loadTrack(trackIdx - 1, isPlaying));
+		document.getElementById('rp-pb-next')?.addEventListener('click', () => loadTrack(trackIdx + 1, isPlaying));
+		document.getElementById('rp-pb-like')?.addEventListener('click', () => {
+			likedState[trackIdx] = !likedState[trackIdx];
+			document.getElementById('rp-pb-like')?.setAttribute('aria-pressed', String(likedState[trackIdx]));
+			renderLiked();
+		});
+		document.getElementById('rp-pb-repeat')?.addEventListener('click', (e) => {
+			repeatMode = repeatMode === 'list' ? 'one' : 'list';
+			(e.currentTarget).setAttribute('data-mode', repeatMode);
+		});
+		document.getElementById('rp-pb-scrub')?.addEventListener('click', (e) => {
+			const rect = e.currentTarget.getBoundingClientRect();
+			const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+			elapsed = Math.round(ratio * tracks[trackIdx].durSec);
+			syncProgressUI();
+			renderLyrics();
+		});
+
+		wb.querySelectorAll('[data-track-idx]').forEach((el) => {
+			el.addEventListener('click', () => {
+				loadTrack(Number(el.getAttribute('data-track-idx') || 0), true);
+			});
+		});
+
+		wb.querySelectorAll('[data-hero-fmt],[data-lyric-fmt]').forEach((el) => {
+			el.addEventListener('click', () => {
+				activeFmt = el.getAttribute('data-hero-fmt') || el.getAttribute('data-lyric-fmt') || '.ttml';
+				wb.querySelectorAll('[data-hero-fmt],[data-lyric-fmt]').forEach((b) => {
+					const f = b.getAttribute('data-hero-fmt') || b.getAttribute('data-lyric-fmt');
+					b.classList.toggle('is-on', f === activeFmt);
+				});
+				const heroFmt = document.getElementById('rp-hero-fmt');
+				if (heroFmt) heroFmt.textContent = activeFmt;
+				const pill = document.getElementById('rp-codec-pill');
+				if (pill) pill.textContent = `${tracks[trackIdx].codec} · ${activeFmt}`;
+			});
+		});
+
+		// Library search & sort
+		const libList = document.getElementById('rp-lib-list');
+		document.getElementById('rp-lib-search')?.addEventListener('input', (e) => {
+			const q = String(e.target.value || '').trim().toLowerCase();
+			libList?.querySelectorAll('.rp-lib-row').forEach((row) => {
+				const hay = row.getAttribute('data-search') || '';
+				row.hidden = Boolean(q && !hay.includes(q));
+			});
+		});
+		wb.querySelectorAll('[data-sort]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				if (!libList) return;
+				const by = btn.getAttribute('data-sort');
+				wb.querySelectorAll('[data-sort]').forEach((b) => b.classList.toggle('is-on', b === btn));
+				const rows = Array.from(libList.querySelectorAll('.rp-lib-row'));
+				rows.sort((a, b) =>
+					by === 'dur'
+						? Number(a.getAttribute('data-dur')) - Number(b.getAttribute('data-dur'))
+						: Number(a.getAttribute('data-track-idx')) - Number(b.getAttribute('data-track-idx'))
+				);
+				rows.forEach((r) => libList.appendChild(r));
+			});
+		});
+
+		// Lyrics toggles & offset
+		document.getElementById('rp-toggle-trans')?.addEventListener('click', (e) => {
+			showTrans = !showTrans;
+			e.currentTarget.classList.toggle('is-on', showTrans);
+			renderLyrics();
+		});
+		document.getElementById('rp-toggle-roma')?.addEventListener('click', (e) => {
+			showRoma = !showRoma;
+			e.currentTarget.classList.toggle('is-on', showRoma);
+			renderLyrics();
+		});
+		const stepOff = (delta) => {
+			offsetTenths = Math.max(-100, Math.min(100, offsetTenths + delta));
+			const el = document.getElementById('rp-off-val');
+			if (el) el.textContent = `${offsetTenths > 0 ? '+' : ''}${(offsetTenths / 10).toFixed(1)}s`;
+			renderLyrics();
+		};
+		document.getElementById('rp-off-minus')?.addEventListener('click', () => stepOff(-5));
+		document.getElementById('rp-off-plus')?.addEventListener('click', () => stepOff(5));
+
+		// Liked tabs
+		wb.querySelectorAll('[data-liked-filter]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				likedFilter = btn.getAttribute('data-liked-filter') || 'all';
+				wb.querySelectorAll('[data-liked-filter]').forEach((b) => b.classList.toggle('is-on', b === btn));
+				renderLiked();
+			});
+		});
+
+		// Settings toggles
+		wb.querySelectorAll('[data-layout-mode]').forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const mode = btn.getAttribute('data-layout-mode') || 'default';
+				wb.setAttribute('data-layout', mode);
+				wb.setAttribute('data-sidebar', mode === 'full' ? 'collapsed' : 'open');
+				wb.querySelectorAll('[data-layout-mode]').forEach((b) => b.classList.toggle('is-on', b === btn));
+				requestAnimationFrame(moveThumb);
+			});
+		});
+		document.getElementById('rp-beta-switch')?.addEventListener('click', (e) => {
+			const next = e.currentTarget.getAttribute('aria-checked') !== 'true';
+			e.currentTarget.setAttribute('aria-checked', String(next));
+			const ch = document.getElementById('rp-set-channel');
+			if (ch) ch.textContent = next ? 'v0.2.0 · Beta Opt-in' : 'v0.2.0 · Stable';
+		});
+		document.getElementById('rp-tray-switch')?.addEventListener('click', (e) => {
+			const next = e.currentTarget.getAttribute('aria-checked') !== 'true';
+			e.currentTarget.setAttribute('aria-checked', String(next));
+		});
+
+		// Theme Swatches
+		const swatches = Array.from(document.querySelectorAll('.rp-wb-swatch'));
+		let userLockedPalette = false;
+		const applyPalette = (btn, pulse = true) => {
+			const raw = btn.getAttribute('data-vars');
+			if (!raw) return;
+			const vars = JSON.parse(raw);
+			Object.entries(vars).forEach(([k, v]) => wb.style.setProperty(k, String(v)));
+			swatches.forEach((s) => s.setAttribute('aria-checked', String(s === btn)));
+			if (pulse && !reduced) {
+				wb.classList.remove('is-pulsing');
+				void wb.offsetWidth;
+				wb.classList.add('is-pulsing');
 			}
 		};
-		playBtn?.addEventListener('click', () => {
-			if (timer) {
-				clearInterval(timer);
-				timer = 0;
-				setPlaying(false);
-				return;
-			}
-			setPlaying(true);
-			timer = window.setInterval(() => {
-				pct = pct >= 100 ? 0 : pct + 4;
-				if (fill instanceof HTMLElement) fill.style.width = `${pct}%`;
-				if (pct % 24 === 0 && lyrics.length) {
-					lyricIdx = (lyricIdx + 1) % lyrics.length;
-					lyrics.forEach((l, i) => l.classList.toggle('is-now', i === lyricIdx));
-				}
-			}, 450);
+		const syncDefaultPalette = () => {
+			if (userLockedPalette) return;
+			const isDark = document.documentElement.dataset.theme === 'dark';
+			const target = swatches.find((s) => s.getAttribute('data-palette-id') === (isDark ? 'default-dark' : 'default-light'));
+			if (target) applyPalette(target, false);
+		};
+		syncDefaultPalette();
+		new MutationObserver(syncDefaultPalette).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+		swatches.forEach((btn) => {
+			btn.addEventListener('click', () => {
+				userLockedPalette = true;
+				applyPalette(btn, true);
+			});
 		});
-	});
+
+		// Initialize UI
+		renderLiked();
+		renderLyrics();
+		syncProgressUI();
+		requestAnimationFrame(moveThumb);
+		document.addEventListener('visibilitychange', syncTimer);
+
+		// 3D scroll pose + pointer tilt
+		if (!reduced) {
+			let curX = 0, curY = 0, tgtX = 0, tgtY = 0;
+			let curBgX = 0, tgtBgX = 0;
+			let curRx = 0, tgtRx = 0;
+			let curTy = 0, tgtTy = 0;
+			let curSc = 1, tgtSc = 1;
+			let raf = 0;
+
+			const updatePose = () => {
+				const rect = stage.getBoundingClientRect();
+				const vh = window.innerHeight || 900;
+				const prog = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - vh / 2) / vh));
+				stage.style.setProperty('--bg-parallax', `${(prog * -14).toFixed(2)}px`);
+
+				const start = vh * 0.45;
+				const end = vh * 0.14;
+				if (rect.top > end) {
+					const r = Math.max(0, Math.min(1, (rect.top - end) / (start - end)));
+					const e = r * r * (3 - 2 * r);
+					tgtRx = e * 14;
+					tgtTy = e * 18;
+					tgtSc = 1 - e * 0.05;
+				} else {
+					const r = Math.max(0, Math.min(1, (end - rect.top) / (vh * 0.6)));
+					tgtRx = -r * 5;
+					tgtTy = 0;
+					tgtSc = 1 - r * 0.02;
+				}
+				win3d.style.setProperty('--win-shadow-y', `${(30 + Math.abs(tgtRx) * 0.9).toFixed(1)}px`);
+			};
+
+			const tick = () => {
+				curX += (tgtX - curX) * 0.12;
+				curY += (tgtY - curY) * 0.12;
+				curBgX += (tgtBgX - curBgX) * 0.1;
+				curRx += (tgtRx - curRx) * 0.15;
+				curTy += (tgtTy - curTy) * 0.15;
+				curSc += (tgtSc - curSc) * 0.15;
+				win3d.style.setProperty('--tilt-x', `${(curX + curRx).toFixed(3)}deg`);
+				win3d.style.setProperty('--tilt-y', `${curY.toFixed(3)}deg`);
+				win3d.style.setProperty('--scroll-ty', `${curTy.toFixed(2)}px`);
+				win3d.style.setProperty('--scroll-sc', curSc.toFixed(4));
+				stage.style.setProperty('--bg-px', `${curBgX.toFixed(2)}px`);
+
+				const done =
+					Math.abs(tgtX - curX) < 0.01 &&
+					Math.abs(tgtY - curY) < 0.01 &&
+					Math.abs(tgtRx - curRx) < 0.01 &&
+					Math.abs(tgtTy - curTy) < 0.05;
+				raf = done ? 0 : requestAnimationFrame(tick);
+			};
+
+			const kick = () => { if (!raf && inView) raf = requestAnimationFrame(tick); };
+			updatePose();
+			curRx = tgtRx; curTy = tgtTy; curSc = tgtSc;
+			kick();
+
+			new IntersectionObserver(
+				(entries) => {
+					inView = Boolean(entries[0]?.isIntersecting);
+					syncTimer();
+					if (inView) { updatePose(); kick(); }
+				},
+				{ rootMargin: '120px 0px' }
+			).observe(stage);
+
+			window.addEventListener('scroll', () => { if (inView) { updatePose(); kick(); } }, { passive: true });
+
+			if (!window.matchMedia('(pointer: coarse)').matches) {
+				stage.addEventListener('pointermove', (e) => {
+					const r = stage.getBoundingClientRect();
+					const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+					const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+					tgtY = nx * 4.0;
+					tgtX = -ny * 3.0;
+					tgtBgX = -nx * 10;
+					wb.style.setProperty('--sheen-x', `${(((e.clientX - r.left) / r.width) * 100).toFixed(1)}%`);
+					wb.style.setProperty('--sheen-y', `${(((e.clientY - r.top) / r.height) * 100).toFixed(1)}%`);
+					kick();
+				});
+				stage.addEventListener('pointerleave', () => {
+					tgtX = 0; tgtY = 0; tgtBgX = 0;
+					kick();
+				});
+			}
+		} else {
+			new IntersectionObserver((entries) => {
+				inView = Boolean(entries[0]?.isIntersecting);
+				syncTimer();
+			}).observe(stage);
+		}
+	}
 </script>

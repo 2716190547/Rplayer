@@ -1,11 +1,13 @@
 ---
 import Default from '@astrojs/starlight/components/Head.astro';
+import { getLatestRelease, RELEASES_URL, REPO_URL } from '../lib/release';
 
 const rawBase = import.meta.env.BASE_URL || '/';
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 const origin = Astro.site?.origin ?? 'https://2716190547.github.io';
 const ogImage = new URL(`${base}og-cover.png`, origin).href;
 const pageUrl = Astro.url.href;
+const release = await getLatestRelease();
 
 const appSchema = {
 	'@context': 'https://schema.org',
@@ -13,11 +15,11 @@ const appSchema = {
 	name: 'Rplayer',
 	applicationCategory: 'MultimediaApplication',
 	operatingSystem: 'macOS, Windows, Linux, iOS, Android, Web',
-	softwareVersion: '0.2.0',
+	softwareVersion: release.tag.replace(/^v/, ''),
 	license: 'https://www.gnu.org/licenses/agpl-3.0.html',
 	url: new URL(base, origin).href,
-	downloadUrl: 'https://github.com/2716190547/Rplayer/releases',
-	codeRepository: 'https://github.com/2716190547/Rplayer',
+	downloadUrl: RELEASES_URL,
+	codeRepository: REPO_URL,
 	description:
 		'Cross-platform, GPU-native music player built with Rust and Rune featuring local SQLite library, multi-format word-by-word lyrics, and optional NetEase Cloud Music integration.',
 };
@@ -98,4 +100,67 @@ const appSchema = {
 			window.location.replace(base + 'zh-cn/' + tail + window.location.search + window.location.hash);
 		}
 	})();
+</script>
+
+<script is:inline>
+	if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		document.documentElement.classList.add('rp-docs-anim');
+	}
+</script>
+
+<script>
+	const initDocsMotion = () => {
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const hasHash = Boolean(window.location.hash);
+		const targets = Array.from(
+			document.querySelectorAll('h1#_top, .sl-markdown-content > *, .pagination-links')
+		);
+
+		targets.forEach((el, idx) => {
+			el.classList.add('rp-doc-reveal');
+			const delay = Math.min(idx * 40, 200);
+			(el as HTMLElement).style.setProperty('--rp-delay', `${delay}ms`);
+		});
+
+		if (!reduced && !hasHash && 'IntersectionObserver' in window) {
+			const io = new IntersectionObserver(
+				(entries) => {
+					entries.forEach((entry) => {
+						if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight * 0.98) {
+							entry.target.classList.add('is-in');
+						}
+					});
+				},
+				{ threshold: 0.02, rootMargin: '0px 0px 48px 0px' }
+			);
+			targets.forEach((el) => io.observe(el));
+		} else {
+			targets.forEach((el) => el.classList.add('is-in'));
+		}
+
+		if (!reduced && !window.matchMedia('(pointer: coarse)').matches) {
+			document.querySelectorAll('[data-docs-tilt]').forEach((wrap) => {
+				const inner = wrap.querySelector<HTMLElement>('.rp-dl-rec');
+				if (!inner) return;
+				wrap.addEventListener('pointermove', (e) => {
+					const ev = e as PointerEvent;
+					const r = wrap.getBoundingClientRect();
+					const nx = ((ev.clientX - r.left) / r.width - 0.5) * 2;
+					const ny = ((ev.clientY - r.top) / r.height - 0.5) * 2;
+					inner.style.setProperty('--dl-ry', `${(nx * 4.0).toFixed(2)}deg`);
+					inner.style.setProperty('--dl-rx', `${(-ny * 3.5).toFixed(2)}deg`);
+				});
+				wrap.addEventListener('pointerleave', () => {
+					inner.style.setProperty('--dl-ry', '0deg');
+					inner.style.setProperty('--dl-rx', '0deg');
+				});
+			});
+		}
+	};
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', initDocsMotion, { once: true });
+	} else {
+		initDocsMotion();
+	}
 </script>

@@ -2,8 +2,6 @@
 import { Image } from 'astro:assets';
 import heroLight from '../assets/art/hero-light.webp';
 import heroDark from '../assets/art/hero-dark.webp';
-import logoLight from '../assets/logo-light.svg';
-import logoDark from '../assets/logo-dark.svg';
 import PlayerDemo from './PlayerDemo.astro';
 import { getLatestRelease, RELEASES_API_URL, RELEASES_URL, REPO_URL } from '../lib/release';
 import '../styles/landing.css';
@@ -40,7 +38,7 @@ const copy = zh
 			toggleTheme: '切换浅色或深色主题',
 			heroTitleLines: ['Rplayer 音乐播放器', '为原生速度而生'],
 			heroSub:
-				'采用 Rust 1.100.0 与 Rune GPU 原生界面框架构建，无 Electron 开销。统一本地无损曲库、多格式逐字歌词与可选云端服务。',
+				'基于 Rust 1.100.0 与 Rune GPU 原生框架构建，统一本地 SQLite 曲库、多格式逐字歌词与可选云端服务，零 Electron 开销。',
 			heroPrimary: '下载 Rplayer',
 			heroSecondary: '快速上手',
 			heroMeta: 'macOS · Windows · Linux · iOS · Android · Web · AGPL-3.0',
@@ -74,11 +72,13 @@ const copy = zh
 				},
 			],
 			specs: [
-				{ label: '界面引擎', val: 'Rust + Rune', desc: 'GPU 原生渲染，无 Electron / Chromium 桌面运行时' },
+				{ label: '界面引擎', val: 'Rust + Rune', desc: 'GPU 原生渲染，无 Electron 与 Chromium 运行时开销' },
 				{ label: '歌词格式', val: 'TTML · YRC · QRC · LRC', desc: '逐字时间轴、译文/音译配对、偏移调节与 LRC 导出' },
 				{ label: '视觉体系', val: '暖纸 × 霁蓝', desc: '三态主题、三种布局、封面取色与对比度校验' },
 				{ label: '开源许可', val: 'AGPL-3.0', desc: '演进自 SPlayer-Tauri，保留原始版权与全部源码' },
 			],
+			faqTitle: '常见问题',
+			faqSub: '关于构建架构、歌词格式、更新通道与数据隔离的简要说明。',
 			faqs: [
 				{
 					q: 'Rplayer 是 Electron 应用吗？',
@@ -117,7 +117,7 @@ const copy = zh
 			toggleTheme: 'Toggle light or dark theme',
 			heroTitleLines: ['Rplayer Music Player', 'Built for Native Speed'],
 			heroSub:
-				'Built with Rust 1.100.0 and Rune GPU-native UI — zero Electron overhead. Unifying local lossless libraries, word-by-word lyrics, and optional cloud sync.',
+				'Built with Rust 1.100.0 and Rune GPU-native UI. Unifying local SQLite libraries, word-by-word lyrics, and optional cloud sync — zero Electron overhead.',
 			heroPrimary: 'Download Rplayer',
 			heroSecondary: 'Quickstart',
 			heroMeta: 'macOS · Windows · Linux · iOS · Android · Web · AGPL-3.0',
@@ -156,6 +156,8 @@ const copy = zh
 				{ label: 'Design System', val: 'Warm Paper × Cerulean', desc: '3-state theme, 3 layouts, adaptive cover colors & contrast checks' },
 				{ label: 'License', val: 'AGPL-3.0', desc: 'Evolved from SPlayer-Tauri with full source & attribution preserved' },
 			],
+			faqTitle: 'FAQ',
+			faqSub: 'Key answers on runtime architecture, lyrics, update channels, and data isolation.',
 			faqs: [
 				{
 					q: 'Is Rplayer an Electron app?',
@@ -212,16 +214,8 @@ const faqSchema = {
 <html lang={copy.htmlLang}>
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="light dark" />
-		<script is:inline>
-			try {
-				const s = localStorage.getItem('color-scheme');
-				if (s === 'light' || s === 'dark') {
-					document.querySelector('meta[name="color-scheme"]').content = s;
-				}
-			} catch {}
-		</script>
 		<title>{copy.title}</title>
 		<meta name="description" content={copy.description} />
 		<link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
@@ -241,36 +235,72 @@ const faqSchema = {
 		<meta name="twitter:image" content={ogImage} />
 		<script type="application/ld+json" set:html={JSON.stringify(appSchema)} />
 		<script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
-		<script is:inline define:vars={{ zh, base, zhHome }}>
+		<script is:inline define:vars={{ zh, zhHome }}>
 			(() => {
 				if (zh) return;
 				let stored = null;
-				try { stored = localStorage.getItem('rp-lang'); } catch {}
+				try {
+					stored = typeof localStorage !== 'undefined' ? localStorage.getItem('rp-lang') : null;
+				} catch {}
 				if (stored === 'en') return;
 				if (!stored && document.referrer) {
 					try {
 						const ref = new URL(document.referrer);
-						if (ref.origin === window.location.origin && ref.pathname.startsWith(zhHome)) return;
+						if (ref.origin === window.location.origin && ref.pathname.startsWith(zhHome)) {
+							return;
+						}
 					} catch {}
 				}
 				let preferZh = stored === 'zh-cn';
 				if (!stored) {
-					const langs = Array.isArray(navigator.languages) && navigator.languages.length
-						? navigator.languages
-						: [navigator.language || ''];
+					const langs =
+						Array.isArray(navigator.languages) && navigator.languages.length
+							? navigator.languages
+							: [navigator.language || ''];
 					for (const raw of langs) {
 						const l = String(raw || '').toLowerCase();
-						if (l.startsWith('zh')) { preferZh = true; break; }
-						if (l.startsWith('en')) { preferZh = false; break; }
+						if (l.startsWith('zh')) {
+							preferZh = true;
+							break;
+						}
+						if (l.startsWith('en')) {
+							preferZh = false;
+							break;
+						}
 					}
 				}
-				if (preferZh) window.location.replace(zhHome + window.location.search + window.location.hash);
+				if (preferZh) {
+					window.location.replace(zhHome + window.location.search + window.location.hash);
+				}
+			})();
+		</script>
+		<script is:inline>
+			(() => {
+				let stored = '';
+				try {
+					stored =
+						typeof localStorage !== 'undefined'
+							? localStorage.getItem('starlight-theme') || localStorage.getItem('color-scheme') || ''
+							: '';
+				} catch {}
+				const meta = document.querySelector('meta[name="color-scheme"]');
+				const hasOverride = stored === 'light' || stored === 'dark';
+				if (meta) meta.setAttribute('content', hasOverride ? stored : 'light dark');
+				const theme = hasOverride
+					? stored
+					: window.matchMedia('(prefers-color-scheme: light)').matches
+						? 'light'
+						: 'dark';
+				document.documentElement.dataset.theme = theme;
+				if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+					document.documentElement.classList.add('rp-anim-ready');
+				}
 			})();
 		</script>
 	</head>
 	<body>
 		<a class="rp-skip-link visually-hidden" href="#main-content">
-			{zh ? '跳转到主内容' : 'Skip to main content'}
+			{zh ? '跳到主要内容' : 'Skip to main content'}
 		</a>
 
 		<div class="rp-nav-wrap">
@@ -278,16 +308,17 @@ const faqSchema = {
 				<a class="rp-brand" href={prefix}>
 					<span>Rplayer</span>
 				</a>
+
 				<nav class="rp-nav-links" aria-label={zh ? '主导航' : 'Primary'}>
 					<a href={`${prefix}download/`}>{copy.navDownload}</a>
 					<a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a>
 					<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
-					<a href={`${prefix}guide/faq/`}>{zh ? '常见问题' : 'FAQ'}</a>
 				</nav>
+
 				<div class="rp-nav-tools">
-					<a class="rp-icon-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+					<a class="rp-icon-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-							<path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.288-.6-1.175-1.025-1.413-.35-.187-.85-.65-.013-.662.788-.013 1.35.725 1.538 1.025.9 1.512 2.338 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.688-.1-.25-.45-1.275.1-2.65 0 0 .837-.262 2.75 1.026a9.28 9.28 0 0 1 2.5-.338c.85 0 1.7.112 2.5.337 1.912-1.3 2.75-1.024 2.75-1.024.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z" />
+							<path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.288-.6-1.175-1.025-1.413-.35-.188-.85-.65-.013-.662.788-.012 1.35.725 1.538 1.025.9 1.512 2.338 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.687-.1-.25-.45-1.275.1-2.65 0 0 .837-.263 2.75 1.026a9.28 9.28 0 0 1 2.5-.338c.85 0 1.7.112 2.5.337 1.912-1.3 2.75-1.024 2.75-1.024.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z" />
 						</svg>
 					</a>
 					<button type="button" class="rp-icon-btn" id="rp-theme-toggle" title={copy.toggleTheme}>
@@ -323,7 +354,13 @@ const faqSchema = {
 				<nav class="rp-drawer-sheet" aria-label={zh ? '移动端导航' : 'Mobile'}>
 					<div class="rp-drawer-head">
 						<a class="rp-brand" href={prefix}><span>Rplayer</span></a>
-						<button type="button" class="rp-icon-btn" id="rp-drawer-close" aria-label={zh ? '关闭导航菜单' : 'Close navigation menu'} autofocus>
+						<button
+							type="button"
+							class="rp-icon-btn"
+							id="rp-drawer-close"
+							aria-label={zh ? '关闭导航菜单' : 'Close navigation menu'}
+							autofocus
+						>
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
 								<path d="M18 6 6 18M6 6l12 12" />
 							</svg>
@@ -345,110 +382,177 @@ const faqSchema = {
 
 		<main class="rp-container">
 			<section class="rp-hero">
-				<div class="rp-hero-backdrop">
-					<Image src={heroLight} alt="" class="rp-hero-art rp-hero-art-light" widths={[720, 1280]} sizes="(max-width: 1120px) 100vw, 1120px" fetchpriority="high" />
-					<Image src={heroDark} alt="" class="rp-hero-art rp-hero-art-dark" widths={[720, 1280]} sizes="(max-width: 1120px) 100vw, 1120px" fetchpriority="high" />
-					<div class="rp-hero-head">
-						<div class="rp-hero-mark" aria-hidden="true">
-							<img src={logoLight.src} alt="" class="rp-mark-light" width="40" height="40" />
-							<img src={logoDark.src} alt="" class="rp-mark-dark" width="40" height="40" />
+				<div class="rp-hero-head">
+					<div class="rp-hero-mark-wrap" aria-hidden="true">
+						<div class="rp-hero-mark">
+							<svg viewBox="0 0 256 256" fill="none" aria-hidden="true">
+								<g transform="translate(128, 128) scale(0.76) translate(-128, -126)">
+									<path d="M 43 62.45 A 6 6 0 0 1 47.26 56.71 L 91.26 43.35 A 6 6 0 0 1 99 49.09 L 99 188.55 A 6 6 0 0 1 94.74 194.29 L 50.74 207.65 A 6 6 0 0 1 43 201.91 Z" fill="var(--rp-text)" />
+									<path d="M 112 51 Q 112 45, 117.97 44.44 Q 138.5 42.5, 159.17 47.57 Q 165 49, 164.17 54.94 L 145.83 187.06 Q 145 193, 139.11 191.86 Q 128.5 189.8, 117.89 191.86 Q 112 193, 112 187 Z" fill="var(--rp-accent)" />
+									<path d="M 175.01 71.44 A 7 7 0 0 1 188.05 68.99 L 219.77 125.73 A 7 7 0 0 1 218.61 134.1 L 172.63 180.05 A 7 7 0 0 1 160.75 174.13 Z" fill="var(--rp-text)" />
+								</g>
+							</svg>
 						</div>
-						<h1 class="rp-hero-title" id="main-content" tabindex="-1">
-							{copy.heroTitleLines[0]}<br />{copy.heroTitleLines[1]}
-						</h1>
-						<p class="rp-hero-sub">{copy.heroSub}</p>
-						<div class="rp-hero-actions">
-							<a class="rp-btn-primary" href={`${prefix}download/`}>{copy.heroPrimary}</a>
-							<a class="rp-btn-secondary" href={`${prefix}guide/quickstart/`}>{copy.heroSecondary}</a>
-						</div>
-						<p class="rp-hero-meta">
-							<a class="rp-hero-ver-pill" id="rp-hero-ver" href={release.tagUrl} target="_blank" rel="noopener noreferrer">{release.tag}</a>
-							<span>{copy.heroMeta}</span>
-							<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
-						</p>
 					</div>
+					<h1 class="rp-hero-title" id="main-content" tabindex="-1">
+						{copy.heroTitleLines[0]}<br />{copy.heroTitleLines[1]}
+					</h1>
+					<p class="rp-hero-sub">{copy.heroSub}</p>
+					<div class="rp-hero-actions">
+						<a class="rp-btn-primary" id="rp-hero-dl" href={`${prefix}download/`}>
+							<span>{copy.heroPrimary}</span>
+						</a>
+						<a class="rp-btn-secondary" href={`${prefix}guide/quickstart/`}>
+							<span>{copy.heroSecondary}</span>
+						</a>
+					</div>
+					<p class="rp-hero-meta">
+						<a class="rp-hero-ver-pill" id="rp-hero-ver" href={release.tagUrl} target="_blank" rel="noopener noreferrer">{release.tag}</a>
+						<span>{copy.heroMeta}</span>
+						<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
+					</p>
 				</div>
 
 				<PlayerDemo lang={lang} />
 			</section>
 
 			<section class="rp-bands" aria-label={zh ? '核心能力' : 'Core capabilities'}>
-				<div class="rp-band rp-reveal">
-					<div class="rp-band-copy">
+				<!-- Band 1 -->
+				<div class="rp-band">
+					<div class="rp-band-copy" data-reveal="up">
 						<h2>{copy.bands[0].title}</h2>
 						<p>{copy.bands[0].body}</p>
-						<ul class="rp-band-points">{copy.bands[0].points.map((pt) => <li>{pt}</li>)}</ul>
+						<ul class="rp-band-points">
+							{copy.bands[0].points.map((pt) => <li>{pt}</li>)}
+						</ul>
 					</div>
-					<div class="rp-band-visual" aria-hidden="true">
-						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<div class="rp-vis-card">
+					<div class="rp-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
+						<div class="rp-band-art-bg">
+							<Image src={heroLight} alt="" class="rp-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={heroDark} alt="" class="rp-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="rp-band-card-3d">
 							<div class="rp-vis-head">
-								<span>{zh ? '原生曲库管线' : 'Native Library Pipeline'}</span>
-								<div class="rp-vis-pills"><span class="is-on">SQLite</span><span>CUE</span><span>lofty</span></div>
+								<span>{zh ? '原生曲库与元数据管线' : 'Native Library & Tag Pipeline'}</span>
+								<div class="rp-vis-pills">
+									<span class="is-on">SQLite</span>
+									<span>CUE</span>
+									<span>lofty</span>
+								</div>
 							</div>
-							<div class="rp-vis-row is-active"><span class="rp-vis-mono">library.db</span><span>10,000+ tracks</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">album.cue</span><span>{zh ? '无损分轨映射' : 'Lossless cue sheet'}</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">zh.rs</span><span>{zh ? 'OpenCC 简繁检索' : 'OpenCC CJK indexing'}</span></div>
+							<div class="rp-vis-split">
+								<div class="rp-vis-col rp-vis-col-mono">
+									<div># library.db</div>
+									<div>tracks: 12,480</div>
+									<div class="rp-vis-anchor">cue_split: enabled</div>
+									<div>cache: offline</div>
+								</div>
+								<div class="rp-vis-col rp-vis-col-mono">
+									<div># data_isolation</div>
+									<div>app: Rplayer.app</div>
+									<div class="rp-vis-anchor">legacy: read-only</div>
+									<div>opencc: t2s / s2t</div>
+								</div>
+							</div>
 						</div>
 					</div>
 				</div>
 
-				<div class="rp-band rp-band--flip rp-reveal">
-					<div class="rp-band-copy">
+				<!-- Band 2 -->
+				<div class="rp-band rp-band-reverse">
+					<div class="rp-band-copy" data-reveal="up">
 						<h2>{copy.bands[1].title}</h2>
 						<p>{copy.bands[1].body}</p>
-						<ul class="rp-band-points">{copy.bands[1].points.map((pt) => <li>{pt}</li>)}</ul>
+						<ul class="rp-band-points">
+							{copy.bands[1].points.map((pt) => <li>{pt}</li>)}
+						</ul>
 					</div>
-					<div class="rp-band-visual" aria-hidden="true">
-						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<div class="rp-vis-card">
+					<div class="rp-band-visual" data-flip-3d="right" data-tilt-card aria-hidden="true">
+						<div class="rp-band-art-bg">
+							<Image src={heroLight} alt="" class="rp-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={heroDark} alt="" class="rp-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="rp-band-card-3d">
 							<div class="rp-vis-head">
-								<span>{zh ? '歌词格式匹配顺序' : 'Lyric Matching Order'}</span>
-								<div class="rp-vis-pills"><span class="is-on">.ttml</span><span>.yrc</span><span>.qrc</span><span>.lrc</span></div>
+								<span>{zh ? '逐字歌词时钟与译文配对' : 'Word-level Lyric Clock'}</span>
+								<div class="rp-vis-pills">
+									<span class="is-on">.ttml</span>
+									<span>.yrc</span>
+									<span>.qrc</span>
+									<span>.lrc</span>
+								</div>
 							</div>
-							<div class="rp-vis-row is-active"><span class="rp-vis-mono">track.ttml</span><span>{zh ? '逐字时间轴' : 'Word timing'}</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">track.trans.lrc</span><span>{zh ? '同步译文' : 'Translation'}</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">track.roma.lrc</span><span>{zh ? '同步音译' : 'Romanization'}</span></div>
+							<div class="rp-vis-lyric-box">
+								<p class="rp-vis-lyric-line">{zh ? '窗外细雨落在温润的纸面' : 'Quiet rain touches the warm paper'}</p>
+								<p class="rp-vis-lyric-line is-now">
+									<span class="rp-vis-lyric-word">{zh ? '每个音节' : 'Every syllable'}</span>
+									{zh ? ' 随播放时钟自然亮起' : ' glides along the clock'}
+								</p>
+								<p class="rp-vis-lyric-sub">{zh ? 'track.trans.lrc · 同步译文已加载' : 'track.trans.lrc · synced translation'}</p>
+								<div class="rp-vis-badges">
+									<span class="rp-vis-badge">{zh ? '时间偏移' : 'Offset'} <b>+0.0s</b></span>
+									<span class="rp-vis-badge">{zh ? '导出' : 'Export'} <b>.lrc</b></span>
+									<span class="rp-vis-badge">WCAG <b>4.5:1</b></span>
+								</div>
+							</div>
 						</div>
 					</div>
 				</div>
 
-				<div class="rp-band rp-reveal">
-					<div class="rp-band-copy">
+				<!-- Band 3 -->
+				<div class="rp-band">
+					<div class="rp-band-copy" data-reveal="up">
 						<h2>{copy.bands[2].title}</h2>
 						<p>{copy.bands[2].body}</p>
-						<ul class="rp-band-points">{copy.bands[2].points.map((pt) => <li>{pt}</li>)}</ul>
+						<ul class="rp-band-points">
+							{copy.bands[2].points.map((pt) => <li>{pt}</li>)}
+						</ul>
 					</div>
-					<div class="rp-band-visual" aria-hidden="true">
-						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
-						<div class="rp-vis-card">
-							<div class="rp-vis-head">
-								<span>{zh ? '更新通道策略' : 'Update Channel Policy'}</span>
-								<div class="rp-vis-pills"><span class="is-on">Stable</span><span>Beta Opt-in</span></div>
+					<div class="rp-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
+						<div class="rp-band-art-bg">
+							<Image src={heroLight} alt="" class="rp-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={heroDark} alt="" class="rp-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="rp-band-card-3d">
+							<div class="rp-vis-trace">
+								<div class="rp-vis-row is-active">
+									<span class="rp-vis-host">include_beta = true</span>
+									<span class="rp-vis-rule">BETA</span>
+									<span class="rp-vis-chain">{zh ? '含预发布版' : 'Prerelease'}</span>
+								</div>
+								<div class="rp-vis-row">
+									<span class="rp-vis-host">auth.mode = qr_code</span>
+									<span class="rp-vis-rule is-ok">READY</span>
+									<span class="rp-vis-chain">{zh ? '可选云端' : 'Optional'}</span>
+								</div>
+								<div class="rp-vis-row">
+									<span class="rp-vis-host">tray.lightweight = on</span>
+									<span class="rp-vis-rule is-ok">IDLE</span>
+									<span class="rp-vis-chain">{zh ? '零帧后台' : 'Low GPU'}</span>
+								</div>
 							</div>
-							<div class="rp-vis-row is-active"><span class="rp-vis-mono">include_beta = false</span><span>{zh ? '仅正式版' : 'Stable only'}</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">include_beta = true</span><span>{zh ? '含预发布测试版' : 'Includes prereleases'}</span></div>
-							<div class="rp-vis-row"><span class="rp-vis-mono">Settings → About</span><span>{zh ? '直达官网与 Releases' : 'Website & Releases'}</span></div>
 						</div>
 					</div>
 				</div>
 			</section>
 
 			<section class="rp-specs" aria-label={zh ? '技术规格' : 'Specifications'}>
-				{copy.specs.map((spec) => (
-					<div class="rp-spec">
-						<div class="rp-spec-label">{spec.label}</div>
-						<div class="rp-spec-val">{spec.val}</div>
-						<p>{spec.desc}</p>
-					</div>
-				))}
+				<div class="rp-spec-grid">
+					{copy.specs.map((item, idx) => (
+						<div class="rp-spec-cell" data-reveal="up" style={`--reveal-delay:${idx * 65}ms;`}>
+							<p class="rp-spec-label">{item.label}</p>
+							<p class="rp-spec-val">{item.val}</p>
+							<p class="rp-spec-desc">{item.desc}</p>
+						</div>
+					))}
+				</div>
 			</section>
 
-			<section class="rp-faq" aria-labelledby="rp-faq-title">
-				<h2 id="rp-faq-title">{zh ? '常见问题' : 'Frequently Asked Questions'}</h2>
+			<section class="rp-faq" aria-labelledby="rp-faq-title" data-reveal="up">
+				<div class="rp-faq-head">
+					<h2 id="rp-faq-title">{copy.faqTitle}</h2>
+					<p>{copy.faqSub}</p>
+				</div>
 				<div class="rp-faq-list">
 					{copy.faqs.map((item) => (
 						<details name="faq">
@@ -459,71 +563,104 @@ const faqSchema = {
 				</div>
 			</section>
 
-			<section class="rp-cta">
-				<h2>{copy.ctaTitle}</h2>
-				<p>{copy.ctaSub}</p>
-				<div class="rp-hero-actions">
+			<section class="rp-bottom-cta" data-reveal="up">
+				<div>
+					<h2>{copy.ctaTitle}</h2>
+					<p>{copy.ctaSub}</p>
+				</div>
+				<div class="rp-hero-actions" style="margin-top:0;">
 					<a class="rp-btn-primary" href={`${prefix}download/`}>{copy.heroPrimary}</a>
-					<a class="rp-btn-secondary" href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+					<a class="rp-btn-secondary" href={`${prefix}guide/quickstart/`}>
+						{copy.heroSecondary}
+					</a>
 				</div>
 			</section>
 		</main>
 
 		<footer class="rp-footer">
 			<div class="rp-container rp-footer-inner">
-				<span>{copy.footerCopy}</span>
+				<span>Rplayer · {copy.footerCopy}</span>
 				<div class="rp-footer-links">
 					<a href={`${prefix}download/`}>{copy.navDownload}</a>
 					<a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a>
+					<a href={`${prefix}guide/faq/`}>{zh ? '常见问题' : 'FAQ'}</a>
+					<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
 					<a href={`${base}llms.txt`}>llms.txt</a>
 					<a href={`${base}llms-full.txt`}>llms-full.txt</a>
-					<a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
 					<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">Releases</a>
+					<a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
 				</div>
 			</div>
 		</footer>
 
-		<script is:inline define:vars={{ releaseApiUrl: RELEASES_API_URL, releasesUrl: RELEASES_URL, initialTag: release.tag }}>
+		<script define:vars={{ zh, releasesUrl: RELEASES_URL, releaseApiUrl: RELEASES_API_URL, initialTag: release.tag }}>
 			// Language switch preference
-			document.querySelectorAll('[data-lang-switch]').forEach((el) => {
+			document.querySelectorAll('.rp-lang-link').forEach((el) => {
 				el.addEventListener('click', () => {
-					try { localStorage.setItem('rp-lang', el.getAttribute('data-lang-switch') || 'en'); } catch {}
+					const targetLang = el.getAttribute('data-lang-switch');
+					if (!targetLang) return;
+					try {
+						localStorage.setItem('rp-lang', targetLang);
+					} catch {}
 				});
 			});
 
-			// Two-state color-scheme toggle backed by <meta name="color-scheme">
-			const meta = document.querySelector('meta[name="color-scheme"]');
-			const themeBtn = document.getElementById('rp-theme-toggle');
-			const mq = window.matchMedia('(prefers-color-scheme: dark)');
-			const getSystem = () => (mq.matches ? 'dark' : 'light');
-			const getRendered = () => {
-				const c = meta?.getAttribute('content');
-				return c === 'light' || c === 'dark' ? c : getSystem();
+			// Synchronized theme toggle shared with Starlight docs (starlight-theme)
+			const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+			const lightMql = window.matchMedia('(prefers-color-scheme: light)');
+			const getSystemTheme = () => (lightMql.matches ? 'light' : 'dark');
+			const applyThemeState = (stored) => {
+				const hasOverride = stored === 'light' || stored === 'dark';
+				if (colorSchemeMeta) {
+					colorSchemeMeta.setAttribute('content', hasOverride ? stored : 'light dark');
+				}
+				document.documentElement.dataset.theme = hasOverride ? stored : getSystemTheme();
 			};
-			themeBtn?.addEventListener('click', () => {
-				const target = getRendered() === 'dark' ? 'light' : 'dark';
-				const next = target === getSystem() ? null : target;
+
+			const toggleBtn = document.getElementById('rp-theme-toggle');
+			toggleBtn?.addEventListener('click', () => {
+				const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+				const next = current === 'dark' ? 'light' : 'dark';
+				const systemPref = getSystemTheme();
+				const shouldPin = next !== systemPref;
 				try {
-					if (next) localStorage.setItem('color-scheme', next);
-					else localStorage.removeItem('color-scheme');
+					if (shouldPin) {
+						localStorage.setItem('starlight-theme', next);
+						localStorage.setItem('color-scheme', next);
+					} else {
+						localStorage.removeItem('starlight-theme');
+						localStorage.removeItem('color-scheme');
+					}
 				} catch {}
-				if (meta) meta.setAttribute('content', next ?? 'light dark');
-			});
-			window.addEventListener('storage', (e) => {
-				if (e.key !== 'color-scheme' || !meta) return;
-				const v = e.newValue;
-				meta.setAttribute('content', v === 'light' || v === 'dark' ? v : 'light dark');
+				applyThemeState(shouldPin ? next : '');
 			});
 
-			// Accessible <dialog> navigation drawer with fallbacks
+			lightMql.addEventListener('change', () => {
+				let stored = '';
+				try {
+					stored = localStorage.getItem('starlight-theme') || localStorage.getItem('color-scheme') || '';
+				} catch {}
+				if (stored !== 'light' && stored !== 'dark') {
+					applyThemeState('');
+				}
+			});
+
+			window.addEventListener('storage', (e) => {
+				if (e.key === 'starlight-theme' || e.key === 'color-scheme') {
+					applyThemeState(e.newValue || '');
+				}
+			});
+
+			// Mobile navigation drawer
 			const drawer = document.getElementById('rp-mobile-drawer');
-			const openBtn = document.getElementById('rp-drawer-open');
-			const closeBtn = document.getElementById('rp-drawer-close');
-			if (drawer instanceof HTMLDialogElement && openBtn && closeBtn) {
+			const drawerOpenBtn = document.getElementById('rp-drawer-open');
+			const drawerCloseBtn = document.getElementById('rp-drawer-close');
+			if (drawer instanceof HTMLDialogElement && drawerOpenBtn && drawerCloseBtn) {
 				const scroller = drawer.querySelector('.rp-drawer-scroller');
 				const sheet = drawer.querySelector('.rp-drawer-sheet');
 				if (scroller && sheet) {
 					const openDrawer = async () => {
+						if (drawer.open) return;
 						drawer.showModal();
 						if (!CSS.supports('scroll-initial-target', 'nearest')) {
 							scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
@@ -532,68 +669,223 @@ const faqSchema = {
 						scroller.scrollTo({ left: 0, behavior: 'auto' });
 					};
 					const closeDrawer = () => {
+						if (!drawer.open) return;
 						scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
 					};
+
 					if (!CSS.supports('animation-timeline: scroll()')) {
-						scroller.addEventListener('scroll', () => {
-							const ratio = 1 - scroller.scrollLeft / Math.max(1, sheet.offsetWidth);
-							drawer.style.setProperty('--drawer-backdrop', String(Math.max(0, Math.min(1, ratio))));
-						});
+						scroller.addEventListener(
+							'scroll',
+							() => {
+								const w = sheet.offsetWidth || 1;
+								const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / w));
+								drawer.style.setProperty('--drawer-backdrop', ratio.toFixed(3));
+							},
+							{ passive: true }
+						);
 					}
-					const visibleThreshold = 1 / Math.max(1, window.innerWidth);
-					new IntersectionObserver(
+
+					const visibleThreshold = Math.min(0.05, 1 / Math.max(window.innerWidth, 320));
+					const drawerObserver = new IntersectionObserver(
 						(entries) => {
 							const entry = entries.at(-1);
 							if (!entry) return;
 							if (entry.intersectionRatio < visibleThreshold && drawer.open) {
 								drawer.close();
-								openBtn.setAttribute('aria-expanded', 'false');
-							} else if (entry.intersectionRatio === 1) {
-								openBtn.setAttribute('aria-expanded', 'true');
+								drawerOpenBtn.setAttribute('aria-expanded', 'false');
+							} else if (entry.intersectionRatio >= 0.99 && drawer.open) {
+								drawerOpenBtn.setAttribute('aria-expanded', 'true');
 							}
 						},
 						{ root: drawer, threshold: [visibleThreshold, 1] }
-					).observe(sheet);
-					openBtn.addEventListener('click', openDrawer);
-					closeBtn.addEventListener('click', closeDrawer);
-					drawer.addEventListener('click', (e) => { if (!sheet.contains(e.target)) closeDrawer(); });
+					);
+					drawerObserver.observe(sheet);
+
+					drawerOpenBtn.addEventListener('click', openDrawer);
+					drawerCloseBtn.addEventListener('click', closeDrawer);
+					drawer.addEventListener('click', (e) => {
+						if (!sheet.contains(e.target)) closeDrawer();
+					});
 					drawer.addEventListener('cancel', (e) => {
-						if (e.cancelable) { e.preventDefault(); closeDrawer(); }
+						if (e.cancelable) {
+							e.preventDefault();
+							closeDrawer();
+						}
+					});
+					drawer.addEventListener('close', () => {
+						drawerOpenBtn.setAttribute('aria-expanded', 'false');
+					});
+					window.matchMedia('(min-width: 768px)').addEventListener('change', (e) => {
+						if (e.matches && drawer.open) drawer.close();
 					});
 				}
 			}
 
-			// Live release pill update
+			// OS-aware primary download label
+			const ua = navigator.userAgent || '';
+			const plat = navigator.platform || '';
+			const heroDl = document.getElementById('rp-hero-dl');
+			let osLabel = zh ? '下载 macOS 版' : 'Download for macOS';
+			if (/Android/i.test(ua)) {
+				osLabel = zh ? '下载 Android 版' : 'Download for Android';
+			} else if (/iPhone|iPad|iPod/i.test(ua)) {
+				osLabel = zh ? '下载 iOS 版' : 'Download for iOS';
+			} else if (/Win/i.test(plat) || /Windows/i.test(ua)) {
+				osLabel = zh ? '下载 Windows 版' : 'Download for Windows';
+			} else if (/Linux/i.test(plat)) {
+				osLabel = zh ? '下载 Linux 版' : 'Download for Linux';
+			}
+			if (heroDl) {
+				const span = heroDl.querySelector('span');
+				if (span) span.textContent = osLabel;
+			}
+
+			// Live release pill update with sessionStorage cache
 			const parseVer = (tag) => {
 				const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(tag || '').trim());
 				return m ? { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] || '' } : null;
 			};
-			const isNewer = (c, b) => {
-				const x = parseVer(c), y = parseVer(b);
-				if (!x || !y) return false;
+			const isNewerVersion = (candidate, base) => {
+				const a = parseVer(candidate);
+				const b = parseVer(base);
+				if (!a || !b) return false;
 				for (let i = 0; i < 3; i += 1) {
-					if (x.nums[i] > y.nums[i]) return true;
-					if (x.nums[i] < y.nums[i]) return false;
+					if (a.nums[i] > b.nums[i]) return true;
+					if (a.nums[i] < b.nums[i]) return false;
 				}
-				if (!x.pre && y.pre) return true;
-				if (x.pre && !y.pre) return false;
-				return x.pre > y.pre;
+				if (!a.pre && b.pre) return true;
+				if (a.pre && !b.pre) return false;
+				return a.pre > b.pre;
 			};
-			fetch(releaseApiUrl)
-				.then((r) => (r.ok ? r.json() : Promise.reject()))
-				.then((list) => {
-					if (!Array.isArray(list)) return;
-					const valid = list.filter((x) => !x.draft && parseVer(x.tag_name));
-					const picked = valid.find((x) => !x.prerelease) || valid[0];
-					if (picked && isNewer(picked.tag_name, initialTag)) {
-						const pill = document.getElementById('rp-hero-ver');
-						if (pill instanceof HTMLAnchorElement) {
-							pill.textContent = picked.tag_name;
-							pill.href = `${releasesUrl}/tag/${picked.tag_name}`;
-						}
+			const applyReleaseMeta = (rel) => {
+				const verEl = document.getElementById('rp-hero-ver');
+				if (verEl && rel && rel.tag_name && isNewerVersion(rel.tag_name, initialTag)) {
+					verEl.textContent = rel.tag_name;
+					if (verEl instanceof HTMLAnchorElement) {
+						verEl.href = `${releasesUrl}/tag/${rel.tag_name}`;
 					}
-				})
-				.catch(() => {});
+				}
+			};
+			const REL_CACHE_KEY = 'rp-latest-release';
+			let cachedRel = null;
+			try {
+				const raw = sessionStorage.getItem(REL_CACHE_KEY);
+				if (raw) {
+					const parsed = JSON.parse(raw);
+					if (parsed && Date.now() - parsed.ts < 5 * 60 * 1000 && parsed.data?.tag_name) {
+						cachedRel = parsed.data;
+					}
+				}
+			} catch {}
+			if (cachedRel) {
+				applyReleaseMeta(cachedRel);
+			} else {
+				fetch(releaseApiUrl)
+					.then((r) => (r.ok ? r.json() : Promise.reject()))
+					.then((list) => {
+						if (!Array.isArray(list)) return;
+						const valid = list.filter((x) => !x.draft && parseVer(x.tag_name));
+						const picked = valid.find((x) => !x.prerelease) || valid[0];
+						if (!picked) return;
+						applyReleaseMeta(picked);
+						try {
+							sessionStorage.setItem(REL_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: picked }));
+						} catch {}
+					})
+					.catch(() => {});
+			}
+
+			// Scroll-triggered reveals & 3D card flip
+			const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			const revealTargets = document.querySelectorAll('[data-reveal]');
+			if (!reducedMotion && 'IntersectionObserver' in window) {
+				const io = new IntersectionObserver(
+					(entries) => {
+						entries.forEach((entry) => {
+							if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight * 0.98) {
+								entry.target.classList.add('is-visible');
+							}
+						});
+					},
+					{ threshold: 0.06, rootMargin: '0px 0px 48px 0px' }
+				);
+				revealTargets.forEach((el) => io.observe(el));
+			} else {
+				revealTargets.forEach((el) => el.classList.add('is-visible'));
+			}
+
+			const supportsScrollDriven = CSS.supports('(animation-timeline: view()) and (animation-range: entry)');
+			const flipWraps = Array.from(document.querySelectorAll('[data-flip-3d]'));
+			if (!reducedMotion && !supportsScrollDriven && flipWraps.length) {
+				const activeWraps = new Set();
+				const updateFlips = () => {
+					const vh = window.innerHeight || 900;
+					activeWraps.forEach((wrap) => {
+						const card = wrap.querySelector('.rp-band-card-3d');
+						if (!card) return;
+						const rect = wrap.getBoundingClientRect();
+						const startY = vh * 0.96;
+						const endY = vh * 0.44;
+						const raw = Math.max(0, Math.min(1, (startY - rect.top) / (startY - endY)));
+						const eased = 1 - Math.pow(1 - raw, 3);
+						const dir = wrap.getAttribute('data-flip-3d') === 'right' ? -1 : 1;
+
+						card.style.setProperty('--scroll-rx', `${((1 - eased) * 22).toFixed(2)}deg`);
+						card.style.setProperty('--scroll-ry', `${((1 - eased) * (8 * dir)).toFixed(2)}deg`);
+						card.style.setProperty('--scroll-ty', `${((1 - eased) * 40).toFixed(1)}px`);
+						card.style.setProperty('--scroll-sc', (0.91 + eased * 0.09).toFixed(4));
+						card.style.setProperty('--scroll-op', (0.3 + eased * 0.7).toFixed(3));
+					});
+				};
+				let flipRaf = 0;
+				const scheduleFlips = () => {
+					if (!flipRaf && activeWraps.size) {
+						flipRaf = requestAnimationFrame(() => {
+							flipRaf = 0;
+							updateFlips();
+						});
+					}
+				};
+				let scrollBound = false;
+				const flipObserver = new IntersectionObserver(
+					(entries) => {
+						entries.forEach((entry) => {
+							if (entry.isIntersecting) activeWraps.add(entry.target);
+							else activeWraps.delete(entry.target);
+						});
+						if (activeWraps.size && !scrollBound) {
+							scrollBound = true;
+							window.addEventListener('scroll', scheduleFlips, { passive: true });
+							window.addEventListener('resize', scheduleFlips, { passive: true });
+						} else if (!activeWraps.size && scrollBound) {
+							scrollBound = false;
+							window.removeEventListener('scroll', scheduleFlips);
+							window.removeEventListener('resize', scheduleFlips);
+						}
+						if (activeWraps.size) scheduleFlips();
+					},
+					{ rootMargin: '120px 0px' }
+				);
+				flipWraps.forEach((wrap) => flipObserver.observe(wrap));
+			}
+
+			if (!reducedMotion && !window.matchMedia('(pointer: coarse)').matches) {
+				document.querySelectorAll('[data-tilt-card]').forEach((wrap) => {
+					const inner = wrap.querySelector('.rp-band-card-3d');
+					if (!inner) return;
+					wrap.addEventListener('pointermove', (e) => {
+						const r = wrap.getBoundingClientRect();
+						const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+						const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+						inner.style.setProperty('--card-ry', `${(nx * 4.8).toFixed(2)}deg`);
+						inner.style.setProperty('--card-rx', `${(-ny * 4.2).toFixed(2)}deg`);
+					});
+					wrap.addEventListener('pointerleave', () => {
+						inner.style.setProperty('--card-ry', '0deg');
+						inner.style.setProperty('--card-rx', '0deg');
+					});
+				});
+			}
 		</script>
 	</body>
 </html>

@@ -37,6 +37,34 @@ export default defineConfig({
 			components: {
 				Head: './src/components/DocsHead.astro',
 			},
+			expressiveCode: {
+				themes: ['vitesse-dark', 'vitesse-light'],
+				defaultProps: {
+					frame: 'code',
+				},
+				styleOverrides: {
+					borderRadius: '0.5rem',
+					borderWidth: '1px',
+					borderColor: 'var(--sl-color-hairline-light)',
+					codeFontFamily: 'var(--__sl-font-mono)',
+					codeFontSize: '0.875rem',
+					codeLineHeight: '1.65',
+					codeBackground: 'var(--rp-code-bg)',
+					frames: {
+						frameBoxShadowCssValue: 'none',
+						editorBackground: 'var(--rp-code-bg)',
+						terminalBackground: 'var(--rp-code-bg)',
+						editorTabBarBackground: 'var(--rp-chrome)',
+						editorTabBarBorderBottomColor: 'var(--sl-color-hairline-light)',
+						editorActiveTabBackground: 'var(--rp-code-bg)',
+						editorActiveTabIndicatorTopColor: 'var(--sl-color-accent)',
+						terminalTitlebarBackground: 'var(--rp-chrome)',
+						terminalTitlebarBorderBottomColor: 'var(--sl-color-hairline-light)',
+						inlineButtonForeground: 'var(--sl-color-gray-3)',
+						inlineButtonBorder: 'var(--sl-color-hairline-light)',
+					},
+				},
+			},
 			sidebar: [
 				{
 					label: 'Get Started',
