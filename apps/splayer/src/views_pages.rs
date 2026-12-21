@@ -78,8 +78,9 @@ fn catalog_song_row(
                 format: &item.format,
                 duration_ms: item.duration_ms,
                 image,
-                active: item.id == s.current_track_id(),
-                liked: s.pages.page == PageId::Liked || s.pages.is_liked(&item.id),
+                active: item.online_track.is_some() == s.active_online_track.is_some()
+                    && item.id == s.current_track_id(),
+                liked: s.pages.is_liked(item),
                 show_album: true,
                 width: w - 18.0,
             },
@@ -1300,8 +1301,9 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 format: &item.format,
                 duration_ms: item.duration_ms,
                 image: None,
-                active: item.id == s.current_track_id(),
-                liked: s.pages.is_liked(&item.id),
+                active: item.online_track.is_some() == s.active_online_track.is_some()
+                    && item.id == s.current_track_id(),
+                liked: s.pages.is_liked(item),
                 show_album: right_w >= 540.0,
                 width: right_w - 28.0,
             },
@@ -1842,6 +1844,16 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         .child(tops_block)
 }
 
+fn liked_subtitle(shown: usize, total: usize, zh: bool) -> String {
+    match (zh, shown < total) {
+        (true, true) => format!("已显示 {shown} 首，共 {total} 首"),
+        (false, true) => format!("Showing {shown} of {total}"),
+        (true, false) => format!("{shown} 首收藏"),
+        (false, false) if shown == 1 => "1 track".into(),
+        (false, false) => format!("{shown} tracks"),
+    }
+}
+
 fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
@@ -1874,8 +1886,12 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         palette,
     );
 
+    let subtitle;
     let body = if s.pages.liked_tab == LikedTab::Online {
-        if !s.pages.is_logged_in() {
+        let logged_in = s.pages.is_logged_in();
+        let shown = s.pages.online_liked_tracks.len();
+        subtitle = logged_in.then(|| liked_subtitle(shown, s.pages.online_liked_ids.len(), zh));
+        if !logged_in {
             let cta = row()
                 .gap(10.0)
                 .child(pill_btn(
@@ -1964,36 +1980,45 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
             )
         } else {
-            let mut card = col()
+            col()
                 .w_full()
-                .pt(8.0)
-                .pr(8.0)
-                .pb(8.0)
-                .pl(8.0)
-                .gap(2.0)
+                .px(8.0)
+                .py(8.0)
                 .radius(14.0)
                 .continuous_corners()
                 .fill(Color::srgb(palette.surface))
-                .border(1.0, Color::srgb(palette.border_subtle));
-            for (idx, item) in s.pages.online_liked_tracks.iter().take(120).enumerate() {
-                card = card.child(catalog_song_row(
-                    s,
-                    item,
-                    idx,
-                    format!("oliked-row-{}-{idx}", item.id),
-                    palette,
-                    w,
-                ));
-            }
-            card
+                .border(1.0, Color::srgb(palette.border_subtle))
+                .child(
+                    col()
+                        .key("online-liked-rows")
+                        .w_full()
+                        .gap(2.0)
+                        .growth(rune::GrowthSpec::default())
+                        .virtual_rows(
+                            shown,
+                            if w - 18.0 < 460.0 { 56.0 } else { 52.0 },
+                            |state: &State, idx| {
+                                let item = &state.as_ref().unwrap().pages.online_liked_tracks[idx];
+                                format!("oliked-row-{}-{idx}", item.id).into()
+                            },
+                            move |state: &State, idx| {
+                                let s = state.as_ref().unwrap();
+                                let item = &s.pages.online_liked_tracks[idx];
+                                catalog_song_row(
+                                    s,
+                                    item,
+                                    idx,
+                                    format!("oliked-row-{}-{idx}", item.id),
+                                    palette,
+                                    w,
+                                )
+                            },
+                        ),
+                )
         }
     } else {
-        let items: Vec<_> = s
-            .pages
-            .library
-            .iter()
-            .filter(|r| s.pages.is_liked(&r.id))
-            .collect();
+        let items = s.pages.local_liked_rows();
+        subtitle = Some(liked_subtitle(items.len(), items.len(), zh));
         if items.is_empty() {
             empty_state(
                 &icons::HEART,
@@ -2023,51 +2048,40 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 .fill(Color::srgb(palette.surface))
                 .border(1.0, Color::srgb(palette.border_subtle));
             for (idx, item) in items.iter().enumerate() {
-                let id = item.id.clone();
-                card = card.child(song_row(
-                    SongRowProps {
-                        key: format!("liked-row-{id}"),
-                        index: idx,
-                        title: &item.title,
-                        artist: &item.artist,
-                        album: &item.album,
-                        format: &item.format,
-                        duration_ms: item.duration_ms,
-                        image: None,
-                        active: item.id == s.current_track_id(),
-                        liked: true,
-                        show_album: true,
-                        width: w - 18.0,
-                    },
+                card = card.child(catalog_song_row(
+                    s,
+                    item,
+                    idx,
+                    format!("liked-row-{}", item.id),
                     palette,
-                    move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.play_track_id(&id);
-                        }
-                    },
+                    w,
                 ));
             }
             card
         }
     };
 
-    col()
-        .w_full()
-        .gap(18.0)
-        .child(section_header(
-            strings.nav_liked,
-            Some(&format!("{} 首收藏", s.pages.total_liked_count())),
-            Some(tabs),
-            palette,
-        ))
-        .child(
-            body.key(format!("liked-body-{:?}", s.pages.liked_tab))
-                .transition(Transition::offset(0.0, 6.0).combined(Transition::opacity()))
-                .transition_motion(
-                    Curve::tween(0.16, Easing::EASE_OUT),
-                    Curve::tween(0.10, Easing::EASE_IN),
-                ),
-        )
+    let header = if w < 480.0 {
+        col()
+            .gap(8.0)
+            .child(section_header(
+                strings.nav_liked,
+                subtitle.as_deref(),
+                None,
+                palette,
+            ))
+            .child(tabs)
+    } else {
+        section_header(strings.nav_liked, subtitle.as_deref(), Some(tabs), palette)
+    };
+    col().w_full().gap(18.0).child(header).child(
+        body.key(format!("liked-body-{:?}", s.pages.liked_tab))
+            .transition(Transition::offset(0.0, 6.0).combined(Transition::opacity()))
+            .transition_motion(
+                Curve::tween(0.16, Easing::EASE_OUT),
+                Curve::tween(0.10, Easing::EASE_IN),
+            ),
+    )
 }
 
 fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
@@ -3031,8 +3045,9 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                         format: &item.format,
                         duration_ms: item.duration_ms,
                         image: None,
-                        active: item.id == s.current_track_id(),
-                        liked: s.pages.is_liked(&item.id),
+                        active: item.online_track.is_some() == s.active_online_track.is_some()
+                            && item.id == s.current_track_id(),
+                        liked: s.pages.is_liked(item),
                         show_album: true,
                         width: w - 18.0,
                     },
@@ -3217,8 +3232,9 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     format: &item.format,
                     duration_ms: item.duration_ms,
                     image: None,
-                    active: item.id == s.current_track_id(),
-                    liked: s.pages.is_liked(&item.id),
+                    active: item.online_track.is_some() == s.active_online_track.is_some()
+                        && item.id == s.current_track_id(),
+                    liked: s.pages.is_liked(item),
                     show_album: true,
                     width: w - 18.0,
                 },
@@ -3328,7 +3344,7 @@ fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                 duration_ms: meta.map(|m| m.duration_ms).unwrap_or(20_000),
                 image: None,
                 active: cur == Some(idx),
-                liked: s.pages.is_liked(tid),
+                liked: s.pages.liked_ids.contains(tid),
                 show_album: true,
                 width: w - 18.0,
             },

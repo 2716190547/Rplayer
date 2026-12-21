@@ -1,7 +1,7 @@
 //! 页面状态、旧版 21 页映射清单、万首曲库虚拟窗口与交互数据模型。
 
 use splayer_core::netease::{OnlineAlbum, OnlineTrack, PlaylistSummary, SessionState};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PageId {
@@ -864,7 +864,7 @@ pub struct PageState {
     pub search_query: String,
     pub search_history: Vec<String>,
     pub search_tab: SearchTab,
-    pub liked_ids: Vec<String>,
+    pub liked_ids: HashSet<String>,
     pub liked_tab: LikedTab,
     pub favorite_tab: FavoriteTab,
     pub download_tab: DownloadTab,
@@ -962,8 +962,24 @@ impl PageState {
         }
     }
 
-    pub fn is_liked(&self, id: &str) -> bool {
-        self.liked_ids.iter().any(|x| x == id) || self.online_liked_ids.iter().any(|x| x == id)
+    pub fn is_liked(&self, row: &CatalogRow) -> bool {
+        if row.online_track.is_some() {
+            self.is_logged_in() && self.online_liked_ids.contains(&row.id)
+        } else {
+            self.liked_ids.contains(&row.id)
+        }
+    }
+
+    pub fn local_liked_rows(&self) -> Vec<&CatalogRow> {
+        let mut seen = HashSet::new();
+        self.library
+            .iter()
+            .filter(|row| {
+                row.online_track.is_none()
+                    && self.liked_ids.contains(&row.id)
+                    && seen.insert(&row.id)
+            })
+            .collect()
     }
 
     pub fn is_logged_in(&self) -> bool {
@@ -978,11 +994,25 @@ impl PageState {
     }
 
     pub fn total_liked_count(&self) -> usize {
-        if self.liked_tab == LikedTab::Online {
-            self.online_liked_ids.len()
-        } else {
-            self.liked_ids.len()
-        }
+        self.liked_ids.len()
+            + if self.is_logged_in() {
+                self.online_liked_ids.len()
+            } else {
+                0
+            }
+    }
+
+    pub fn replace_online_likes(&mut self, mut ids: Vec<String>, tracks: Vec<OnlineTrack>) {
+        // ID 决定收藏关系。详情可能滞后或只加载了一部分，按返回顺序保留每首的第一条有效详情。
+        let mut remaining = HashSet::with_capacity(ids.len());
+        ids.retain(|id| remaining.insert(id.clone()));
+        self.online_liked_ids = ids;
+        self.online_liked_tracks = tracks
+            .into_iter()
+            .filter(|track| remaining.remove(&track.id))
+            .map(catalog_row_from_online)
+            .collect();
+        self.sync_liked_playlist();
     }
 
     pub fn apply_online_like(&mut self, change: &crate::account_sync::LikeChange) {
@@ -1036,13 +1066,9 @@ impl PageState {
         }
     }
 
-    pub fn toggle_like(&mut self, id: &str) -> bool {
-        if let Some(pos) = self.liked_ids.iter().position(|x| x == id) {
-            self.liked_ids.remove(pos);
-            false
-        } else {
-            self.liked_ids.push(id.to_string());
-            true
+    pub fn toggle_like(&mut self, id: &str) {
+        if !self.liked_ids.remove(id) {
+            self.liked_ids.insert(id.to_string());
         }
     }
 
@@ -1070,7 +1096,7 @@ impl PageState {
                 "Rplayer".to_string(),
             ],
             search_tab: SearchTab::All,
-            liked_ids: vec!["low".to_string()],
+            liked_ids: HashSet::from(["low".to_string()]),
             liked_tab: LikedTab::Local,
             favorite_tab: FavoriteTab::Playlists,
             download_tab: DownloadTab::All,

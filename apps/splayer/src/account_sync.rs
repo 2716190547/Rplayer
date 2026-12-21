@@ -231,7 +231,7 @@ mod imp {
 
     fn replace_liked_detail(cache: &mut AccountCache, detail: PlaylistDetail, fresh_ids: bool) {
         // 优先使用本轮获取的完整红心列表。单独刷新歌单时也要保留未加载详情的 ID。
-        if !fresh_ids || cache.liked_ids.is_empty() {
+        if !fresh_ids {
             cache.liked_ids = detail
                 .tracks
                 .iter()
@@ -239,7 +239,12 @@ mod imp {
                 .chain(detail.missing_track_ids)
                 .collect();
         }
-        cache.liked_tracks = detail.tracks;
+        // 刚取消最后一首时，歌单接口可能仍返回旧曲目。
+        if cache.liked_ids.is_empty() {
+            cache.liked_tracks.clear();
+        } else {
+            cache.liked_tracks = detail.tracks;
+        }
         if let Some(pl) = cache.playlists.first_mut() {
             pl.track_count = Some(cache.liked_ids.len() as u64);
         }
@@ -247,10 +252,9 @@ mod imp {
 
     fn liked_details_stale(cache: &AccountCache) -> bool {
         // 旧版本可能已写入新 ID，却保留了旧详情。大歌单允许只缓存部分曲目。
-        let ids: HashSet<_> = cache.liked_ids.iter().collect();
-        cache.liked_tracks.is_empty()
-            || cache.liked_tracks.len() < ids.len().min(600)
-            || cache.liked_tracks.iter().any(|t| !ids.contains(&t.id))
+        let mut ids: HashSet<_> = cache.liked_ids.iter().collect();
+        cache.liked_tracks.len() < ids.len().min(600)
+            || cache.liked_tracks.iter().any(|t| !ids.remove(&t.id))
     }
 
     fn update_liked_cache(cache: &mut AccountCache, change: &LikeChange) {
@@ -1019,7 +1023,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::{PageId, Session, catalog_row_from_online, view};
+        use crate::{LikedTab, PageId, Session, TrayCommand, catalog_row_from_online, view};
         use rune::{Env, Runtime};
         use splayer_core::netease::{parse_login_status, parse_playlist_detail};
 
@@ -1140,6 +1144,156 @@ mod imp {
         }
 
         #[test]
+        fn fresh_empty_likes_override_stale_playlist_details() {
+            let (s, mut cache, _) = fixture();
+            let track = s.active_online_track.unwrap().online_track.unwrap();
+            let detail = PlaylistDetail {
+                meta: cache.playlists[0].clone(),
+                tracks: vec![(*track).clone()],
+                missing_track_ids: vec!["43".into()],
+            };
+            replace_liked_detail(&mut cache, detail, true);
+            assert!(cache.liked_ids.is_empty());
+            assert!(cache.liked_tracks.is_empty());
+            assert_eq!(cache.playlists[0].track_count, Some(0));
+            assert!(!liked_details_stale(&cache));
+        }
+
+        #[test]
+        fn liked_rows_and_counts_use_distinct_sources_and_valid_details() {
+            let (mut s, _, _) = fixture();
+            let track = s
+                .active_online_track
+                .as_ref()
+                .unwrap()
+                .online_track
+                .clone()
+                .unwrap();
+            s.pages.library[1].id = track.id.clone();
+            s.pages.library.push(s.pages.library[0].clone());
+            let mut stale = (*track).clone();
+            stale.id = "41".into();
+            s.load_online_likes(
+                vec!["42".into(), "42".into(), "43".into()],
+                vec![stale, (*track).clone(), (*track).clone()],
+            );
+            assert_eq!(s.pages.playlists[0].track_ids, ["42", "43"]);
+            assert_eq!(s.pages.playlists[0].tracks.len(), 1);
+            assert_eq!(s.pages.playlists[0].tracks[0].id, "42");
+            assert_eq!(s.pages.local_liked_rows().len(), 1);
+            assert!(!s.pages.is_liked(&s.pages.library[1]));
+            assert!(s.current_track_liked());
+            s.pages.toggle_like("42");
+            assert_eq!(s.pages.total_liked_count(), 4);
+
+            let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            let has_text = |rt: &Runtime<crate::State>, text: &str| {
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+            };
+            assert!(has_text(&rt, "我喜欢的 · 4"));
+            rt.click("nav-liked");
+            assert!(has_text(&rt, "已显示 1 首，共 2 首"));
+            assert!(rt.find("oliked-row-42-0").is_some());
+            rt.click("liked-local");
+            assert!(has_text(&rt, "2 首收藏"));
+            assert!(rt.find("liked-row-42").is_some());
+            assert_eq!(rt.state.as_ref().unwrap().pages.total_liked_count(), 4);
+            rt.click("liked-online");
+            assert_eq!(rt.state.as_ref().unwrap().pages.total_liked_count(), 4);
+            rt.update(|state, _| {
+                let s = state.as_mut().unwrap();
+                s.load_online_likes(vec![], vec![(*track).clone()]);
+                assert!(!s.current_track_liked());
+                assert!(s.pages.is_liked(&s.pages.library[1]));
+                assert_eq!(s.pages.total_liked_count(), 2);
+            });
+            rt.frame(0.016);
+            assert!(rt.find("liked-sync-now").is_some());
+            assert!(has_text(&rt, "0 首收藏"));
+            rt.update(|state, _| {
+                state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::LoggedOut)
+            });
+            rt.click("liked-online");
+            assert!(rt.find("liked-open-login").is_some());
+            assert_eq!(rt.state.as_ref().unwrap().pages.total_liked_count(), 2);
+        }
+
+        #[test]
+        fn online_likes_can_scroll_past_120_with_missing_details() {
+            let (mut s, _, _) = fixture();
+            let track = s
+                .active_online_track
+                .as_ref()
+                .unwrap()
+                .online_track
+                .clone()
+                .unwrap();
+            let ids: Vec<_> = (1..=135).map(|i| i.to_string()).collect();
+            let tracks = ids
+                .iter()
+                .take(121)
+                .map(|id| OnlineTrack {
+                    id: id.clone(),
+                    ..(*track).clone()
+                })
+                .collect();
+            s.load_online_likes(ids, tracks);
+            s.pages.navigate(PageId::Liked);
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("已显示 121 首，共 135 首"))
+            );
+            assert!(rt.find("oliked-row-1-0").is_some());
+            assert!(rt.find("oliked-row-121-120").is_none());
+            rt.update(|_, tx| tx.scroll_into_view("oliked-row-121-120"));
+            for _ in 0..16 {
+                rt.frame(0.05);
+            }
+            assert!(rt.find("oliked-row-121-120").is_some());
+            assert!(rt.find("oliked-row-1-0").is_none());
+            assert_eq!(rt.state.as_ref().unwrap().pages.total_liked_count(), 136);
+        }
+
+        #[test]
+        fn playback_like_actions_keep_the_opposite_tab_selected() {
+            for online in [true, false] {
+                let (mut s, _, _commands) = fixture();
+                let tab = if online {
+                    LikedTab::Local
+                } else {
+                    s.active_online_track = None;
+                    s.path = "high.wav".into();
+                    LikedTab::Online
+                };
+                s.pages.liked_tab = tab;
+                s.pages.navigate(PageId::Liked);
+                let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(false, 2.0));
+                rt.click("bar-like");
+                let s = rt.state.as_mut().unwrap();
+                assert_eq!(s.pages.liked_tab, tab);
+                assert!(s.tray_snapshot().liked);
+                s.handle_tray_command(TrayCommand::ToggleLike);
+                assert_eq!(s.pages.liked_tab, tab);
+                assert!(!s.current_track_liked());
+                rt.click("bar-open-full");
+                rt.click("full-like");
+                let s = rt.state.as_ref().unwrap();
+                assert_eq!(s.pages.liked_tab, tab);
+                assert!(s.current_track_liked());
+                assert_eq!(s.pages.playlists[0].track_count, usize::from(online));
+            }
+        }
+
+        #[test]
         fn heart_click_updates_both_views_and_persists_track_details() {
             let (session, mut cache, mut commands) = fixture();
             let mut rt = Runtime::new(Some(session), view, (1180.0, 760.0), Env::new(false, 2.0));
@@ -1191,10 +1345,10 @@ mod imp {
             assert!(saved.liked_tracks.is_empty());
             assert!(saved.liked_ids.is_empty());
             assert_eq!(saved.playlists[0].track_count, Some(0));
-            assert_eq!(s.pages.total_liked_count(), 0);
+            assert_eq!(s.pages.total_liked_count(), 1);
             assert!(s.pages.online_liked_tracks.is_empty());
             assert!(s.pages.playlists[0].tracks.is_empty());
-            assert_eq!(s.pages.liked_ids, ["low"]);
+            assert!(s.pages.liked_ids.contains("low"));
         }
 
         #[test]
@@ -1217,6 +1371,7 @@ mod imp {
         #[test]
         fn sync_and_failed_likes_preserve_later_clicks() {
             let (mut s, cache, _commands) = fixture();
+            s.pages.liked_tab = LikedTab::Local;
             s.toggle_current_like();
             s.apply_account_event(AccountEvent::AccountHydrated(to_payload(&cache)));
             assert!(s.current_track_liked());
@@ -1235,6 +1390,8 @@ mod imp {
             assert!(!s.current_track_liked());
             assert!(s.pages.online_liked_tracks.is_empty());
             assert!(s.pages.playlists[0].tracks.is_empty());
+            assert_eq!(s.pages.liked_tab, LikedTab::Local);
+            assert!(!s.tray_snapshot().liked);
             assert!(s.modal.is_some());
         }
 

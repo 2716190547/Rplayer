@@ -426,9 +426,7 @@ impl Session {
     }
 
     fn load_online_likes(&mut self, ids: Vec<String>, tracks: Vec<OnlineTrack>) {
-        self.pages.online_liked_ids = ids;
-        self.pages.online_liked_tracks = tracks.into_iter().map(catalog_row_from_online).collect();
-        self.pages.sync_liked_playlist();
+        self.pages.replace_online_likes(ids, tracks);
         // 账号线程顺序处理命令。同步结果或失败回滚到达时，保留之后的点击。
         for change in &self.pending_likes {
             self.pages.apply_online_like(change);
@@ -660,12 +658,9 @@ impl Session {
 
     pub fn current_track_liked(&self) -> bool {
         if let Some(track) = &self.active_online_track {
-            self.pages.online_liked_ids.contains(&track.id)
+            self.pages.is_liked(track)
         } else {
-            self.pages
-                .liked_ids
-                .iter()
-                .any(|id| id == self.current_track_id())
+            self.pages.liked_ids.contains(self.current_track_id())
         }
     }
 
@@ -696,11 +691,9 @@ impl Session {
             }
             self.pages.apply_online_like(&change);
             self.pending_likes.push_back(change);
-            self.pages.liked_tab = LikedTab::Online;
         } else {
             let id = self.current_track_id().to_string();
             self.pages.toggle_like(&id);
-            self.pages.liked_tab = LikedTab::Local;
         }
         self.hub.dispatch(ControlCommand::ToggleLike);
         self.hub.liked = self.current_track_liked();
@@ -2095,10 +2088,11 @@ mod tests {
         assert_eq!(s.pages.user_level, Some(8));
         assert_eq!(s.pages.liked_tab, LikedTab::Online);
         assert_eq!(s.pages.playlists.len(), local_pl_count + 1);
-        assert!(s.pages.is_liked("555"));
+        assert!(s.pages.is_liked(&s.pages.online_liked_tracks[0]));
 
         s.apply_account_event(AccountEvent::LoggedOut);
         assert!(!s.pages.is_logged_in());
+        assert_eq!(s.pages.liked_tab, LikedTab::Local);
         assert_eq!(s.pages.playlists.len(), local_pl_count);
         assert!(s.pages.online_liked_ids.is_empty());
     }
