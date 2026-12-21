@@ -1,8 +1,8 @@
-//! 桌面端网易云账号同步工作线程与跨平台空实现。
+//! 桌面账号同步与原生平台在线曲目、评论请求。
 //! 后台线程持有独立的 Tokio 运行时与 `NeteaseClient`，通过 `mpsc` + `Waker` 将结果投递回 UI，避免阻塞 GPU 渲染。
 
 use crate::lyrics;
-use splayer_core::netease::{OnlineAlbum, OnlineTrack, PlaylistSummary, UserProfile};
+use splayer_core::netease::{CommentPage, OnlineAlbum, OnlineTrack, PlaylistSummary, UserProfile};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +64,20 @@ impl LikeChange {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+pub enum QrState {
+    Loading,
+    Waiting(rune::Pixels),
+    Confirming,
+    Verifying,
+    Expired,
+    Failed,
+    SaveFailed,
+}
+
 pub enum AccountCmd {
+    StartQr(u64),
+    CancelQr,
     Startup,
     ImportLegacy,
     ImportCookie(String),
@@ -77,8 +89,17 @@ pub enum AccountCmd {
     Logout,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentRequest {
+    pub song_id: String,
+    pub serial: u64,
+    pub offset: u64,
+}
+
 #[derive(Debug)]
 pub enum AccountEvent {
+    Comments(CommentRequest, Result<CommentPage, String>),
+    Qr(u64, QrState),
     LegacyAvailability(bool),
     SyncStatus {
         syncing: bool,
@@ -116,10 +137,7 @@ pub enum AccountEvent {
 mod imp {
     use super::*;
     use rune::Waker;
-    use splayer_core::{
-        lyrics::{pair, parse},
-        netease::{PlaylistDetail, has_music_u},
-    };
+    use splayer_core::netease::{PlaylistDetail, QrStatus, has_music_u};
     use splayer_native::{
         legacy_account::{
             AccountCache, clear_account_files, cover_cache_path, cover_key,
@@ -134,15 +152,18 @@ mod imp {
         path::PathBuf,
         sync::{
             OnceLock,
+            atomic::{AtomicU64, Ordering},
             mpsc::{self, Receiver, Sender},
         },
         thread,
-        time::{SystemTime, UNIX_EPOCH},
+        time::{Duration, SystemTime, UNIX_EPOCH},
     };
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
     pub struct AccountHandle {
         tx: UnboundedSender<AccountCmd>,
+        pub(super) comments: tokio::sync::watch::Sender<Option<CommentRequest>>,
+        active_qr: Arc<AtomicU64>,
         rx: Receiver<AccountEvent>,
         covers: Arc<OnceLock<CoverSource>>,
     }
@@ -201,20 +222,6 @@ mod imp {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
-    }
-
-    fn parse_online_lyrics(
-        payload: splayer_native::netease_client::OnlineLyricPayload,
-    ) -> Vec<lyrics::Line> {
-        let base = payload.yrc.or(payload.lrc).unwrap_or_default();
-        if base.trim().is_empty() {
-            return Vec::new();
-        }
-        let mut lines = parse(&base);
-        let trans = payload.tlyric.map(|s| parse(&s)).unwrap_or_default();
-        let roma = payload.romalrc.map(|s| parse(&s)).unwrap_or_default();
-        pair(&mut lines, &trans, &roma);
-        lines
     }
 
     fn persist_and_emit_cache(
@@ -505,6 +512,7 @@ mod imp {
         cache: &mut AccountCache,
         tx: &Sender<AccountEvent>,
         wake: &Waker,
+        verified: Option<UserProfile>,
     ) {
         if !client.has_session() {
             send_event(
@@ -529,7 +537,11 @@ mod imp {
         );
 
         let mut errors = Vec::new();
-        match client.login_status().await {
+        let profile = match verified {
+            Some(profile) => Ok(Some(profile)),
+            None => client.login_status().await,
+        };
+        match profile {
             Ok(Some(profile)) => {
                 cache.profile = Some(profile);
             }
@@ -548,10 +560,6 @@ mod imp {
             Err(e) => errors.push(format!("账号状态：{e}")),
         }
 
-        if let Ok(Some(lv)) = client.user_level().await {
-            cache.level = Some(lv);
-        }
-
         let Some(uid) = cache.profile.as_ref().map(|p| p.user_id) else {
             send_event(
                 tx,
@@ -565,8 +573,11 @@ mod imp {
             return;
         };
 
-        // 先把账号资料和本地历史推上屏，后续各接口完成后再次更新。
+        // 登录已核验，先显示账号资料，等级和列表随下一次更新一起返回。
         persist_and_emit_cache(data_dir, cache, tx, wake);
+        if let Ok(Some(lv)) = client.user_level().await {
+            cache.level = Some(lv);
+        }
 
         match client.user_playlists(uid, 200).await {
             Ok(list) => cache.playlists = list,
@@ -677,10 +688,8 @@ mod imp {
         let Some(cookie) = data.cookie else {
             return Err("旧版数据中未找到有效的 MUSIC_U 登录凭据".to_string());
         };
-        client.set_cookie(cookie.clone());
-        if let Some(dir) = data_dir {
-            save_cookie(dir, &cookie)?;
-        }
+        save_cookie(data_dir.as_deref().ok_or("账号目录不可用")?, &cookie)?;
+        client.set_cookie(cookie);
         if let Some(profile) = data.profile {
             cache.profile = Some(profile);
         }
@@ -700,13 +709,89 @@ mod imp {
         ))
     }
 
+    fn qr_pixels(key: &str) -> Result<rune::Pixels, QrState> {
+        let url = format!(
+            "https://music.163.com/login?codekey={}",
+            urlencoding::encode(key)
+        );
+        let code = qrcode::QrCode::new(url).map_err(|_| QrState::Failed)?;
+        // 四个模块的白色静区，预放大保证高 DPI 下模块边缘清晰。
+        let side = (code.width() + 8) * 8;
+        let mut rgba = vec![255; side * side * 4];
+        for y in 32..side - 32 {
+            for x in 32..side - 32 {
+                if code[(x / 8 - 4, y / 8 - 4)] == qrcode::Color::Dark {
+                    let i = (y * side + x) * 4;
+                    rgba[i..i + 3].fill(0);
+                }
+            }
+        }
+        Ok(rune::Pixels::from_rgba(side as u32, side as u32, rgba))
+    }
+
+    async fn poll_qr(report: impl Fn(QrState)) -> Result<(String, UserProfile), QrState> {
+        let client = NeteaseClient::new(String::new()).map_err(|_| QrState::Failed)?;
+        let key = client.login_qr_key().await.map_err(|_| QrState::Failed)?;
+        let pixels = qr_pixels(&key)?;
+        report(QrState::Waiting(pixels.clone()));
+        let mut last = QrStatus::Waiting;
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let check = client
+                .login_qr_check(&key)
+                .await
+                .map_err(|_| QrState::Failed)?;
+            match check.status {
+                QrStatus::Expired => return Err(QrState::Expired),
+                QrStatus::Confirmed if check.has_music_u => {
+                    report(QrState::Verifying);
+                    let profile = client
+                        .login_status()
+                        .await
+                        .ok()
+                        .flatten()
+                        .filter(|p| p.user_id > 0 && client.has_session())
+                        .ok_or(QrState::Failed)?;
+                    return Ok((client.cookie_snapshot(), profile));
+                }
+                QrStatus::Confirmed | QrStatus::Unknown(_) => return Err(QrState::Failed),
+                status if status == last => continue,
+                QrStatus::Waiting => report(QrState::Waiting(pixels.clone())),
+                QrStatus::Confirming => report(QrState::Confirming),
+            }
+            last = check.status;
+        }
+    }
+
+    fn commit_qr(
+        active: &AtomicU64,
+        id: u64,
+        dir: Option<&std::path::Path>,
+        client: &NeteaseClient,
+        cookie: String,
+    ) -> Result<bool, QrState> {
+        // UI 在发送取消时立即作废编号，即便账号线程还在处理前一条命令。
+        if active
+            .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        save_cookie(dir.ok_or(QrState::SaveFailed)?, &cookie).map_err(|_| QrState::SaveFailed)?;
+        client.set_cookie(cookie);
+        Ok(true)
+    }
+
     impl AccountHandle {
         pub fn start(wake: Waker) -> Self {
             let (cmd_tx, mut cmd_rx) = unbounded_channel::<AccountCmd>();
             let (evt_tx, evt_rx) = mpsc::channel::<AccountEvent>();
+            let (comments, requests) = tokio::sync::watch::channel(None);
 
             let covers = Arc::new(OnceLock::new());
             let source = covers.clone();
+            let active_qr = Arc::new(AtomicU64::new(0));
+            let active = active_qr.clone();
             thread::Builder::new()
                 .name("rplayer-netease-sync".to_string())
                 .spawn(move || {
@@ -737,8 +822,42 @@ mod imp {
                     }
 
                     rt.block_on(async move {
-                        while let Some(cmd) = cmd_rx.recv().await {
+                        tokio::spawn(online::comments(client.clone(), requests, evt_tx.clone(), wake.clone()));
+                        let (qr_tx, mut qr_rx) = unbounded_channel::<(u64, String, UserProfile)>();
+                        let mut qr_task: Option<tokio::task::JoinHandle<()>> = None;
+                        loop {
+                            let cmd = tokio::select! {
+                                cmd = cmd_rx.recv() => match cmd { Some(cmd) => cmd, None => break },
+                                Some((id, cookie, profile)) = qr_rx.recv() => {
+                                    match commit_qr(&active, id, data_dir.as_deref(), &client, cookie) {
+                                        Ok(true) => {
+                                            cache = AccountCache::default();
+                                            sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake, Some(profile)).await;
+                                        }
+                                        Ok(false) => {}
+                                        Err(status) => send_event(&evt_tx, &wake, AccountEvent::Qr(id, status)),
+                                    }
+                                    continue;
+                                }
+                            };
+                            if matches!(cmd, AccountCmd::StartQr(_) | AccountCmd::CancelQr | AccountCmd::Logout | AccountCmd::ImportCookie(_) | AccountCmd::ImportLegacy)
+                                && let Some(task) = qr_task.take() {
+                                task.abort();
+                            }
                             match cmd {
+                                AccountCmd::StartQr(id) => {
+                                    if active.load(Ordering::Acquire) != id { continue; }
+                                    let (events, wake, done) = (evt_tx.clone(), wake.clone(), qr_tx.clone());
+                                    qr_task = Some(tokio::spawn(async move {
+                                        let report = |status| send_event(&events, &wake, AccountEvent::Qr(id, status));
+                                        match tokio::time::timeout(Duration::from_secs(180), poll_qr(report)).await {
+                                            Ok(Ok((cookie, profile))) => { let _ = done.send((id, cookie, profile)); }
+                                            Ok(Err(status)) => report(status),
+                                            Err(_) => report(QrState::Expired),
+                                        }
+                                    }));
+                                }
+                                AccountCmd::CancelQr => {}
                                 AccountCmd::Startup => {
                                     let legacy_ok = find_legacy_tauri_localstorage().is_some();
                                     send_event(&evt_tx, &wake, AccountEvent::LegacyAvailability(legacy_ok));
@@ -796,7 +915,7 @@ mod imp {
                                                     error: None,
                                                 },
                                             );
-                                            sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake).await;
+                                            sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake, None).await;
                                         }
                                         Err(e) => {
                                             send_event(
@@ -825,14 +944,17 @@ mod imp {
                                         );
                                         continue;
                                     }
-                                    client.set_cookie(trimmed.clone());
-                                    if let Some(dir) = &data_dir {
-                                        let _ = save_cookie(dir, &trimmed);
+                                    if !data_dir.as_deref().is_some_and(|dir| save_cookie(dir, &trimmed).is_ok()) {
+                                        send_event(&evt_tx, &wake, AccountEvent::SyncStatus {
+                                            syncing: false, message: "登录失败".into(), error: Some("无法保存登录凭据，请检查目录权限".into()),
+                                        });
+                                        continue;
                                     }
-                                    sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake).await;
+                                    client.set_cookie(trimmed);
+                                    sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake, None).await;
                                 }
                                 AccountCmd::SyncAll => {
-                                    sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake).await;
+                                    sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake, None).await;
                                 }
                                 AccountCmd::LoadPlaylistDetail(pid) => {
                                     match client.playlist_detail(&pid, 400).await {
@@ -895,70 +1017,10 @@ mod imp {
                                     send_event(&evt_tx, &wake, event);
                                 }
                                 AccountCmd::PlayOnlineTrack { track_id } => {
-                                    let mut resolved = None;
-                                    for level in ["exhigh", "standard", "lossless"] {
-                                        if let Ok(Some(url)) = client.song_url(&track_id, level).await {
-                                            resolved = Some(url);
-                                            break;
-                                        }
-                                    }
-                                    match resolved {
-                                        Some(url) => {
-                                            let lines = client
-                                                .song_lyric(&track_id)
-                                                .await
-                                                .map(parse_online_lyrics)
-                                                .unwrap_or_default();
-                                            send_event(
-                                                &evt_tx,
-                                                &wake,
-                                                AccountEvent::OnlinePlayReady {
-                                                    track_id,
-                                                    url,
-                                                    lines,
-                                                },
-                                            );
-                                        }
-                                        None => {
-                                            send_event(
-                                                &evt_tx,
-                                                &wake,
-                                                AccountEvent::OnlinePlayFailed {
-                                                    track_id,
-                                                    reason: "未获取到可播放地址（可能为 VIP 曲目、版权受限或凭据已过期）".to_string(),
-                                                },
-                                            );
-                                        }
-                                    }
+                                    send_event(&evt_tx, &wake, online::play(&client, track_id).await);
                                 }
                                 AccountCmd::SearchOnline(query) => {
-                                    let q = query.trim().to_string();
-                                    if q.is_empty() {
-                                        continue;
-                                    }
-                                    match client.cloudsearch(&q, 0, 50).await {
-                                        Ok(page) => {
-                                            send_event(
-                                                &evt_tx,
-                                                &wake,
-                                                AccountEvent::OnlineSearchLoaded {
-                                                    query: q,
-                                                    tracks: page.items,
-                                                },
-                                            );
-                                        }
-                                        Err(e) => {
-                                            send_event(
-                                                &evt_tx,
-                                                &wake,
-                                                AccountEvent::SyncStatus {
-                                                    syncing: false,
-                                                    message: "在线搜索失败".to_string(),
-                                                    error: Some(e),
-                                                },
-                                            );
-                                        }
-                                    }
+                                    send_event(&evt_tx, &wake, online::search(&client, query).await);
                                 }
                                 AccountCmd::Logout => {
                                     client.set_cookie(String::new());
@@ -978,6 +1040,8 @@ mod imp {
 
             Self {
                 tx: cmd_tx,
+                comments,
+                active_qr,
                 rx: evt_rx,
                 covers,
             }
@@ -1012,6 +1076,14 @@ mod imp {
         }
 
         pub fn send(&self, cmd: AccountCmd) -> bool {
+            match &cmd {
+                AccountCmd::StartQr(id) => self.active_qr.store(*id, Ordering::Release),
+                AccountCmd::CancelQr
+                | AccountCmd::Logout
+                | AccountCmd::ImportCookie(_)
+                | AccountCmd::ImportLegacy => self.active_qr.store(0, Ordering::Release),
+                _ => {}
+            }
             self.tx.send(cmd).is_ok()
         }
 
@@ -1053,6 +1125,8 @@ mod imp {
             session.account = Some(AccountHandle {
                 tx,
                 rx: mpsc::channel().1,
+                comments: tokio::sync::watch::channel(None).0,
+                active_qr: Default::default(),
                 covers: Default::default(),
             });
             session.apply_account_event(AccountEvent::AccountHydrated(to_payload(&cache)));
@@ -1060,6 +1134,266 @@ mod imp {
                 detail.tracks.into_iter().next().unwrap(),
             ));
             (session, cache, commands)
+        }
+
+        #[test]
+        fn qr_only_commits_current_attempt_once_and_reports_save_failure() {
+            let dir = std::env::temp_dir().join(format!(
+                "rplayer-qr-{}-{}",
+                std::process::id(),
+                now_secs()
+            ));
+            let active = AtomicU64::new(2);
+            let client = NeteaseClient::new(String::new()).unwrap();
+            let commit = |id, dir| commit_qr(&active, id, dir, &client, "MUSIC_U=test".to_owned());
+            assert!(!commit(1, Some(&dir)).unwrap());
+            assert!(!client.has_session());
+            assert!(matches!(commit(2, None), Err(QrState::SaveFailed)));
+            assert!(!client.has_session());
+            active.store(3, Ordering::Release);
+            assert!(commit(3, Some(&dir)).unwrap());
+            assert!(client.has_session());
+            assert!(load_cookie(&dir).is_some_and(|c| has_music_u(&c)));
+            assert!(!commit(3, Some(&dir)).unwrap());
+            clear_account_files(&dir);
+            fs::remove_dir(dir).unwrap();
+        }
+
+        #[test]
+        fn qr_modal_refresh_cancel_and_existing_methods() {
+            let (mut s, _, mut cmds) = fixture();
+            s.apply_account_event(AccountEvent::LoggedOut);
+            s.modal_kind = Some(crate::ModalKind::Login);
+            s.motion_enabled = false;
+            let mut rt = Runtime::new(Some(s), view, (390.0, 580.0), Env::new(false, 2.0));
+            rt.on_key = crate::app().on_key;
+            rt.frame(0.0);
+            rt.click("login-qr");
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::StartQr(1))));
+            rt.state
+                .as_mut()
+                .unwrap()
+                .apply_account_event(AccountEvent::Qr(
+                    1,
+                    QrState::Waiting(qr_pixels("fixture").unwrap()),
+                ));
+            rt.invalidate();
+            rt.frame(0.4);
+            assert!(rt.find("login-qr-code").is_some());
+            for status in [QrState::Confirming, QrState::Expired] {
+                rt.state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::Qr(1, status));
+                rt.invalidate();
+                rt.frame(0.4);
+                assert!(rt.find("login-qr-code").is_none());
+            }
+            rt.click("login-qr-refresh");
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::StartQr(2))));
+            let s = rt.state.as_mut().unwrap();
+            s.apply_account_event(AccountEvent::Qr(1, QrState::Verifying));
+            assert!(matches!(s.qr, Some(QrState::Loading)));
+            s.apply_account_event(AccountEvent::Qr(2, QrState::Failed));
+            rt.invalidate();
+            rt.frame(0.4);
+            rt.click("login-methods");
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::CancelQr)));
+            rt.state
+                .as_mut()
+                .unwrap()
+                .apply_account_event(AccountEvent::Qr(2, QrState::Confirming));
+            assert!(rt.state.as_ref().unwrap().qr.is_none());
+            rt.click("login-import-legacy");
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::ImportLegacy)));
+            rt.state
+                .as_mut()
+                .unwrap()
+                .cookie_input
+                .replace_text("MUSIC_U=test");
+            rt.click("login-cookie-submit");
+            assert!(matches!(cmds.try_recv(),Ok(AccountCmd::ImportCookie(c)) if has_music_u(&c)));
+            assert!(rt.state.as_ref().unwrap().cookie_input.text.is_empty());
+            rt.click("login-qr");
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::StartQr(3))));
+            rt.key(rune::Key::Escape.into());
+            rt.frame(0.016);
+            assert!(matches!(cmds.try_recv(), Ok(AccountCmd::CancelQr)));
+            assert!(rt.state.as_ref().unwrap().modal_kind.is_none());
+        }
+
+        #[test]
+        fn anonymous_search_opens_comments_for_the_online_song_on_narrow_screens() {
+            let (mut s, _, mut commands) = fixture();
+            let track = s.active_online_track.take().unwrap().online_track.unwrap();
+            s.apply_account_event(AccountEvent::LoggedOut);
+            s.pages.search_query = "测试歌曲".into();
+            s.pages.navigate(PageId::Search);
+            s.motion_enabled = false;
+            let mut requests = s.account.as_ref().unwrap().comments.subscribe();
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            assert!(rt.find("search-tabs").is_some());
+            rt.click("search-online-btn");
+            assert!(
+                matches!(commands.try_recv(),Ok(AccountCmd::SearchOnline(q)) if q == "测试歌曲")
+            );
+            rt.update(|state, _| {
+                state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::OnlineSearchLoaded {
+                        query: "测试歌曲".into(),
+                        tracks: vec![(*track).clone()],
+                    })
+            });
+            rt.frame(0.1);
+            rt.click("search-ol-42-0");
+            assert!(
+                matches!(commands.try_recv(), Ok(AccountCmd::PlayOnlineTrack {track_id}) if track_id == "42")
+            );
+            rt.click("mobile-bar-open-full");
+            rt.click("full-comments-btn");
+            assert_eq!(requests.borrow_and_update().as_ref().unwrap().song_id, "42");
+            rt.click("full-mobile-toggle");
+            assert!(requests.borrow().is_none());
+            assert!(rt.state.as_ref().unwrap().full_mobile_lyrics);
+        }
+
+        #[test]
+        fn comments_retry_and_switch_panels_in_both_layouts() {
+            use splayer_core::netease::parse_song_comments;
+            for size in [(390.0, 844.0), (1240.0, 820.0)] {
+                let (mut s, _, _cmds) = fixture();
+                s.fullscreen = true;
+                s.motion_enabled = false;
+                s.second = 12;
+                let mut watch = s.account.as_ref().unwrap().comments.subscribe();
+                let mut rt = Runtime::new(Some(s), view, size, Env::new(true, 2.0));
+                rt.on_key = crate::app().on_key;
+                rt.frame(0.0);
+                assert!(watch.borrow().is_none());
+                rt.click("full-comments-btn");
+                let req = watch.borrow_and_update().clone().unwrap();
+                assert_eq!((req.song_id.as_str(), req.offset), ("42", 0));
+                let page = parse_song_comments(
+                    r#"{"code":200,"comments":[{"commentId":1,"content":"一条评论"}],
+                    "hotComments":[{"commentId":2,"content":"热评"}],"more":true,"total":2}"#,
+                    0,
+                );
+                rt.state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::Comments(req, page));
+                rt.invalidate();
+                rt.frame(0.4);
+                assert!(rt.find("comment-hot-2").is_some());
+                assert!(rt.find("comment-latest-1").is_some());
+                rt.click("comments-more");
+                let req = watch.borrow_and_update().clone().unwrap();
+                assert_eq!(req.offset, 1);
+                rt.state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::Comments(
+                        req.clone(),
+                        Err("offline".into()),
+                    ));
+                rt.invalidate();
+                rt.frame(0.4);
+                assert!(rt.find("comment-latest-1").is_some());
+                rt.click("comments-more");
+                let retry = watch.borrow_and_update().clone().unwrap();
+                assert_eq!(req.offset, retry.offset);
+                assert_ne!(req.serial, retry.serial);
+                let s = rt.state.as_mut().unwrap();
+                s.apply_account_event(AccountEvent::Comments(req, Ok(CommentPage::default())));
+                assert!(s.comments.as_ref().unwrap().pending.is_some());
+                s.apply_account_event(AccountEvent::Comments(
+                    retry,
+                    parse_song_comments(
+                        r#"{"code":200,"comments":[{"commentId":3,"content":"下一页"}]}"#,
+                        1,
+                    ),
+                ));
+                rt.invalidate();
+                rt.frame(0.4);
+                assert!(rt.find("comment-latest-3").is_some());
+                assert!(rt.find("comments-more").is_none());
+                rt.key(rune::Key::Text("q".into()).into());
+                rt.frame(0.016);
+                assert!(rt.state.as_ref().unwrap().queue_open);
+                assert!(rt.state.as_ref().unwrap().comments.is_none());
+                rt.click("full-comments-btn");
+                assert!(!rt.state.as_ref().unwrap().queue_open);
+                assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+                rt.frame(0.016);
+                assert!(watch.borrow().is_none());
+                let s = rt.state.as_ref().unwrap();
+                assert!(s.fullscreen && s.comments.is_none());
+                assert_eq!(s.second, 12);
+            }
+        }
+
+        #[test]
+        fn long_comments_scroll_to_the_next_page_on_a_phone() {
+            let (mut s, _, _cmds) = fixture();
+            let mut requests = s.account.as_ref().unwrap().comments.subscribe();
+            s.fullscreen = true;
+            s.toggle_comments();
+            let request = requests.borrow_and_update().clone().unwrap();
+            let rows: Vec<_> = (1..=20)
+                .map(|i| {
+                    serde_json::json!({
+                        "commentId":i, "content":"长评论".repeat(50),
+                        "user":{"nickname":"昵称".repeat(18)}, "time":1712345678000_i64
+                    })
+                })
+                .collect();
+            let body = serde_json::json!({"code":200,"more":true,"comments":rows}).to_string();
+            s.apply_account_event(AccountEvent::Comments(
+                request,
+                splayer_core::netease::parse_song_comments(&body, 0),
+            ));
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(true, 2.0));
+            rt.frame(0.0);
+            assert!(rt.scroll_max_f64("comments-scroll-42").unwrap().1 > 1500.0);
+            rt.update(|_, tx| tx.scroll_to_bottom_instant("comments-scroll-42"));
+            rt.frame(0.1);
+            rt.click("comments-more");
+            assert_eq!(requests.borrow().as_ref().unwrap().offset, 20);
+        }
+
+        #[test]
+        fn comments_reject_stale_song_offset_and_local_requests() {
+            let (mut s, _, _cmds) = fixture();
+            let mut watch = s.account.as_ref().unwrap().comments.subscribe();
+            s.toggle_comments();
+            let first = watch.borrow_and_update().clone().unwrap();
+            let mut track = s.active_online_track.clone().unwrap();
+            track.id = "43".into();
+            s.play_catalog_row(track);
+            let next = watch.borrow_and_update().clone().unwrap();
+            assert_eq!(next.song_id, "43");
+            let mut wrong = next.clone();
+            wrong.offset = 20;
+            for req in [first, wrong] {
+                s.apply_account_event(AccountEvent::Comments(req, Ok(CommentPage::default())));
+                assert_eq!(s.comments.as_ref().unwrap().pending.as_ref(), Some(&next));
+            }
+            s.apply_account_event(AccountEvent::Comments(next, Ok(CommentPage::default())));
+            s.fullscreen = true;
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(true, 2.0));
+            rt.frame(0.0);
+            assert!(rt.find("comments-empty").is_some());
+            let s = rt.state.as_mut().unwrap();
+            s.active_online_track = None;
+            s.close_comments();
+            s.toggle_comments();
+            rt.invalidate();
+            rt.frame(0.1);
+            assert!(rt.find("comments-local").is_some());
+            assert!(!watch.has_changed().unwrap());
         }
 
         #[test]
@@ -1477,7 +1811,179 @@ mod imp {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(target_arch = "wasm32"))]
+mod online {
+    use super::*;
+    use splayer_core::lyrics::{pair, parse};
+    use splayer_native::netease_client::NeteaseClient;
+
+    fn parse_online_lyrics(
+        payload: splayer_native::netease_client::OnlineLyricPayload,
+    ) -> Vec<lyrics::Line> {
+        let base = payload.yrc.or(payload.lrc).unwrap_or_default();
+        if base.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut lines = parse(&base);
+        let trans = payload.tlyric.map(|s| parse(&s)).unwrap_or_default();
+        let roma = payload.romalrc.map(|s| parse(&s)).unwrap_or_default();
+        pair(&mut lines, &trans, &roma);
+        lines
+    }
+
+    pub async fn search(client: &NeteaseClient, query: String) -> AccountEvent {
+        match client.cloudsearch(query.trim(), 0, 50).await {
+            Ok(page) => AccountEvent::OnlineSearchLoaded {
+                query,
+                tracks: page.items,
+            },
+            Err(e) => AccountEvent::SyncStatus {
+                syncing: false,
+                message: "在线搜索失败".into(),
+                error: Some(e),
+            },
+        }
+    }
+
+    pub async fn play(client: &NeteaseClient, track_id: String) -> AccountEvent {
+        for level in ["exhigh", "standard", "lossless"] {
+            if let Ok(Some(url)) = client.song_url(&track_id, level).await {
+                let lines = client
+                    .song_lyric(&track_id)
+                    .await
+                    .map(parse_online_lyrics)
+                    .unwrap_or_default();
+                return AccountEvent::OnlinePlayReady {
+                    track_id,
+                    url,
+                    lines,
+                };
+            }
+        }
+        AccountEvent::OnlinePlayFailed {
+            track_id,
+            reason: "未获取到可播放地址（可能为 VIP 曲目、版权受限或凭据已过期）".into(),
+        }
+    }
+
+    // 独立于串行账号命令。切歌、关闭或新请求到达时直接丢弃旧的 HTTP future。
+    pub async fn comments(
+        client: NeteaseClient,
+        mut requests: tokio::sync::watch::Receiver<Option<CommentRequest>>,
+        events: std::sync::mpsc::Sender<AccountEvent>,
+        wake: rune::Waker,
+    ) {
+        while requests.changed().await.is_ok() {
+            let Some(req) = requests.borrow_and_update().clone() else {
+                continue;
+            };
+            tokio::select! {
+                changed = requests.changed() => {
+                    if changed.is_err() { break; }
+                    requests.mark_changed();
+                },
+                result = client.song_comments(&req.song_id, req.offset) => {
+                    if events.send(AccountEvent::Comments(req, result)).is_err() { break; }
+                    wake();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod imp {
+    use super::*;
+    use splayer_native::netease_client::NeteaseClient;
+    use tokio::sync::{mpsc, watch};
+
+    pub struct AccountHandle {
+        tx: mpsc::UnboundedSender<AccountCmd>,
+        rx: std::sync::mpsc::Receiver<AccountEvent>,
+        pub(super) comments: watch::Sender<Option<CommentRequest>>,
+        covers: Arc<std::sync::OnceLock<(NeteaseClient, tokio::runtime::Handle)>>,
+    }
+
+    impl AccountHandle {
+        pub fn start(wake: rune::Waker) -> Self {
+            let (tx, mut cmds) = mpsc::unbounded_channel();
+            let (events, rx) = std::sync::mpsc::channel();
+            let (comments, requests) = watch::channel(None);
+            let covers = Arc::new(std::sync::OnceLock::new());
+            let source = covers.clone();
+            std::thread::spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                let Ok(client) = NeteaseClient::new(String::new()) else {
+                    return;
+                };
+                let _ = source.set((client.clone(), rt.handle().clone()));
+                rt.block_on(async move {
+                    tokio::spawn(online::comments(
+                        client.clone(),
+                        requests,
+                        events.clone(),
+                        wake.clone(),
+                    ));
+                    while let Some(cmd) = cmds.recv().await {
+                        let event = match cmd {
+                            AccountCmd::SearchOnline(query) => online::search(&client, query).await,
+                            AccountCmd::PlayOnlineTrack { track_id } => {
+                                online::play(&client, track_id).await
+                            }
+                            _ => continue,
+                        };
+                        if events.send(event).is_err() {
+                            break;
+                        }
+                        wake();
+                    }
+                });
+            });
+            Self {
+                tx,
+                rx,
+                comments,
+                covers,
+            }
+        }
+
+        pub fn send(&self, cmd: AccountCmd) -> bool {
+            matches!(
+                cmd,
+                AccountCmd::SearchOnline(_) | AccountCmd::PlayOnlineTrack { .. }
+            ) && self.tx.send(cmd).is_ok()
+        }
+
+        pub fn drain(&self) -> Vec<AccountEvent> {
+            self.rx.try_iter().collect()
+        }
+
+        pub fn cover(&self, cache: &rune::ImageCache, url: &str, size: f32) -> Option<rune::Image> {
+            let (client, runtime) = self.covers.get()?.clone();
+            let url = url.to_owned();
+            let limits = rune::ImageLimits::new().with_max_encoded_bytes(8 * 1024 * 1024);
+            Some(cache.fetch_keyed_scaled_with_limits(
+                splayer_native::netease_client::cover_key(&url),
+                size,
+                2.0,
+                limits,
+                move |max| {
+                    runtime
+                        .block_on(client.fetch_bytes(&url, max))
+                        .map(Into::into)
+                        .map_err(rune::ImageError)
+                },
+            ))
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 mod imp {
     use super::*;
     use rune::Waker;
@@ -1501,3 +2007,17 @@ mod imp {
 }
 
 pub use imp::AccountHandle;
+
+impl AccountHandle {
+    pub fn request_comments(&self, request: Option<CommentRequest>) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.comments.send(request).is_ok()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = request;
+            false
+        }
+    }
+}

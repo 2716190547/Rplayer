@@ -43,20 +43,12 @@ struct Manifest {
 pub fn write_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target.parent().ok_or("invalid target path")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    // 同一封面的缩略图和大图可能由不同线程同时回填。
-    let tmp = target.with_extension(format!(
-        "tmp-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    file.write_all(bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    fs::rename(&tmp, target).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })
+    // 同目录原子替换。临时文件在 Unix 创建时即为 0600，写入失败也会清理。
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    tmp.write_all(bytes).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(target).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn dir_name_for_key(key: &str) -> String {

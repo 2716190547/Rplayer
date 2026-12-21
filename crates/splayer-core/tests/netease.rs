@@ -119,3 +119,43 @@ fn search_favorite_and_playlist_parse_redacted_fixtures() {
     assert_eq!(detail.tracks.len(), 1);
     assert_eq!(detail.missing_track_ids, vec!["108"]);
 }
+
+#[test]
+fn comments_page_by_raw_rows_and_deduplicate_across_pages() {
+    use splayer_core::netease::parse_song_comments;
+    let mut page = parse_song_comments(r#"{"code":200,"more":true,"total":5,
+        "hotComments":[{"commentId":"9","content":"热评","likedCount":13,"time":1712345678000,
+            "user":{"nickname":"听众","avatarUrl":"http://example.org/avatar"}}],
+        "comments":[{"commentId":1,"content":"新评论"},{"commentId":1,"content":"重复"},{"commentId":2}]}"#, 0).unwrap();
+    assert_eq!(page.hot[0].author, "听众");
+    assert_eq!(page.hot[0].likes, 13);
+    assert_eq!(page.hot[0].time_ms, Some(1712345678000));
+    assert_eq!(
+        page.hot[0].avatar.as_deref(),
+        Some("https://example.org/avatar?param=64y64")
+    );
+    assert_eq!(page.latest.len(), 1);
+    assert_eq!(page.next_offset, Some(3));
+    page.append(
+        parse_song_comments(
+            r#"{"code":200,"more":false,"comments":[
+        {"commentId":1,"content":"重复"},{"commentId":3,"content":"下一页"}]}"#,
+            3,
+        )
+        .unwrap(),
+    );
+    assert_eq!(page.latest.len(), 2);
+    assert_eq!(page.latest[1].likes, 0);
+    assert_eq!(page.hot.len(), 1);
+    assert_eq!(page.next_offset, None);
+    assert_eq!(page.total, Some(5));
+    assert_eq!(
+        parse_song_comments(r#"{"code":200,"more":true,"comments":[]}"#, 0)
+            .unwrap()
+            .next_offset,
+        None
+    );
+    for body in ["", r#"{"code":200}"#, r#"{"code":403,"comments":[]}"#] {
+        assert!(parse_song_comments(body, 0).is_err());
+    }
+}

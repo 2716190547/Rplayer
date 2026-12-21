@@ -13,6 +13,12 @@ for sample in fixtures/p0-01/{low,high}.{wav,json,png}; do
   fi
 done
 if [[ "${1:-check}" == check ]]; then
+  # rustls 依赖 ring 的 C 代码。检查模式可用 Clang 交叉编译，APK 仍由 Rune 配置 NDK。
+  if [[ -z "${CC_aarch64_linux_android:-}" ]] && ! command -v aarch64-linux-android-clang >/dev/null; then
+    export CC_aarch64_linux_android=clang
+    export AR_aarch64_linux_android="${AR_aarch64_linux_android:-ar}"
+    export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-} --target=aarch64-linux-android26 -nostdlibinc -DRING_CORE_NOSTDLIBINC=1"
+  fi
   cargo +1.100.0 check --locked -p rplayer-android --target aarch64-linux-android
 else
   shift

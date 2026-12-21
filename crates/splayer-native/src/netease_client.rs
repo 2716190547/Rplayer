@@ -1,4 +1,4 @@
-//! 网易云 EAPI 原生桌面客户端。
+//! 网易云原生客户端。
 //! 复用 `splayer-core::netease` 的脱敏解析模型，所有错误与日志严禁输出原始 Cookie。
 
 use aes::Aes128;
@@ -75,6 +75,10 @@ pub fn merge_cookie_strings(existing: &str, incoming: &str) -> String {
         map.insert(k, v);
     }
     cookie_map_to_string(&map)
+}
+
+pub fn cover_key(url: &str) -> [u8; 32] {
+    sha2::Sha256::digest(url.as_bytes()).into()
 }
 
 /// 规范化网易云图片或音频 URL，将 `http://` 升级为 `https://`。
@@ -172,7 +176,22 @@ impl NeteaseClient {
         self.cookie.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
-    async fn request_eapi(&self, uri: &str, mut data: Map<String, Value>) -> Result<Value, String> {
+    async fn request_eapi(&self, uri: &str, data: Map<String, Value>) -> Result<Value, String> {
+        let (body, cookies) = self.eapi_response(uri, data).await?;
+        if !cookies.is_empty()
+            && let Ok(mut guard) = self.cookie.lock()
+        {
+            *guard = merge_cookie_strings(&guard, &cookies);
+        }
+        Ok(body)
+    }
+
+    // 扫码确认必须单独检查这一次响应下发的凭据，不能从历史 Cookie 推断成功。
+    async fn eapi_response(
+        &self,
+        uri: &str,
+        mut data: Map<String, Value>,
+    ) -> Result<(Value, String), String> {
         let stored_cookie = self.cookie_snapshot();
         let mut cookie_map = parse_cookie_map(&stored_cookie);
         let now_ms = SystemTime::now()
@@ -249,20 +268,14 @@ impl NeteaseClient {
             .await
             .map_err(|e| format!("request {uri} failed: {e}"))?;
 
-        let set_cookies: Vec<String> = resp
+        let cookies = resp
             .headers()
             .get_all(reqwest::header::SET_COOKIE)
             .iter()
-            .filter_map(|v| v.to_str().ok().map(str::to_string))
-            .collect();
-        if !set_cookies.is_empty()
-            && let Ok(mut guard) = self.cookie.lock()
-        {
-            for sc in set_cookies {
-                *guard = merge_cookie_strings(&guard, &sc);
-            }
-        }
-
+            .filter_map(|v| v.to_str().ok())
+            .fold(String::new(), |old, value| {
+                merge_cookie_strings(&old, value)
+            });
         let status = resp.status();
         let text = resp
             .text()
@@ -271,7 +284,9 @@ impl NeteaseClient {
         if !status.is_success() {
             return Err(format!("request {uri} HTTP {status}"));
         }
-        serde_json::from_str(&text).map_err(|e| format!("parse {uri} json failed: {e}"))
+        let body =
+            serde_json::from_str(&text).map_err(|e| format!("parse {uri} json failed: {e}"))?;
+        Ok((body, cookies))
     }
 
     pub async fn login_status(&self) -> Result<Option<UserProfile>, String> {
@@ -559,6 +574,34 @@ impl NeteaseClient {
         Ok(url)
     }
 
+    /// 公开只读接口，不附带账号 Cookie，也不合并响应中的凭据。
+    pub async fn song_comments(
+        &self,
+        song_id: &str,
+        offset: u64,
+    ) -> Result<splayer_core::netease::CommentPage, String> {
+        let id = song_id
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or("无效的歌曲 ID")?;
+        let url = format!(
+            "https://music.163.com/api/v1/resource/comments/R_SO_4_{id}?limit=20&offset={offset}"
+        );
+        let body = self
+            .http
+            .get(url)
+            .header("Referer", "https://music.163.com/")
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| "评论请求失败")?
+            .text()
+            .await
+            .map_err(|_| "评论读取失败")?;
+        splayer_core::netease::parse_song_comments(&body, offset)
+    }
+
     pub async fn song_lyric(&self, song_id: &str) -> Result<OnlineLyricPayload, String> {
         let mut params = Map::new();
         let tid: Value = song_id
@@ -611,6 +654,7 @@ impl NeteaseClient {
         body.get("unikey")
             .or_else(|| body.get("data").and_then(|d| d.get("unikey")))
             .and_then(Value::as_str)
+            .filter(|key| !key.trim().is_empty())
             .map(str::to_string)
             .ok_or_else(|| "missing qr unikey".to_string())
     }
@@ -619,10 +663,27 @@ impl NeteaseClient {
         let mut params = Map::new();
         params.insert("key".into(), json!(key));
         params.insert("type".into(), json!(1));
-        let body = self
-            .request_eapi("/api/login/qrcode/client/login", params)
+        let (body, headers) = self
+            .eapi_response("/api/login/qrcode/client/login", params)
             .await?;
-        parse_qr_check(&body.to_string()).map_err(|e| e.to_string())
+        self.apply_qr_response(&body, &headers)
+    }
+
+    fn apply_qr_response(&self, body: &Value, headers: &str) -> Result<QrCheckView, String> {
+        use splayer_core::netease::QrStatus;
+        let mut view = parse_qr_check(&body.to_string()).map_err(|_| "扫码响应格式错误")?;
+        let mut received = parse_cookie_map(body["cookie"].as_str().unwrap_or_default());
+        received.extend(parse_cookie_map(headers));
+        view.has_music_u = view.status == QrStatus::Confirmed
+            && received.get("MUSIC_U").is_some_and(|v| !v.is_empty());
+        let mut session = parse_cookie_map(&self.cookie_snapshot());
+        session.remove("MUSIC_U");
+        if !view.has_music_u {
+            received.remove("MUSIC_U");
+        }
+        session.extend(received);
+        self.set_cookie(cookie_map_to_string(&session));
+        Ok(view)
     }
 
     pub async fn fetch_bytes(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -746,6 +807,35 @@ pub fn parse_song_value(v: &Value) -> Option<OnlineTrack> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qr_only_accepts_credentials_from_the_confirming_response() {
+        let client = NeteaseClient::new("MUSIC_U=old; NMTID=keep".into()).unwrap();
+        for (code, body, headers, expected) in [
+            (803, "", "", None),
+            (801, "MUSIC_U=early", "", None),
+            (802, "", "MUSIC_U=early", None),
+            (800, "", "MUSIC_U=expired", None),
+            (803, "", "MUSIC_U=head; HttpOnly", Some("head")),
+            (803, "MUSIC_U=body", "", Some("body")),
+            (
+                803,
+                "MUSIC_U=body; __csrf=token",
+                "MUSIC_U=head",
+                Some("head"),
+            ),
+            (803, "", "__csrf=token", None),
+        ] {
+            let view = client
+                .apply_qr_response(&json!({"code":code,"cookie":body}), headers)
+                .unwrap();
+            assert_eq!(view.has_music_u, expected.is_some());
+            let map = parse_cookie_map(&client.cookie_snapshot());
+            assert_eq!(map.get("MUSIC_U").map(String::as_str), expected);
+            assert_eq!(map["NMTID"], "keep");
+            assert!(!format!("{view:?}").contains("MUSIC_U="));
+        }
+    }
 
     #[test]
     fn cookie_merge_ignores_attributes_and_updates_values() {

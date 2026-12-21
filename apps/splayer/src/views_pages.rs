@@ -2,7 +2,7 @@
 
 use crate::{
     Session, State,
-    account_sync::AccountCmd,
+    account_sync::{AccountCmd, QrState},
     color::alpha,
     icons,
     pages::{
@@ -23,7 +23,7 @@ use rune::{
 };
 
 // 长列表只为进入滚动视口的行加载封面。离开页面时 Rune 不保证先发不可见事件。
-fn visible_cover(
+pub(crate) fn visible_cover(
     s: &Session,
     key: String,
     url: Option<&str>,
@@ -1904,7 +1904,20 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         let logged_in = s.pages.is_logged_in();
         let shown = s.pages.online_liked_tracks.len();
         subtitle = logged_in.then(|| liked_subtitle(shown, s.pages.online_liked_ids.len(), zh));
-        if !logged_in {
+        if !logged_in
+            && (s.account.is_none() || cfg!(any(target_os = "ios", target_os = "android")))
+        {
+            empty_state(
+                &icons::GLOBE,
+                strings.tr("在线红心", "Online likes"),
+                strings.tr(
+                    "当前平台暂不支持账号同步",
+                    "Account sync is unavailable on this platform.",
+                ),
+                None,
+                palette,
+            )
+        } else if !logged_in {
             let cta = row()
                 .gap(10.0)
                 .child(pill_btn(
@@ -1929,7 +1942,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 .child(pill_btn(
                     "liked-open-login",
                     Some(&icons::USER),
-                    if zh { "登录 / Cookie" } else { "Sign in" },
+                    if zh { "扫码登录" } else { "Sign in" },
                     34.0,
                     16.0,
                     Color::srgb(palette.surface_alt),
@@ -1938,6 +1951,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.modal_kind = Some(ModalKind::Login);
+                            s.start_qr();
                         }
                     },
                 ));
@@ -1949,9 +1963,9 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     "Not signed in"
                 },
                 if zh {
-                    "可一键从旧版 SPlayer-Tauri 导入登录凭据并同步「我喜欢的音乐」"
+                    "使用网易云音乐 App 扫码、Cookie 或导入旧版账号来同步红心"
                 } else {
-                    "Import credentials from legacy SPlayer to sync online liked tracks."
+                    "Sign in via QR code, Cookie or legacy import to sync likes."
                 },
                 Some(cta),
                 palette,
@@ -3095,6 +3109,11 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
 fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let query = s.pages.search_query.trim();
+    let results = if query == s.pages.online_search_query {
+        s.pages.online_search_results.as_slice()
+    } else {
+        &[]
+    };
     let matches = filter_catalog(&s.pages.library, query);
     let tabs = segmented_tabs(
         vec![
@@ -3162,7 +3181,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         palette,
     );
 
-    let mut history_row = row().gap(8.0).items_center();
+    let mut history_row = row().w(w).h(28.0).scroll_x().gap(8.0).items_center();
     history_row = history_row.child(label(
         if zh { "最近搜索" } else { "Recent" },
         12.0,
@@ -3200,7 +3219,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         .continuous_corners()
         .fill(Color::srgb(palette.surface))
         .border(1.0, Color::srgb(palette.border_subtle));
-    if matches.is_empty() && s.pages.online_search_results.is_empty() {
+    if matches.is_empty() && results.is_empty() {
         list = list.child(empty_state(
             &icons::SEARCH,
             if zh {
@@ -3227,7 +3246,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 w - 18.0,
             ));
         }
-        for (idx, item) in s.pages.online_search_results.iter().take(40).enumerate() {
+        for (idx, item) in results.iter().take(40).enumerate() {
             list = list.child(catalog_song_row(
                 s,
                 item,
@@ -3239,7 +3258,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         }
     }
 
-    let online_btn = if !query.is_empty() && s.pages.is_logged_in() {
+    let online_btn = if !query.is_empty() && s.account.is_some() {
         let q = query.to_string();
         Some(pill_btn(
             "search-online-btn",
@@ -3264,20 +3283,32 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         None
     };
 
-    col()
-        .w_full()
-        .gap(16.0)
-        .child(section_header(
+    let count = if zh {
+        format!("本地 {} · 在线 {}", matches.len(), results.len())
+    } else {
+        format!("Local {} · Online {}", matches.len(), results.len())
+    };
+    let heading = if w < 760.0 {
+        col()
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(label(&count, 13.0, 500.0, palette.muted))
+                    .child(online_btn.unwrap_or_else(el)),
+            )
+            .child(row().w(w).h(34.0).key("search-tabs").scroll_x().child(tabs))
+    } else {
+        section_header(
             &if query.is_empty() {
                 strings.nav_search.to_string()
             } else {
                 format!("「{query}」搜索结果")
             },
-            Some(&format!(
-                "本地 {} · 在线 {}",
-                matches.len(),
-                s.pages.online_search_results.len()
-            )),
+            Some(&count),
             Some(
                 row()
                     .gap(10.0)
@@ -3286,7 +3317,12 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     .child(online_btn.unwrap_or_else(el)),
             ),
             palette,
-        ))
+        )
+    };
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(heading)
         .child(history_row)
         .child(list)
 }
@@ -4140,6 +4176,21 @@ pub fn render_modal(
                 }
             },
         ),
+        ModalKind::Login if cfg!(any(target_os = "ios", target_os = "android")) => modal_card(
+            strings.tr("网易云音乐", "NetEase Music"),
+            strings.tr(
+                "移动端暂不支持登录。可在搜索页查找在线歌曲，播放时查看评论。",
+                "Sign-in is unavailable. Search for online tracks to play them and read comments.",
+            ),
+            strings.close,
+            viewport_w,
+            palette,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.modal_kind = None;
+                }
+            },
+        ),
         ModalKind::Login if s.account.is_none() => modal_card(
             if strings.zh {
                 "离线播放"
@@ -4326,6 +4377,94 @@ pub fn render_modal(
                         }
                     },
                 )
+            } else if let Some(qr) = &s.qr {
+                let text = match qr {
+                    QrState::Loading => strings.tr("正在获取二维码…", "Getting QR code…"),
+                    QrState::Waiting(_) => {
+                        strings.tr("请用网易云音乐 App 扫码", "Scan with the NetEase Music app")
+                    }
+                    QrState::Confirming => {
+                        strings.tr("已扫码，请在手机上确认", "Confirm on your phone")
+                    }
+                    QrState::Verifying => strings.tr("正在验证登录…", "Verifying sign-in…"),
+                    QrState::Expired => strings.tr(
+                        "二维码已过期，请刷新",
+                        "QR code expired. Refresh to try again.",
+                    ),
+                    QrState::Failed => strings.tr(
+                        "扫码登录失败，请检查网络后重试",
+                        "Sign-in failed. Check your connection and retry.",
+                    ),
+                    QrState::SaveFailed => strings.tr(
+                        "无法保存登录凭据，请检查目录权限后重试",
+                        "Cannot save sign-in. Check storage permissions.",
+                    ),
+                };
+                let code = match qr {
+                    QrState::Waiting(pixels) => {
+                        el().key("login-qr-code").size(208.0, 208.0).pixels(pixels)
+                    }
+                    _ => icon_el(&icons::USER, 48.0, palette.muted),
+                };
+                modal_shell(
+                    strings.tr("扫码登录", "QR sign-in"),
+                    clamp_modal_width(viewport_w, 390.0),
+                    col()
+                        .w_full()
+                        .items_center()
+                        .gap(14.0)
+                        .child(el().size(208.0, 208.0).center().child(code))
+                        .child(
+                            label(text, 13.0, 500.0, palette.text)
+                                .wrap()
+                                .key("login-qr-status"),
+                        )
+                        .child(
+                            row()
+                                .gap(10.0)
+                                .child(pill_btn(
+                                    "login-methods",
+                                    None,
+                                    strings.tr("其他方式", "Other methods"),
+                                    34.0,
+                                    14.0,
+                                    Color::srgb(palette.surface_alt),
+                                    palette.text,
+                                    None,
+                                    |state: &mut State| {
+                                        if let Some(s) = state {
+                                            s.cancel_qr();
+                                        }
+                                    },
+                                ))
+                                .child(pill_btn(
+                                    "login-qr-refresh",
+                                    Some(&icons::REFRESH),
+                                    if matches!(qr, QrState::Failed | QrState::SaveFailed) {
+                                        strings.tr("重试", "Retry")
+                                    } else {
+                                        strings.tr("刷新", "Refresh")
+                                    },
+                                    34.0,
+                                    14.0,
+                                    Color::srgb(palette.accent),
+                                    palette.accent_ink,
+                                    None,
+                                    |state: &mut State| {
+                                        if let Some(s) = state {
+                                            s.start_qr();
+                                        }
+                                    },
+                                )),
+                        ),
+                    palette,
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.cancel_qr();
+                            s.modal_kind = None;
+                        }
+                    },
+                )
             } else {
                 let cookie_field = text_input(&s.cookie_input, TextStyle::new(12.5, 400.0))
                     .key("login-cookie-input")
@@ -4368,13 +4507,28 @@ pub fn render_modal(
                         .w_full()
                         .gap(14.0)
                         .child(pill_btn(
+                            "login-qr",
+                            Some(&icons::USER),
+                            strings.tr("使用网易云音乐 App 扫码登录", "Scan with NetEase Music"),
+                            38.0,
+                            16.0,
+                            Color::srgb(palette.accent),
+                            palette.accent_ink,
+                            None,
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.start_qr();
+                                }
+                            },
+                        ))
+                        .child(pill_btn(
                             "login-import-legacy",
                             Some(&icons::REFRESH),
                             "一键从旧版 SPlayer 导入",
                             38.0,
                             18.0,
-                            Color::srgb(palette.accent),
-                            palette.accent_ink,
+                            Color::srgb(palette.surface_alt),
+                            palette.text,
                             None,
                             |state: &mut State| {
                                 if let Some(s) = state {
@@ -4403,6 +4557,7 @@ pub fn render_modal(
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     let raw = s.cookie_input.text.trim().to_string();
+                                    s.cookie_input = rune::TextEdit::new("");
                                     s.send_account_cmd(AccountCmd::ImportCookie(raw));
                                 }
                             },
@@ -4410,6 +4565,7 @@ pub fn render_modal(
                     palette,
                     |state: &mut State| {
                         if let Some(s) = state {
+                            s.cookie_input = rune::TextEdit::new("");
                             s.modal_kind = None;
                         }
                     },

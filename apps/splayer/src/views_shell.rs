@@ -1637,6 +1637,172 @@ pub fn queue_drawer(
         )
 }
 
+fn comments_panel(
+    s: &Session,
+    panel: &crate::CommentPanel,
+    strings: &Strings,
+    palette: Palette,
+    w: f32,
+    h: f32,
+) -> El {
+    let mut list = col().w_full().px(16.0).py(16.0).gap(16.0);
+    let muted = 0xbebec9;
+    let title = strings.tr("评论", "Comments");
+    let hint = |msg: &str| label(msg, 13.0, 450.0, muted).w_full().wrap();
+    if s.active_online_track.is_none() {
+        list = list.child(
+            hint(strings.tr(
+                "本地歌曲暂无在线评论",
+                "Comments are only available for online tracks.",
+            ))
+            .key("comments-local"),
+        );
+    } else if let Some(page) = &panel.page {
+        for (key, name, items) in [
+            ("hot", strings.tr("精彩评论", "Popular"), &page.hot),
+            ("latest", strings.tr("最新评论", "Latest"), &page.latest),
+        ] {
+            if items.is_empty() {
+                continue;
+            }
+            list = list.child(label(name, 14.0, 650.0, 0xffffff).key(format!("comments-{key}")));
+            for c in items {
+                let author = if c.author.is_empty() {
+                    strings.tr("匿名听众", "Anonymous")
+                } else {
+                    &c.author
+                };
+                let date = c
+                    .time_ms
+                    .and_then(chrono::DateTime::from_timestamp_millis)
+                    .and_then(|t| t.checked_add_signed(chrono::Duration::hours(8)))
+                    .map(|t| t.format("%Y-%m-%d").to_string())
+                    .unwrap_or_default();
+                let avatar = crate::views_pages::visible_cover(
+                    s,
+                    format!("comment-avatar-{key}-{}", c.id),
+                    c.avatar.as_deref(),
+                    32.0,
+                    |key, img| cover_art(32.0, 16.0, img, palette.accent_fg, true).key(key),
+                );
+                list = list.child(
+                    row()
+                        .w_full()
+                        .gap(10.0)
+                        .key(format!("comment-{key}-{}", c.id))
+                        .child(avatar)
+                        .child(
+                            col()
+                                .w(w - 74.0)
+                                .gap(5.0)
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .items_center()
+                                        .gap(8.0)
+                                        .child(
+                                            label(author, 13.0, 600.0, 0xf6f6fc)
+                                                .min_w(0.0)
+                                                .grow(1.0)
+                                                .max_lines(1),
+                                        )
+                                        .child(label(&date, 11.0, 400.0, muted)),
+                                )
+                                .child(label(&c.content, 14.0, 400.0, 0xf4f4f6).w_full().wrap())
+                                .child(label(
+                                    &format!("{} {}", strings.tr("赞", "Likes"), c.likes),
+                                    11.5,
+                                    500.0,
+                                    muted,
+                                )),
+                        ),
+                );
+            }
+        }
+        if page.hot.is_empty() && page.latest.is_empty() && page.next_offset.is_none() {
+            list =
+                list.child(hint(strings.tr("还没有评论", "No comments yet")).key("comments-empty"));
+        }
+    }
+    if panel.pending.is_some() {
+        list = list
+            .child(hint(strings.tr("正在加载评论…", "Loading comments…")).key("comments-loading"));
+    } else if panel.failed || panel.page.as_ref().is_some_and(|p| p.next_offset.is_some()) {
+        if panel.failed {
+            list = list.child(hint(strings.tr(
+                "评论加载失败，请检查网络",
+                "Could not load comments. Check your connection.",
+            )));
+        }
+        list = list.child(pill_btn(
+            "comments-more",
+            None,
+            if panel.failed {
+                strings.tr("重试", "Retry")
+            } else {
+                strings.tr("加载更多", "Load more")
+            },
+            34.0,
+            16.0,
+            Color::srgba_u8(255, 255, 255, 28),
+            0xffffff,
+            None,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.load_comments();
+                }
+            },
+        ));
+    }
+    let heading = panel
+        .page
+        .as_ref()
+        .and_then(|p| p.total)
+        .map_or_else(|| title.to_owned(), |n| format!("{title} · {n}"));
+    col()
+        .key("comments-panel")
+        .w(w)
+        .h(h)
+        .radius(18.0)
+        .clip_rounded(18.0)
+        .fill(Color::srgba_u8(0, 0, 0, 105))
+        .child(
+            row()
+                .w_full()
+                .px(16.0)
+                .h(46.0)
+                .justify_between()
+                .items_center()
+                .child(label(&heading, 16.0, 650.0, 0xffffff))
+                .child(icon_btn(
+                    "comments-close",
+                    &icons::CLOSE,
+                    strings.close,
+                    28.0,
+                    16.0,
+                    muted,
+                    palette.hover_bg(),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.close_comments();
+                        }
+                    },
+                )),
+        )
+        .child(
+            col()
+                .key(format!("comments-scroll-{}", s.current_track_id()))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_edge_fade(10.0)
+                .child(list),
+        )
+}
+
 /// 沉浸式全屏播放页（宽屏双栏 / 移动端与窄屏竖版单栏封面↔歌词切换）。
 pub fn full_player(
     s: &Session,
@@ -1666,6 +1832,12 @@ pub fn full_player(
     let portrait = w - safe_left - safe_right < 820.0 || h - safe_top - safe_bottom < 500.0;
 
     // 移动端 / 窄屏竖版沉浸播放器（对齐旧版 `FullPlayer/index.vue` 单列视图）。
+    let comments_title = strings.tr("评论", "Comments");
+    let toggle_comments = |state: &mut State| {
+        if let Some(s) = state {
+            s.toggle_comments();
+        }
+    };
     if portrait {
         let usable_w = (w - safe_left - safe_right).max(260.0);
         let usable_h = (h - safe_top - safe_bottom).max(1.0);
@@ -1676,6 +1848,7 @@ pub fn full_player(
         let bar_w = (usable_w - 40.0).max(220.0);
         let dur_s = s.audio.duration_ms / 1000;
 
+        let showing_lyrics = s.full_mobile_lyrics && s.comments.is_none() && !s.queue_open;
         let mob_top = row()
             .w_full()
             .h(52.0)
@@ -1694,6 +1867,7 @@ pub fn full_player(
                 Color::srgba_u8(255, 255, 255, 22),
                 |state: &mut State| {
                     if let Some(s) = state {
+                        s.close_comments();
                         s.fullscreen = false;
                         s.queue_open = false;
                     }
@@ -1714,12 +1888,12 @@ pub fn full_player(
                     .items_center()
                     .child(icon_btn(
                         "full-mobile-toggle",
-                        if s.full_mobile_lyrics {
+                        if showing_lyrics {
                             &icons::DISC_3
                         } else {
                             &icons::LIST
                         },
-                        if s.full_mobile_lyrics {
+                        if showing_lyrics {
                             strings.tr("显示封面", "Show cover")
                         } else {
                             strings.tr("显示歌词", "Show lyrics")
@@ -1728,12 +1902,27 @@ pub fn full_player(
                         18.0,
                         0xf4f4f6,
                         Color::srgba_u8(255, 255, 255, 22),
-                        |state: &mut State| {
+                        move |state: &mut State| {
                             if let Some(s) = state {
+                                s.full_mobile_lyrics = !showing_lyrics;
                                 s.queue_open = false;
-                                s.full_mobile_lyrics = !s.full_mobile_lyrics;
+                                s.close_comments();
                             }
                         },
+                    ))
+                    .child(icon_btn(
+                        "full-comments-btn",
+                        &icons::MESSAGE_CIRCLE,
+                        comments_title,
+                        36.0,
+                        18.0,
+                        if s.comments.is_some() {
+                            cover_fg
+                        } else {
+                            0xf4f4f6
+                        },
+                        Color::srgba_u8(255, 255, 255, 22),
+                        toggle_comments,
                     ))
                     .child(icon_btn(
                         "full-queue-btn",
@@ -1745,14 +1934,16 @@ pub fn full_player(
                         Color::srgba_u8(255, 255, 255, 22),
                         |state: &mut State| {
                             if let Some(s) = state {
-                                s.queue_open = !s.queue_open;
+                                s.toggle_queue();
                             }
                         },
                     )),
             );
 
         let body_h = (usable_h - 216.0).max(1.0);
-        let mob_body = if s.queue_open {
+        let mob_body = if let Some(panel) = &s.comments {
+            comments_panel(s, panel, strings, palette, usable_w - 24.0, body_h)
+        } else if s.queue_open {
             col()
                 .w(usable_w - 24.0)
                 .h(body_h)
@@ -2069,6 +2260,20 @@ pub fn full_player(
                 .items_center()
                 .child(
                     pill_btn(
+                        "full-comments-btn",
+                        Some(&icons::MESSAGE_CIRCLE),
+                        comments_title,
+                        30.0,
+                        12.0,
+                        Color::srgba_u8(255, 255, 255, if s.comments.is_some() { 45 } else { 20 }),
+                        0xf4f4f6,
+                        None,
+                        toggle_comments,
+                    )
+                    .help(comments_title),
+                )
+                .child(
+                    pill_btn(
                         "full-queue-btn",
                         Some(&icons::LIST_MUSIC),
                         strings.nav_queue,
@@ -2079,7 +2284,7 @@ pub fn full_player(
                         None,
                         |state: &mut State| {
                             if let Some(s) = state {
-                                s.queue_open = !s.queue_open;
+                                s.toggle_queue();
                             }
                         },
                     )
@@ -2097,6 +2302,7 @@ pub fn full_player(
                         None,
                         |state: &mut State| {
                             if let Some(s) = state {
+                                s.close_comments();
                                 s.fullscreen = false;
                             }
                         },
@@ -2165,9 +2371,11 @@ pub fn full_player(
         .child(cover_el)
         .child(meta_block);
 
-    // 右侧：队列或逐字滚动歌词
+    // 右侧互斥展示评论、队列或逐字滚动歌词。
     let right_w = (w * 0.50).clamp(320.0, 560.0);
-    let right_col = if s.queue_open {
+    let right_col = if let Some(panel) = &s.comments {
+        comments_panel(s, panel, strings, palette, right_w, (h - 210.0).max(240.0))
+    } else if s.queue_open {
         col()
             .w(right_w)
             .h((h - 210.0).max(240.0))

@@ -342,6 +342,9 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
             ],
             palette,
         )),
+        SettingsTab::Services if cfg!(any(target_os = "ios", target_os = "android")) => panel(tr("网易云音乐", "NetEase Music"), vec![
+            setting_row(tr("在线音乐", "Online music"), tr("可搜索歌曲并查看评论，移动端暂不支持账号同步。", "Search songs and read comments without signing in."), button("services-search", strings.nav_search, |s, _| s.pages.navigate(PageId::Search)), palette),
+        ]),
         SettingsTab::Services if s.account.is_none() => panel(tr("离线播放", "Offline playback"), vec![
             setting_row(tr("本地音乐", "Local music"), tr("当前平台使用离线曲库，未连接账号服务。", "This platform uses the offline library."), button("offline-library", strings.nav_library, |s, _| s.pages.navigate(PageId::Library)), palette),
         ]),
@@ -410,7 +413,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         SettingsTab::MediaSource => {
             let mut rows = vec![setting_row(strings.nav_library, &format!("{} {}", s.pages.library.len(), tr("首曲目", "tracks")),
                 button("source-library", tr("浏览", "Browse"), |s, _| s.pages.navigate(PageId::Library)), palette)];
-            if s.account.is_some() {
+            if s.account.is_some() && !cfg!(any(target_os = "ios", target_os = "android")) {
                 rows.push(setting_row(tr("网易云音乐", "NetEase Cloud Music"),
                     s.pages.user_profile().map(|p| p.nickname.as_str()).unwrap_or(tr("未登录", "Signed out")),
                     button("source-account", tr("账号管理", "Account"), |s, _| s.pages.settings_tab = SettingsTab::Services), palette));
@@ -840,9 +843,9 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             if s.pages.is_logged_in() {
                 if zh { "账号管理" } else { "Account" }
             } else if zh {
-                "Cookie 登录"
+                "扫码 / Cookie"
             } else {
-                "Cookie Login"
+                "Sign in"
             },
             32.0,
             12.0,

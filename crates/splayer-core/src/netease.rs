@@ -696,3 +696,87 @@ pub fn parse_playlist_detail(body: &str) -> Result<Option<PlaylistDetail>, Strin
         missing_track_ids,
     }))
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SongComment {
+    pub id: u64,
+    pub author: String,
+    pub avatar: Option<String>,
+    pub content: String,
+    pub time_ms: Option<i64>,
+    pub likes: u64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CommentPage {
+    pub hot: Vec<SongComment>,
+    pub latest: Vec<SongComment>,
+    pub total: Option<u64>,
+    pub next_offset: Option<u64>,
+}
+
+impl CommentPage {
+    pub fn append(&mut self, page: Self) {
+        let mut seen: std::collections::HashSet<_> = self.latest.iter().map(|c| c.id).collect();
+        self.latest
+            .extend(page.latest.into_iter().filter(|c| seen.insert(c.id)));
+        self.total = page.total.or(self.total);
+        self.next_offset = page.next_offset;
+    }
+}
+
+pub fn parse_song_comments(body: &str, offset: u64) -> Result<CommentPage, String> {
+    use serde_json::Value;
+
+    fn number(v: &Value) -> Option<u64> {
+        v.as_u64().or_else(|| v.as_str()?.parse().ok())
+    }
+
+    fn rows(values: &[Value]) -> Vec<SongComment> {
+        let mut seen = std::collections::HashSet::new();
+        values
+            .iter()
+            .filter_map(|v| {
+                let id = number(&v["commentId"])?;
+                let content = v["content"].as_str()?.trim();
+                if content.is_empty() || !seen.insert(id) {
+                    return None;
+                }
+                let user = &v["user"];
+                Some(SongComment {
+                    id,
+                    author: user["nickname"].as_str().unwrap_or_default().to_owned(),
+                    avatar: with_pic_size(user["avatarUrl"].as_str(), 64),
+                    content: content.to_owned(),
+                    time_ms: v["time"].as_i64(),
+                    likes: number(&v["likedCount"]).unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    let data: Value = serde_json::from_str(body).map_err(|_| "评论响应格式错误")?;
+    if number(&data["code"]) != Some(200) {
+        return Err("评论请求失败".into());
+    }
+    let latest = data["comments"].as_array().ok_or("缺少评论列表")?;
+    let total = number(&data["total"]);
+    // offset 按服务端返回的原始行数推进，不能扣掉重复项、缺字段项或加上热评。
+    let next = offset.saturating_add(latest.len() as u64);
+    let more = data["more"]
+        .as_bool()
+        .unwrap_or_else(|| total.is_some_and(|n| next < n));
+    Ok(CommentPage {
+        hot: if offset == 0 {
+            data["hotComments"]
+                .as_array()
+                .map(|a| rows(a))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        },
+        latest: rows(latest),
+        total,
+        next_offset: (more && next > offset).then_some(next),
+    })
+}

@@ -14,7 +14,7 @@ mod views_shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-use account_sync::{AccountCmd, AccountEvent, AccountHandle, LikeChange};
+use account_sync::{AccountCmd, AccountEvent, AccountHandle, CommentRequest, LikeChange, QrState};
 use audio::Audio;
 use color::{AccentPreset, CoverPalette};
 use desktop::{ControlCommand, DesktopHub, SurfaceId};
@@ -27,7 +27,7 @@ use rune::{
     AppSpec, CloseResponse, Color, Curve, Cx, Easing, El, Image, ImageCache, Live, PlayerState,
     QuitReason, QuitResponse, TextEdit, Transition, Tx, Waker, col, el, row,
 };
-use splayer_core::netease::{OnlineTrack, SessionState};
+use splayer_core::netease::{CommentPage, OnlineTrack, SessionState};
 use std::{
     cell::Cell,
     collections::{HashSet, VecDeque},
@@ -45,6 +45,13 @@ use views_shell::{
 
 const WIDTH: f32 = 532.0;
 const FONT: f32 = 34.0;
+
+#[derive(Default)]
+struct CommentPanel {
+    page: Option<CommentPage>,
+    pending: Option<CommentRequest>,
+    failed: bool,
+}
 
 pub struct Session {
     #[cfg(target_arch = "wasm32")]
@@ -72,6 +79,8 @@ pub struct Session {
     pub mobile_drawer_open: bool,
     pub full_mobile_lyrics: bool,
     pub queue_open: bool,
+    comments: Option<CommentPanel>,
+    comment_serial: u64,
     pub volume: f32,
     pub muted: bool,
     pub playback_rate: f32,
@@ -101,6 +110,8 @@ pub struct Session {
     pub search_input: TextEdit,
     pub new_playlist_input: TextEdit,
     pub cookie_input: TextEdit,
+    qr_id: u64,
+    qr: Option<QrState>,
     pub cover_palette: CoverPalette,
     pub pages: PageState,
     pub hub: DesktopHub,
@@ -142,7 +153,7 @@ fn setup(state: &mut State, wake: Waker) {
     let mut session = Session::open(path, wake);
     settings::load_preferences(&mut session);
     session.start_tray();
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     session.start_account_sync();
     *state = Some(session);
 }
@@ -252,6 +263,8 @@ impl Session {
             mobile_drawer_open: false,
             full_mobile_lyrics: false,
             queue_open: false,
+            comments: None,
+            comment_serial: 0,
             volume: 0.25,
             muted: false,
             playback_rate: 1.0,
@@ -279,6 +292,8 @@ impl Session {
             search_input: TextEdit::new(""),
             new_playlist_input: TextEdit::new(""),
             cookie_input: TextEdit::new(""),
+            qr_id: 0,
+            qr: None,
             cover_palette,
             pages,
             hub,
@@ -324,6 +339,7 @@ impl Session {
     pub fn enter_background_mode(&mut self, tx: &mut Tx) {
         self.background_mode = true;
         self.visible = false;
+        self.cancel_qr();
         self.modal = None;
         self.modal_kind = None;
         self.close_remember = false;
@@ -354,6 +370,7 @@ impl Session {
     }
 
     pub fn quit_app(&mut self, tx: &mut Tx) {
+        self.cancel_qr();
         self.modal = None;
         self.modal_kind = None;
         self.close_remember = false;
@@ -392,6 +409,83 @@ impl Session {
     pub fn send_account_cmd(&self, cmd: AccountCmd) {
         if let Some(handle) = &self.account {
             handle.send(cmd);
+        }
+    }
+
+    fn close_comments(&mut self) {
+        if self.comments.take().is_some_and(|p| p.pending.is_some())
+            && let Some(account) = &self.account
+        {
+            account.request_comments(None);
+        }
+    }
+
+    fn toggle_comments(&mut self) {
+        if self.comments.is_some() {
+            self.close_comments();
+        } else {
+            self.queue_open = false;
+            self.comments = Some(CommentPanel::default());
+            self.load_comments();
+        }
+    }
+
+    fn load_comments(&mut self) {
+        let Some(panel) = &mut self.comments else {
+            return;
+        };
+        let Some(track) = &self.active_online_track else {
+            return;
+        };
+        if panel.pending.is_some() || track.source != "netease" {
+            return;
+        }
+        let offset = match &panel.page {
+            Some(page) => match page.next_offset {
+                Some(next) => next,
+                None => return,
+            },
+            None => 0,
+        };
+        self.comment_serial += 1;
+        let req = CommentRequest {
+            song_id: track.id.clone(),
+            serial: self.comment_serial,
+            offset,
+        };
+        panel.failed = !self
+            .account
+            .as_ref()
+            .is_some_and(|a| a.request_comments(Some(req.clone())));
+        if !panel.failed {
+            panel.pending = Some(req);
+        }
+    }
+
+    fn toggle_queue(&mut self) {
+        self.close_comments();
+        self.queue_open = !self.queue_open;
+    }
+
+    fn start_qr(&mut self) {
+        self.qr_id += 1;
+        self.cookie_input = TextEdit::new("");
+        self.qr = Some(
+            if self
+                .account
+                .as_ref()
+                .is_some_and(|handle| handle.send(AccountCmd::StartQr(self.qr_id)))
+            {
+                QrState::Loading
+            } else {
+                QrState::Failed
+            },
+        );
+    }
+
+    fn cancel_qr(&mut self) {
+        if self.qr.take().is_some() {
+            self.send_account_cmd(AccountCmd::CancelQr);
         }
     }
 
@@ -436,6 +530,35 @@ impl Session {
 
     pub fn apply_account_event(&mut self, evt: AccountEvent) {
         match evt {
+            AccountEvent::Comments(req, result) => {
+                let Some(panel) = &mut self.comments else {
+                    return;
+                };
+                if panel.pending.as_ref() != Some(&req)
+                    || !self
+                        .active_online_track
+                        .as_ref()
+                        .is_some_and(|t| t.id == req.song_id)
+                {
+                    return;
+                }
+                panel.pending = None;
+                match result {
+                    Ok(page) => match &mut panel.page {
+                        Some(current) => current.append(page),
+                        None => panel.page = Some(page),
+                    },
+                    Err(_) => panel.failed = true,
+                }
+            }
+            AccountEvent::Qr(id, status) => {
+                if self.qr_id == id
+                    && self.qr.is_some()
+                    && matches!(self.modal_kind, Some(ModalKind::Login))
+                {
+                    self.qr = Some(status);
+                }
+            }
             AccountEvent::LegacyAvailability(ok) => {
                 self.pages.legacy_import_available = ok;
             }
@@ -451,6 +574,8 @@ impl Session {
             AccountEvent::AccountHydrated(payload) => {
                 let was_logged_in = self.pages.is_logged_in();
                 if let Some(profile) = payload.profile {
+                    self.cancel_qr();
+                    self.cookie_input = TextEdit::new("");
                     self.pages.session = SessionState::Active { profile };
                 }
                 if let Some(lv) = payload.level {
@@ -528,6 +653,9 @@ impl Session {
                 }
             }
             AccountEvent::OnlineSearchLoaded { query, tracks } => {
+                if self.pages.search_query.trim() != query {
+                    return;
+                }
                 self.pages.online_search_query = query;
                 self.pages.online_search_results =
                     tracks.into_iter().map(catalog_row_from_online).collect();
@@ -576,6 +704,8 @@ impl Session {
                 self.load_online_likes(ids, tracks);
             }
             AccountEvent::LoggedOut => {
+                self.cancel_qr();
+                self.close_comments();
                 self.pages.session = SessionState::Anonymous;
                 self.pages.user_level = None;
                 self.pages.playlists.retain(|p| !p.is_online);
@@ -776,6 +906,10 @@ impl Session {
             self.modal = Some(("无法播放".into(), reason.into()));
             return;
         }
+        if self.comments.is_some() {
+            self.close_comments();
+            self.comments = Some(CommentPanel::default());
+        }
         if self.record_history {
             self.pages.record_history(item.clone());
             self.pages.history_total = self.pages.history_total.max(self.pages.history.len());
@@ -788,6 +922,7 @@ impl Session {
             };
             self.request_online_audio(item.id.clone());
             self.active_online_track = Some(item);
+            self.load_comments();
             return;
         }
         self.active_online_track = None;
@@ -856,9 +991,13 @@ impl Session {
             if matches!(self.modal_kind, Some(ModalKind::CloseConfirm { .. })) {
                 tx.cancel_quit();
             }
+            self.cancel_qr();
+            self.cookie_input = TextEdit::new("");
             self.modal = None;
             self.modal_kind = None;
             self.close_remember = false;
+        } else if self.comments.is_some() {
+            self.close_comments();
         } else if self.queue_open {
             self.queue_open = false;
         } else if self.mobile_drawer_open {
@@ -890,8 +1029,11 @@ impl Session {
             (Key::Text(key), Mods::NONE) if !repeat => match key.as_str() {
                 " " => self.press(),
                 "m" => self.toggle_mute(),
-                "q" => self.queue_open = !self.queue_open,
-                "f" => self.fullscreen = !self.fullscreen,
+                "q" => self.toggle_queue(),
+                "f" => {
+                    self.close_comments();
+                    self.fullscreen = !self.fullscreen;
+                }
                 _ => return false,
             },
             _ => return false,
@@ -1534,6 +1676,7 @@ pub fn on_close_request(state: &mut State, tx: &mut Tx) -> CloseResponse {
     let Some(s) = state else {
         return CloseResponse::Close;
     };
+    s.cancel_qr();
     match s.close_behavior {
         CloseBehavior::Background => {
             s.enter_background_mode(tx);
@@ -1559,6 +1702,7 @@ pub fn on_quit_request(state: &mut State, reason: QuitReason, tx: &mut Tx) -> Qu
     let Some(s) = state else {
         return QuitResponse::Quit;
     };
+    s.cancel_qr();
     match s.close_behavior {
         CloseBehavior::Quit => QuitResponse::Quit,
         CloseBehavior::Background => {
@@ -1601,6 +1745,7 @@ pub fn on_visibility(state: &mut State, visible: bool, _tx: &mut Tx) {
 /// 进程退出前立刻移除系统菜单栏托盘图标，避免残留。
 pub fn on_quit(state: &mut State, _tx: &mut Tx) {
     if let Some(s) = state {
+        s.cancel_qr();
         s.tray = None;
     }
 }

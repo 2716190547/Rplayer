@@ -1,6 +1,7 @@
 //! 从旧版 SPlayer-Tauri (`top.imsyy.splayer.tauri`) 只读导入网易云账号与听歌历史，
 //! 以及 Rplayer 原生版的独立持久化存储（Cookie 文件权限固定 `0600`，缓存文件不含 Cookie）。
 
+pub use crate::netease_client::cover_key;
 use crate::{
     netease_client::{SubArtistItem, parse_song_value},
     offline_cache::write_file_atomic,
@@ -8,7 +9,6 @@ use crate::{
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use splayer_core::netease::{
     OnlineAlbum, OnlineTrack, PlaylistSummary, UserProfile, has_music_u, with_pic_size,
 };
@@ -80,10 +80,6 @@ pub fn rplayer_data_dir() -> Option<PathBuf> {
 
 pub fn covers_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("covers")
-}
-
-pub fn cover_key(url: &str) -> [u8; 32] {
-    Sha256::digest(url.as_bytes()).into()
 }
 
 pub fn cover_cache_path(data_dir: &Path, key: &[u8; 32]) -> PathBuf {
@@ -368,16 +364,7 @@ pub fn read_legacy_localstorage(db_path: &Path) -> Result<LegacyImportData, Stri
 }
 
 pub fn save_cookie(data_dir: &Path, cookie: &str) -> Result<(), String> {
-    fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
-    let path = data_dir.join(COOKIE_FILE);
-    write_file_atomic(&path, cookie.trim().as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o600);
-        fs::set_permissions(&path, perms).map_err(|e| format!("chmod cookie file failed: {e}"))?;
-    }
-    Ok(())
+    write_file_atomic(&data_dir.join(COOKIE_FILE), cookie.trim().as_bytes())
 }
 
 pub fn load_cookie(data_dir: &Path) -> Option<String> {
