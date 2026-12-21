@@ -75,7 +75,7 @@ case "$1" in
     cp -r packaging/linux/hicolor "$root/usr/share/icons/"
     cat > "$root/DEBIAN/control" <<EOF
 Package: rplayer
-Version: $version
+Version: ${version/-beta./~beta.}
 Architecture: $arch
 Maintainer: Rplayer <2716190547@users.noreply.github.com>
 Section: sound

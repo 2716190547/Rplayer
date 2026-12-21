@@ -1,4 +1,4 @@
-name: Publish Rplayer pre-release
+name: Publish Rplayer release
 
 on:
   workflow_dispatch:
@@ -34,14 +34,14 @@ jobs:
               and .head_branch == "main" and .conclusion == "success") | .head_sha')
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$sha" != "$GITHUB_SHA" ]]; then
-            # 允许在打包后补齐发布说明，不能混用不同源码的产物。
+            # 允许在打包后补齐发布说明或站点配置，不能混用不同源码的产物。
             gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" | jq -e '
               .status == "ahead" and (.files | length < 300) and
               all(.files[]; .status != "renamed" and
-                (.filename | test("^(README[.]md$|docs/|[.]github/workflows/prerelease[.]yml$)")))'
+                (.filename | test("^(README([.]zh-CN)?[.]md$|llms[.]txt$|docs/|[.]github/workflows/(prerelease|pages)[.]yml$)")))'
           fi
           tag=v$(awk -F'"' '/^version = / { print $2; exit }' apps/splayer/Cargo.toml)
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
           test -s "docs/releases/$tag.md"
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
@@ -59,11 +59,16 @@ jobs:
           for file in *.zip *.apk *.ipa; do unzip -tq "$file"; done
           for file in *.tar.gz; do tar -tzf "$file" | grep -x 'Rplayer/bin/splayer'; done
           for file in *.deb; do dpkg-deb --info "$file"; done
-      - name: 公开发布预览版
+      - name: 公开发布版本
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo >> "docs/releases/$TAG.md"
           echo "[构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID) · [源码提交]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$BUILD_SHA)" >> "docs/releases/$TAG.md"
-          gh release create "$TAG" --target "$BUILD_SHA" --prerelease --latest=false \
-            --title "Rplayer $TAG" --notes-file "docs/releases/$TAG.md" packages/Rplayer-* packages/SHA256SUMS
+          if [[ "$TAG" == *-* ]]; then
+            gh release create "$TAG" --target "$BUILD_SHA" --prerelease --latest=false \
+              --title "Rplayer $TAG" --notes-file "docs/releases/$TAG.md" packages/Rplayer-* packages/SHA256SUMS
+          else
+            gh release create "$TAG" --target "$BUILD_SHA" --latest=true \
+              --title "Rplayer $TAG" --notes-file "docs/releases/$TAG.md" packages/Rplayer-* packages/SHA256SUMS
+          fi
