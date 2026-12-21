@@ -5,6 +5,7 @@ pub mod color;
 pub mod desktop;
 mod hotkeys;
 pub mod icons;
+pub mod local_state;
 mod lyrics;
 pub mod pages;
 mod playback;
@@ -121,6 +122,7 @@ pub struct Session {
     pub eq_enabled: bool,
     pub eq_preset: EqPreset,
     pub sleep_timer_min: Option<u32>,
+    pub sleep_deadline_ms: Option<u64>,
     pub lyric_offset_ms: i64,
     hotkeys: hotkeys::Hotkeys,
     pub shortcuts: bool,
@@ -163,6 +165,8 @@ pub struct Session {
     playlist_loads: std::collections::HashMap<String, Result<(usize, usize), ()>>,
     img_cache: ImageCache,
     visible_covers: HashSet<String>,
+    local_scan_rx: Option<std::sync::mpsc::Receiver<local_state::LocalLibraryEvent>>,
+    local_scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub type State = Option<Session>;
@@ -193,6 +197,20 @@ fn setup(state: &mut State, wake: Waker) {
         });
     let mut session = Session::open(path, wake);
     settings::load_preferences(&mut session);
+    session.audio.set_rate(session.playback_rate, 0);
+    if let Some(saved_pls) = local_state::load_local_playlists() {
+        session.pages.playlists.retain(|p| p.is_online);
+        session.pages.playlists.extend(saved_pls);
+    }
+    session.pages.stats_records = local_state::load_play_stats();
+    let (scan_dirs, db_rows) = local_state::load_local_library_db();
+    session.pages.local_scan_dirs = scan_dirs;
+    if !db_rows.is_empty() {
+        session.pages.replace_library(db_rows, false);
+    }
+    if let Some(saved) = local_state::load_playback_state() {
+        session.restore_playback_state(saved);
+    }
     session.start_tray();
     session.start_update_check();
     #[cfg(not(target_arch = "wasm32"))]
@@ -355,6 +373,7 @@ impl Session {
             eq_enabled: false,
             eq_preset: EqPreset::Flat,
             sleep_timer_min: None,
+            sleep_deadline_ms: None,
             lyric_offset_ms: 0,
             hotkeys: hotkeys::Hotkeys::default(),
             shortcuts: true,
@@ -395,6 +414,8 @@ impl Session {
             playlist_loads: Default::default(),
             img_cache,
             visible_covers: HashSet::new(),
+            local_scan_rx: None,
+            local_scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -916,6 +937,31 @@ impl Session {
             AccountEvent::LikeSaved => {
                 self.pending_likes.pop_front();
             }
+            AccountEvent::PlaylistTrackAdded { .. } => {}
+            AccountEvent::PlaylistTrackAddFailed {
+                playlist_id,
+                track_id,
+                error,
+            } => {
+                if let Some(pl) = self
+                    .pages
+                    .playlists
+                    .iter_mut()
+                    .find(|p| p.id == playlist_id)
+                {
+                    pl.track_ids.retain(|id| id != &track_id);
+                    pl.tracks.retain(|r| r.id != track_id);
+                    pl.track_count = pl.track_ids.len();
+                }
+                self.modal = Some((
+                    "加入歌单失败".to_string(),
+                    if error.is_empty() {
+                        "服务端未确认写入，已回滚".to_string()
+                    } else {
+                        error
+                    },
+                ));
+            }
             AccountEvent::LikedTracksLoaded {
                 ids,
                 tracks,
@@ -1124,21 +1170,202 @@ impl Session {
         self.hub.liked = self.current_track_liked();
     }
 
+    pub fn set_playback_rate(&mut self, rate: f32) {
+        let clamped = if rate.is_finite() {
+            rate.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        self.playback_rate = clamped;
+        self.audio.set_rate(clamped, self.playback.now);
+        settings::save_preference("playback_rate", serde_json::json!(clamped));
+    }
+
+    pub fn set_sleep_timer(&mut self, minutes: Option<u32>) {
+        self.sleep_timer_min = minutes;
+        self.sleep_deadline_ms = minutes.map(|m| self.playback.now.saturating_add(u64::from(m) * 60_000));
+    }
+
+    pub fn save_playback_snapshot(&self) {
+        let account_id = self.pages.user_profile().map(|p| p.user_id);
+        let state = local_state::SavedPlaybackState {
+            account_id,
+            items: self
+                .hub
+                .queue
+                .items()
+                .iter()
+                .map(local_state::SavedQueueItem::from)
+                .collect(),
+            current_index: self.hub.queue.current_slot(),
+            repeat_one: self.hub.queue.repeat_one,
+            position_ms: self.second.saturating_mul(1000),
+            volume: self.volume,
+            muted: self.muted,
+        };
+        local_state::save_playback_state(&state);
+    }
+
+    /// 重启恢复轻量播放现场，默认保持暂停态，不持久化临时在线 URL。
+    pub fn restore_playback_state(&mut self, saved: local_state::SavedPlaybackState) {
+        let account_id = self.pages.user_profile().map(|p| p.user_id);
+        let saved = saved.filter_for_account(account_id);
+        self.volume = saved.volume.clamp(0.0, 1.0);
+        self.muted = saved.muted;
+        self.audio
+            .set_volume(if self.muted { 0.0 } else { self.volume });
+        if !saved.items.is_empty() {
+            let rows: Vec<CatalogRow> = saved
+                .items
+                .into_iter()
+                .map(local_state::SavedQueueItem::into_catalog_row)
+                .collect();
+            let idx = saved.current_index.unwrap_or(0).min(rows.len() - 1);
+            let mut q = splayer_core::queue::Queue::new(rows, idx);
+            q.repeat_one = saved.repeat_one;
+            self.hub.queue = q;
+            self.hub.origin = desktop::Origin::Single;
+            self.second = saved.position_ms / 1000;
+            if let Some(item) = self.hub.queue.current().cloned() {
+                if item.online_track.is_some() {
+                    self.active_online_track = Some(item);
+                    self.online_source = None;
+                } else if let Some(path) = item.path
+                    && path.is_file()
+                {
+                    self.active_online_track = None;
+                    self.path = path;
+                    self.cover_palette = palette_for_path(&self.path);
+                    self.reload_local_media();
+                }
+            }
+        }
+        self.hub.playing = false;
+    }
+
+    pub fn add_track_to_playlist(&mut self, playlist_id: &str, track_id: &str) {
+        let track_row = self
+            .hub
+            .queue
+            .items()
+            .iter()
+            .find(|r| r.id == track_id)
+            .or_else(|| self.active_online_track.as_ref().filter(|r| r.id == track_id))
+            .or_else(|| self.pages.library.iter().find(|r| r.id == track_id))
+            .or_else(|| self.pages.daily_songs.iter().find(|r| r.id == track_id))
+            .or_else(|| self.pages.cloud_tracks.iter().find(|r| r.id == track_id))
+            .or_else(|| {
+                self.pages
+                    .online_search_results
+                    .iter()
+                    .find(|r| r.id == track_id)
+            })
+            .cloned();
+        let liked_id = self
+            .pages
+            .playlists
+            .iter()
+            .find(|p| p.is_online && !p.subscribed)
+            .map(|p| p.id.clone());
+        if liked_id.as_deref() == Some(playlist_id) {
+            if let Some(online) = track_row.and_then(|r| r.online_track) {
+                if !self.pages.online_liked_ids.contains(&online.id) {
+                    self.toggle_online_like(online);
+                }
+            } else {
+                self.modal = Some((
+                    "加入歌单".into(),
+                    "仅支持将网易云在线歌曲加入「我喜欢的音乐」".into(),
+                ));
+            }
+            return;
+        }
+        let Some(pl) = self.pages.playlists.iter_mut().find(|p| p.id == playlist_id) else {
+            return;
+        };
+        if pl.is_online {
+            if pl.subscribed {
+                self.modal = Some(("加入歌单".into(), "收藏的在线歌单为只读，无法添加曲目".into()));
+                return;
+            }
+            let Some(row) = track_row else { return };
+            let Some(online) = row.online_track.clone() else {
+                self.modal = Some(("加入歌单".into(), "本地歌曲暂不能写入在线歌单".into()));
+                return;
+            };
+            if pl.track_ids.contains(&online.id) {
+                return;
+            }
+            pl.track_ids.push(online.id.clone());
+            pl.tracks.push(row);
+            pl.track_count = pl.track_ids.len();
+            if !self.account.as_ref().is_some_and(|a| {
+                a.send(AccountCmd::AddToPlaylist {
+                    playlist_id: playlist_id.to_string(),
+                    track: online.clone(),
+                })
+            }) {
+                self.apply_account_event(AccountEvent::PlaylistTrackAddFailed {
+                    playlist_id: playlist_id.to_string(),
+                    track_id: online.id.clone(),
+                    error: "账号同步服务不可用，请稍后重试".into(),
+                });
+            }
+        } else {
+            if !pl.track_ids.contains(&track_id.to_string()) {
+                pl.track_ids.push(track_id.to_string());
+                pl.track_count = pl.track_ids.len();
+            }
+            local_state::save_local_playlists(&self.pages.playlists);
+        }
+    }
+
+    pub fn start_local_scan(&mut self, add_dir: Option<String>, remove_dir: Option<String>) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+        {
+            self.local_scan_cancel
+                .store(true, std::sync::atomic::Ordering::Release);
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.local_scan_cancel = cancel.clone();
+            self.pages.local_scanning = true;
+            self.pages.local_scan_progress = "正在扫描…".into();
+            self.local_scan_rx = Some(local_state::spawn_local_scan(
+                add_dir,
+                remove_dir,
+                true,
+                cancel,
+                self.wake.clone(),
+            ));
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        let _ = (add_dir, remove_dir);
+    }
+
+    pub fn cancel_local_scan(&mut self) {
+        self.local_scan_cancel
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.pages.local_scanning = false;
+        self.pages.local_scan_progress = "已取消扫描".into();
+    }
+
     pub fn set_volume(&mut self, v: f32) {
         let v = v.clamp(0.0, 1.0);
         self.volume = v;
         self.muted = v <= 0.001;
         self.audio.set_volume(if self.muted { 0.0 } else { v });
+        self.save_playback_snapshot();
     }
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
         self.audio
             .set_volume(if self.muted { 0.0 } else { self.volume });
+        self.save_playback_snapshot();
     }
 
-    fn replace_audio(&mut self, audio: Audio, lines: Vec<lyrics::Line>) {
+    fn replace_audio(&mut self, mut audio: Audio, lines: Vec<lyrics::Line>) {
         audio.set_volume(if self.muted { 0.0 } else { self.volume });
+        audio.set_rate(self.playback_rate, self.playback.now);
         self.audio = audio;
         self.lyric_import.cancel();
         self.original_lyrics = None;
@@ -1320,6 +1547,40 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let Some(s) = state else { return false };
     let now = (seconds * 1000.0) as u64;
     s.playback.now = now;
+    // 定时关闭需在可见性判断之前检查，保证前台与后台隐藏态到点均立即停止播放。
+    let mut sleep_fired = false;
+    if let Some(deadline) = s.sleep_deadline_ms {
+        if now >= deadline {
+            s.sleep_deadline_ms = None;
+            s.sleep_timer_min = None;
+            s.stop_playback();
+            s.playback.notice = Some("定时关闭已触发，已停止播放".into());
+            sleep_fired = true;
+        } else {
+            tx.wake_after(Duration::from_millis(deadline - now));
+        }
+    }
+    let mut scan_changed = false;
+    if let Some(rx) = &s.local_scan_rx {
+        while let Ok(evt) = rx.try_recv() {
+            scan_changed = true;
+            match evt {
+                local_state::LocalLibraryEvent::Progress { scanned, total } => {
+                    s.pages.local_scan_progress = format!("扫描中 {scanned} / {total}");
+                }
+                local_state::LocalLibraryEvent::Done { dirs, rows, error } => {
+                    s.pages.local_scanning = false;
+                    s.pages.local_scan_dirs = dirs;
+                    if !rows.is_empty() || s.pages.local_scan_dirs.is_empty() {
+                        s.pages.replace_library(rows, false);
+                    }
+                    s.pages.local_scan_progress = error.unwrap_or_else(|| "扫描完成".into());
+                    s.local_scan_rx = None;
+                    break;
+                }
+            }
+        }
+    }
     let file_changed = lyrics::poll_files(s);
     let had_update_events = s.updater.drain(s.include_beta_updates);
     let account_events = s
@@ -1374,7 +1635,13 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     // 后台轻量模式或窗口不可见时，彻底停止高频帧调度、歌词逐字刷新与背景呼吸动画。
     if !s.visible || s.background_mode {
-        return changed || file_changed || had_update_events || had_account_events || had_tray_cmds;
+        return changed
+            || sleep_fired
+            || scan_changed
+            || file_changed
+            || had_update_events
+            || had_account_events
+            || had_tray_cmds;
     }
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
@@ -2885,6 +3152,104 @@ mod tests {
         assert!(s.effective_cover_centered());
         s.toggle_full_lyrics();
         assert!(!s.effective_cover_centered());
+    }
+
+    #[test]
+    fn batch3_queue_menu_sleep_timer_speed_playlists_and_stats() {
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20_000;
+        s.hub.queue = splayer_core::queue::Queue::new(sample_catalog(3), 0);
+        let extra = sample_catalog(1)[0].clone();
+        let mut next_item = extra.clone();
+        next_item.id = "next-1".into();
+        let mut tail_item = extra;
+        tail_item.id = "tail-1".into();
+        // M13: 下一首播放与追加队尾均不打断当前项。
+        s.play_next_in_queue(next_item);
+        s.append_to_queue(tail_item);
+        assert_eq!(s.hub.queue.current_index(), Some(0));
+        assert_eq!(s.hub.queue.get(1).unwrap().id, "next-1");
+        assert_eq!(s.hub.queue.get(4).unwrap().id, "tail-1");
+        // M17: 定时关闭在后台隐藏态到点也能停止播放。
+        s.visible = false;
+        s.background_mode = true;
+        s.audio.state = PlayerState::Playing;
+        s.set_sleep_timer(Some(1));
+        assert!(s.sleep_deadline_ms.is_some());
+        let mut state = Some(s);
+        poll(&mut state, 61.0, &mut Tx::default());
+        let s = state.as_mut().unwrap();
+        assert!(s.sleep_deadline_ms.is_none());
+        assert!(s.sleep_timer_min.is_none());
+        assert!(s.playback.notice.as_deref().unwrap().contains("定时关闭"));
+        // M17: 倍速切换同步更新会话速率。
+        s.set_playback_rate(2.0);
+        assert!((s.playback_rate - 2.0).abs() < 0.001);
+        // M16: 区分只读在线歌单、可写在线歌单失败回滚、本地歌单写入。
+        let online_liked = pages::PlaylistBrief {
+            id: "liked-online".into(),
+            name: "我喜欢的音乐".into(),
+            description: String::new(),
+            track_count: 0,
+            track_ids: vec![],
+            tracks: vec![],
+            is_online: true,
+            cover_url: None,
+            subscribed: false,
+            owner: None,
+            tracks_loaded: true,
+            accent: 0xe11d48,
+        };
+        let online_ro = pages::PlaylistBrief {
+            id: "ro".into(),
+            name: "只读".into(),
+            subscribed: true,
+            ..online_liked.clone()
+        };
+        let online_rw = pages::PlaylistBrief {
+            id: "rw".into(),
+            name: "可写".into(),
+            subscribed: false,
+            ..online_liked.clone()
+        };
+        s.pages.playlists.push(online_liked);
+        s.pages.playlists.push(online_ro);
+        s.pages.playlists.push(online_rw);
+        let online_row = catalog_row_from_online(Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "source":"netease","id":"999","title":"测试","artists":[{"id":"1","name":"歌手"}],"duration":1000
+            }))
+            .unwrap(),
+        ));
+        s.hub.queue.insert(0, vec![online_row]);
+        s.add_track_to_playlist("ro", "999");
+        assert!(s.modal.as_ref().unwrap().1.contains("只读"));
+        s.modal = None;
+        s.add_track_to_playlist("rw", "999");
+        // 无后台账号服务时必须立即回滚并弹窗。
+        assert!(
+            s.pages
+                .playlists
+                .iter()
+                .find(|p| p.id == "rw")
+                .unwrap()
+                .track_ids
+                .is_empty()
+        );
+        assert!(s.modal.is_some());
+        s.add_track_to_playlist("local-samples", "low");
+        // M19: 关闭历史记录开关后播放不再新增统计记录。
+        s.record_history = false;
+        s.pages.stats_records.clear();
+        s.audio.state = PlayerState::Playing;
+        s.update_playback();
+        assert!(s.pages.stats_records.is_empty());
+        // M20: 四维迁移清单已更新。
+        assert!(
+            pages::LEGACY_PAGE_PARITY
+                .iter()
+                .any(|e| e.target == PageId::Download && !e.functional)
+        );
     }
 
     #[test]

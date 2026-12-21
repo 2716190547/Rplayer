@@ -6,7 +6,7 @@ use crate::{
     color::alpha,
     icons,
     pages::{
-        CatalogRow, CloseBehavior, DownloadTab, EqPreset, FavoriteTab, LikedTab, ModalKind, PageId,
+        CatalogRow, CloseBehavior, DownloadTab, FavoriteTab, LikedTab, ModalKind, PageId,
         PlaylistBrief, SearchTab, SettingsTab, StreamingTab, filter_catalog, format_bytes_gb,
         summarize_albums, summarize_artists, summarize_folders,
     },
@@ -15,7 +15,7 @@ use crate::{
         LayoutClass, Palette, PillStyle, SongRowProps, Strings, badge, clamp_modal_width,
         cover_art, cover_card, cover_card_img, empty_state, format_duration_ms, grid_card_w,
         grid_cols, icon_el, label, modal_card, modal_shell, motion, pill_btn, section_header,
-        seg_tab, segmented_tabs, song_row, switch_btn, tabular_label, timestamp,
+        seg_tab, segmented_tabs, song_row, tabular_label, timestamp,
     },
 };
 use rune::{
@@ -163,7 +163,7 @@ pub(super) fn song_menu(
         .label(item.title.clone())
         .absolute(
             point.x.clamp(6.0, (w - 194.0).max(6.0)),
-            point.y.clamp(6.0, (h - 146.0).max(6.0)),
+            point.y.clamp(6.0, (h - 246.0).max(6.0)),
         )
         .w(188.0)
         .px(6.0)
@@ -187,6 +187,21 @@ pub(super) fn song_menu(
                 &icons::PLAY_FILLED
             },
             if pause { strings.pause } else { strings.play },
+        ),
+        (
+            "song-play-next",
+            &icons::SKIP_FORWARD,
+            strings.tr("下一首播放", "Play next"),
+        ),
+        (
+            "song-append-queue",
+            &icons::LIST_MUSIC,
+            strings.tr("追加到队列", "Add to queue"),
+        ),
+        (
+            "song-add-playlist",
+            &icons::PLUS,
+            strings.tr("加入歌单", "Add to playlist"),
         ),
         (
             "song-like",
@@ -231,6 +246,13 @@ pub(super) fn song_menu(
                     match key {
                         "song-play" if s.is_current_row(&track) => s.press(),
                         "song-play" => s.play_catalog_row(track),
+                        "song-play-next" => s.play_next_in_queue(track),
+                        "song-append-queue" => s.append_to_queue(track),
+                        "song-add-playlist" => {
+                            s.modal_kind = Some(ModalKind::AddToPlaylist {
+                                track_id: track.id.clone(),
+                            });
+                        }
                         "song-like" => match track.online_track {
                             Some(t) => s.toggle_online_like(t),
                             None => s.toggle_local_like(&track.id),
@@ -1273,7 +1295,37 @@ fn online_detail(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El
                         13.0,
                         500.0,
                         palette.muted,
-                    )),
+                    ))
+                    .child(if !detail.tracks.is_empty() {
+                        row().gap(8.0).pt(4.0).child(pill_btn(
+                            "detail-play-all",
+                            Some(&icons::PLAY_FILLED),
+                            strings.play_all,
+                            32.0,
+                            14.0,
+                            palette.primary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.play_list(ListAction::All);
+                                }
+                            },
+                        ))
+                        .child(pill_btn(
+                            "detail-shuffle",
+                            Some(&icons::SHUFFLE),
+                            strings.tr("随机播放", "Shuffle"),
+                            32.0,
+                            14.0,
+                            palette.secondary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.play_list(ListAction::Shuffle);
+                                }
+                            },
+                        ))
+                    } else {
+                        el()
+                    }),
             ),
     );
     for (i, track) in detail.tracks.iter().enumerate() {
@@ -1452,7 +1504,86 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
             12.0,
             600.0,
             palette.subtle,
-        )));
+        )))
+        .child(
+            row()
+                .w_full()
+                .px(6.0)
+                .pb(6.0)
+                .gap(6.0)
+                .flex_wrap()
+                .child(
+                    el().key("folder-add-scan")
+                        .role("button")
+                        .label(strings.tr("添加目录", "Add folder"))
+                        .focusable(true)
+                        .h(28.0)
+                        .px(10.0)
+                        .radius(14.0)
+                        .center()
+                        .fill(Color::srgb(palette.accent))
+                        .child(label(
+                            strings.tr("添加目录", "Add folder"),
+                            11.5,
+                            600.0,
+                            palette.accent_ink,
+                        ))
+                        .on_press(|state: &mut State, tx: &mut Tx| {
+                            if state.is_none() {
+                                return;
+                            }
+                            let opts = rune::FileDialogOptions::new();
+                            tx.open_folder(opts, |state: &mut State, result, _| {
+                                if let Some(s) = state
+                                    && let Ok(Some(path)) = result
+                                {
+                                    s.start_local_scan(
+                                        Some(path.to_string_lossy().into_owned()),
+                                        None,
+                                    );
+                                }
+                            });
+                        }),
+                )
+                .child(if s.pages.local_scanning {
+                    pill_btn(
+                        "folder-cancel-scan",
+                        None,
+                        strings.tr("取消", "Cancel"),
+                        28.0,
+                        10.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.cancel_local_scan();
+                            }
+                        },
+                    )
+                } else {
+                    pill_btn(
+                        "folder-rescan",
+                        Some(&icons::REFRESH),
+                        strings.tr("重扫", "Rescan"),
+                        28.0,
+                        10.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.start_local_scan(None, None);
+                            }
+                        },
+                    )
+                }),
+        );
+    if !s.pages.local_scan_progress.is_empty() {
+        tree = tree.child(
+            el().px(10.0).pb(6.0).child(
+                label(&s.pages.local_scan_progress, 11.0, 400.0, palette.muted)
+                    .w_full()
+                    .max_lines(2),
+            ),
+        );
+    }
     for (folder, count) in &folders {
         let active = folder == selected;
         let f_clone = folder.clone();
@@ -1785,6 +1916,13 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let accent = palette.accent_fg;
     let border_col = palette.border_subtle;
 
+    let summary = crate::local_state::summarize_stats(
+        &s.pages.stats_records,
+        &s.pages.library,
+        crate::local_state::now_unix_secs(),
+    );
+    let max_heat = summary.heatmap_91d.iter().copied().max().unwrap_or(0);
+    let heatmap_data = summary.heatmap_91d;
     let heatmap_card = col()
         .w(c1_w)
         .pt(14.0)
@@ -1806,7 +1944,14 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             600.0,
             palette.text,
         ))
-        .child(
+        .child(if max_heat == 0 {
+            el().w_full().h(128.0).center().child(label(
+                strings.tr("暂无播放记录", "No playback stats yet"),
+                12.5,
+                400.0,
+                palette.muted,
+            ))
+        } else {
             el().w_full()
                 .h(128.0)
                 .child(rune::canvas_with(move |size, _| {
@@ -1819,11 +1964,13 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         .max(6.0);
                     for c in 0..cols {
                         for r in 0..rows {
-                            let v = ((c * 7 + r * 13 + (c ^ r) * 3) % 5) as f32 / 4.0;
-                            let col_fill = if v < 0.1 {
+                            let idx = (c * rows + r).min(90);
+                            let count = heatmap_data[idx];
+                            let col_fill = if count == 0 {
                                 alpha(border_col, 0.85)
                             } else {
-                                alpha(accent, 0.22 + v * 0.78)
+                                let v = count as f32 / max_heat as f32;
+                                alpha(accent, 0.25 + v * 0.75)
                             };
                             sh = sh.rounded_rect(
                                 [c as f32 * (cell + gap), r as f32 * (cell + gap), cell, cell],
@@ -1833,9 +1980,12 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         }
                     }
                     sh
-                })),
-        );
+                }))
+        });
 
+    let hourly_data = summary.hourly_24;
+    let max_hour = hourly_data.iter().copied().max().unwrap_or(0);
+    let peak_idx = summary.peak_hour;
     let curve_card = col()
         .w(c2_w)
         .pt(14.0)
@@ -1862,26 +2012,45 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     palette.text,
                 ))
                 .child(label(
-                    if zh { "高峰 21:00" } else { "Peak 21:00" },
+                    &peak_idx.map_or_else(
+                        || strings.tr("暂无高峰", "No peak").to_string(),
+                        |h| {
+                            if zh {
+                                format!("高峰 {h:02}:00")
+                            } else {
+                                format!("Peak {h:02}:00")
+                            }
+                        },
+                    ),
                     11.5,
                     500.0,
                     palette.accent_fg,
                 )),
         )
-        .child(
+        .child(if max_hour == 0 {
+            el().w_full().h(128.0).center().child(label(
+                strings.tr("暂无播放记录", "No playback stats yet"),
+                12.5,
+                400.0,
+                palette.muted,
+            ))
+        } else {
             el().w_full()
                 .h(128.0)
                 .child(rune::canvas_with(move |size, _| {
                     let mut sh = Shape::new();
-                    let weights: [f32; 24] = [
-                        0.18, 0.12, 0.08, 0.05, 0.06, 0.10, 0.18, 0.30, 0.45, 0.56, 0.48, 0.42,
-                        0.55, 0.62, 0.58, 0.65, 0.70, 0.74, 0.68, 0.80, 0.92, 1.0, 0.78, 0.45,
-                    ];
                     let gap = 4.0;
                     let bw = ((size[0] - gap * 23.0) / 24.0).max(2.0);
-                    for (i, v) in weights.iter().enumerate() {
-                        let bh = (v * (size[1] - 12.0)).max(4.0);
-                        let fill = if i == 21 {
+                    for (i, &count) in hourly_data.iter().enumerate() {
+                        let v = count as f32 / max_hour as f32;
+                        let bh = if count == 0 {
+                            3.0
+                        } else {
+                            (v * (size[1] - 12.0)).max(6.0)
+                        };
+                        let fill = if count == 0 {
+                            alpha(border_col, 0.7)
+                        } else if Some(i) == peak_idx {
                             Color::srgb(accent)
                         } else {
                             alpha(accent, 0.25 + v * 0.5)
@@ -1893,9 +2062,44 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         );
                     }
                     sh
-                })),
-        );
+                }))
+        });
 
+    let fmt_total: usize = summary.formats.iter().map(|(_, c)| *c).sum();
+    let ring_colors = [accent, 0x6366f1, 0x14b8a6, 0xf59e0b];
+    let ring_segs: Vec<(f32, u32)> = summary
+        .formats
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(i, (_, c))| {
+            let ratio = if fmt_total > 0 {
+                *c as f32 / fmt_total as f32
+            } else {
+                0.0
+            };
+            (ratio, ring_colors[i % ring_colors.len()])
+        })
+        .collect();
+    let mut fmt_legend = col().gap(6.0);
+    if summary.formats.is_empty() {
+        fmt_legend = fmt_legend.child(label(
+            strings.tr("暂无曲库数据", "No tracks"),
+            12.0,
+            400.0,
+            palette.muted,
+        ));
+    } else {
+        for (i, (fmt, count)) in summary.formats.iter().take(4).enumerate() {
+            let pct = (*count * 100).checked_div(fmt_total).unwrap_or(0);
+            fmt_legend = fmt_legend.child(label(
+                &format!("{fmt}  {pct}%"),
+                12.0,
+                if i == 0 { 600.0 } else { 500.0 },
+                if i == 0 { palette.text } else { palette.muted },
+            ));
+        }
+    }
     let donut_card = col()
         .w(c3_w)
         .pt(14.0)
@@ -1935,159 +2139,106 @@ fn stats_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                     .collect()
                             };
                             let tau = std::f32::consts::TAU;
-                            Shape::new()
-                                .stroke(ring(-1.57, -1.57 + tau * 0.68), 11.0, Color::srgb(accent))
-                                .stroke(
-                                    ring(-1.57 + tau * 0.70, -1.57 + tau * 0.90),
+                            if ring_segs.is_empty() {
+                                return Shape::new().stroke(
+                                    ring(-1.57, -1.57 + tau),
                                     11.0,
-                                    Color::srgb(0x6366f1),
-                                )
-                                .stroke(
-                                    ring(-1.57 + tau * 0.92, -1.57 + tau * 0.99),
+                                    alpha(border_col, 0.8),
+                                );
+                            }
+                            let mut sh = Shape::new();
+                            let mut start = -1.57;
+                            for (ratio, color) in &ring_segs {
+                                let span = (tau * ratio).max(0.05);
+                                sh = sh.stroke(
+                                    ring(start, (start + span).min(-1.57 + tau)),
                                     11.0,
-                                    Color::srgb(0x14b8a6),
-                                )
+                                    Color::srgb(*color),
+                                );
+                                start += span;
+                            }
+                            sh
                         })),
                 )
-                .child(
-                    col()
-                        .gap(6.0)
-                        .child(label(
-                            &format!("WAV  {lossless_pct}%"),
-                            12.0,
-                            600.0,
-                            palette.text,
-                        ))
-                        .child(label("FLAC  20%", 12.0, 500.0, palette.muted))
-                        .child(label("AAC  12%", 12.0, 500.0, palette.subtle)),
-                ),
+                .child(fmt_legend),
         );
 
-    // Top 榜单（窄屏自动纵向堆叠）
+    // Top 榜单（严格按真实播放记录聚合，无记录显示空态）
     let tops_split = w >= 700.0;
     let top_w = if tops_split {
         ((w - 28.0) / 3.0).max(180.0)
     } else {
         w
     };
-    let mut top_songs = col()
-        .w(top_w)
-        .pt(14.0)
-        .pr(14.0)
-        .pb(14.0)
-        .pl(14.0)
-        .gap(8.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .child(label(
-            if zh { "TOP 歌曲" } else { "TOP TRACKS" },
-            13.0,
-            600.0,
-            palette.text,
-        ));
-    for (i, r) in s.pages.library.iter().take(5).enumerate() {
-        top_songs = top_songs.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(tabular_label(
-                    &format!("{}", i + 1),
-                    13.0,
-                    700.0,
-                    if i == 0 {
-                        palette.accent_fg
-                    } else {
-                        palette.subtle
-                    },
-                ))
-                .child(label(&r.title, 12.5, 500.0, palette.text).max_lines(1)),
-        );
-    }
-
-    let mut top_albums = col()
-        .w(top_w)
-        .pt(14.0)
-        .pr(14.0)
-        .pb(14.0)
-        .pl(14.0)
-        .gap(8.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .child(label(
-            if zh { "TOP 专辑" } else { "TOP ALBUMS" },
-            13.0,
-            600.0,
-            palette.text,
-        ));
-    for (i, a) in summarize_albums(&s.pages.library)
-        .iter()
-        .take(5)
-        .enumerate()
-    {
-        top_albums = top_albums.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(tabular_label(
-                    &format!("{}", i + 1),
-                    13.0,
-                    700.0,
-                    if i == 0 {
-                        palette.accent_fg
-                    } else {
-                        palette.subtle
-                    },
-                ))
-                .child(label(&a.name, 12.5, 500.0, palette.text).max_lines(1)),
-        );
-    }
-
-    let mut top_artists = col()
-        .w(top_w)
-        .pt(14.0)
-        .pr(14.0)
-        .pb(14.0)
-        .pl(14.0)
-        .gap(8.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .child(label(
-            if zh { "TOP 歌手" } else { "TOP ARTISTS" },
-            13.0,
-            600.0,
-            palette.text,
-        ));
-    for (i, a) in summarize_artists(&s.pages.library)
-        .iter()
-        .take(5)
-        .enumerate()
-    {
-        top_artists = top_artists.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(tabular_label(
-                    &format!("{}", i + 1),
-                    13.0,
-                    700.0,
-                    if i == 0 {
-                        palette.accent_fg
-                    } else {
-                        palette.subtle
-                    },
-                ))
-                .child(label(&a.name, 12.5, 500.0, palette.text).max_lines(1)),
-        );
-    }
+    let build_top = |title: &'static str, items: &[crate::local_state::RankedStat]| {
+        let mut card = col()
+            .w(top_w)
+            .pt(14.0)
+            .pr(14.0)
+            .pb(14.0)
+            .pl(14.0)
+            .gap(8.0)
+            .radius(14.0)
+            .continuous_corners()
+            .fill(Color::srgb(palette.surface))
+            .border(1.0, Color::srgb(palette.border_subtle))
+            .child(label(title, 13.0, 600.0, palette.text));
+        if items.is_empty() {
+            card = card.child(label(
+                strings.tr("暂无播放记录", "No records yet"),
+                12.0,
+                400.0,
+                palette.muted,
+            ));
+        } else {
+            for (i, item) in items.iter().enumerate() {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            row()
+                                .gap(8.0)
+                                .min_w(0.0)
+                                .grow(1.0)
+                                .items_center()
+                                .child(tabular_label(
+                                    &format!("{}", i + 1),
+                                    13.0,
+                                    700.0,
+                                    if i == 0 {
+                                        palette.accent_fg
+                                    } else {
+                                        palette.subtle
+                                    },
+                                ))
+                                .child(label(&item.name, 12.5, 500.0, palette.text).max_lines(1)),
+                        )
+                        .child(tabular_label(
+                            &format!("{}次", item.plays),
+                            11.5,
+                            400.0,
+                            palette.muted,
+                        )),
+                );
+            }
+        }
+        card
+    };
+    let top_songs = build_top(
+        if zh { "TOP 歌曲" } else { "TOP TRACKS" },
+        &summary.top_tracks,
+    );
+    let top_albums = build_top(
+        if zh { "TOP 专辑" } else { "TOP ALBUMS" },
+        &summary.top_albums,
+    );
+    let top_artists = build_top(
+        if zh { "TOP 歌手" } else { "TOP ARTISTS" },
+        &summary.top_artists,
+    );
 
     let charts_block = if charts_split {
         row()
@@ -2787,13 +2938,20 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                             palette.primary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
-                                    if let Some(first) = s.pages.daily_songs.first().cloned() {
-                                        s.play_catalog_row(first);
-                                    } else if let Some(first) =
-                                        s.pages.library.first().map(|r| r.id.clone())
-                                    {
-                                        s.play_track_id(&first);
-                                    }
+                                    s.play_list(ListAction::All);
+                                }
+                            },
+                        ))
+                        .child(pill_btn(
+                            "daily-shuffle",
+                            Some(&icons::SHUFFLE),
+                            strings.tr("随机播放", "Shuffle"),
+                            34.0,
+                            14.0,
+                            palette.secondary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.play_list(ListAction::Shuffle);
                                 }
                             },
                         ))
@@ -2833,7 +2991,8 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     } else {
         &s.pages.library
     };
-    for (idx, item) in daily_source.iter().take(40).enumerate() {
+    let daily_shown = daily_source.len().min(s.pages.daily_limit);
+    for (idx, item) in daily_source.iter().take(daily_shown).enumerate() {
         list = list.child(catalog_song_row(
             s,
             item,
@@ -2842,6 +3001,34 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             palette,
             w - 18.0,
         ));
+    }
+    if daily_shown < daily_source.len() {
+        list = list.child(
+            row()
+                .w_full()
+                .py(10.0)
+                .gap(10.0)
+                .center()
+                .child(label(
+                    &format!("已显示 {daily_shown} / {} 首", daily_source.len()),
+                    12.0,
+                    400.0,
+                    palette.muted,
+                ))
+                .child(pill_btn(
+                    "daily-load-more",
+                    None,
+                    strings.tr("加载更多", "Load more"),
+                    30.0,
+                    14.0,
+                    palette.secondary_pill(),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.pages.daily_limit = s.pages.daily_limit.saturating_add(50);
+                        }
+                    },
+                )),
+        );
     }
 
     col().w_full().gap(18.0).child(hero).child(list)
@@ -2854,11 +3041,13 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let ratio = (used as f64 / max_sz as f64).clamp(0.0, 1.0) as f32;
     let bar_w = (w - 36.0).max(160.0);
     let storage_text = if s.pages.cloud_max_size_bytes > 0 {
+        let total = s.pages.cloud_count.max(s.pages.cloud_tracks.len());
         format!(
-            "{} / {}  ·  {} 首",
+            "{} / {}  ·  已同步 {} / {} 首",
             format_bytes_gb(used),
             format_bytes_gb(s.pages.cloud_max_size_bytes),
-            s.pages.cloud_count
+            s.pages.cloud_tracks.len(),
+            total
         )
     } else {
         "0.0 GB / 60.0 GB".to_string()
@@ -2969,8 +3158,58 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             .radius(14.0)
             .continuous_corners()
             .fill(Color::srgb(palette.surface))
-            .border(1.0, Color::srgb(palette.border_subtle));
-        for (idx, item) in s.pages.cloud_tracks.iter().take(120).enumerate() {
+            .border(1.0, Color::srgb(palette.border_subtle))
+            .child(
+                row()
+                    .w_full()
+                    .px(8.0)
+                    .pb(6.0)
+                    .gap(8.0)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(pill_btn(
+                                "cloud-play-all",
+                                Some(&icons::PLAY_FILLED),
+                                strings.play_all,
+                                30.0,
+                                12.0,
+                                palette.primary_pill(),
+                                |state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.play_list(ListAction::All);
+                                    }
+                                },
+                            ))
+                            .child(pill_btn(
+                                "cloud-shuffle",
+                                Some(&icons::SHUFFLE),
+                                strings.tr("随机播放", "Shuffle"),
+                                30.0,
+                                12.0,
+                                palette.secondary_pill(),
+                                |state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.play_list(ListAction::Shuffle);
+                                    }
+                                },
+                            )),
+                    )
+                    .child(label(
+                        &format!(
+                            "显示 {} / {} 首",
+                            s.pages.cloud_tracks.len().min(s.pages.cloud_limit),
+                            s.pages.cloud_tracks.len()
+                        ),
+                        12.0,
+                        400.0,
+                        palette.muted,
+                    )),
+            );
+        let cloud_shown = s.pages.cloud_tracks.len().min(s.pages.cloud_limit);
+        for (idx, item) in s.pages.cloud_tracks.iter().take(cloud_shown).enumerate() {
             card = card.child(catalog_song_row(
                 s,
                 item,
@@ -2979,6 +3218,34 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
                 w - 18.0,
             ));
+        }
+        if cloud_shown < s.pages.cloud_tracks.len() {
+            card = card.child(
+                row()
+                    .w_full()
+                    .py(10.0)
+                    .gap(10.0)
+                    .center()
+                    .child(label(
+                        &format!("还有 {} 首未展开", s.pages.cloud_tracks.len() - cloud_shown),
+                        12.0,
+                        400.0,
+                        palette.muted,
+                    ))
+                    .child(pill_btn(
+                        "cloud-load-more",
+                        None,
+                        strings.tr("加载更多", "Load more"),
+                        30.0,
+                        14.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.cloud_limit = s.pages.cloud_limit.saturating_add(120);
+                            }
+                        },
+                    )),
+            );
         }
         card
     };
@@ -3243,24 +3510,45 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         .child(section_header(
             strings.nav_history,
             Some(&format!("共 {total_hist} 条记录")),
-            Some(pill_btn(
-                "history-clear",
-                Some(&icons::TRASH),
-                if zh { "清空历史" } else { "Clear" },
-                30.0,
-                12.0,
-                PillStyle {
-                    bg: Color::srgb(palette.surface),
-                    fg: palette.muted,
-                    border: Some(Color::srgb(palette.border_subtle)),
-                },
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.history.clear();
-                        s.pages.history_total = 0;
-                    }
-                },
-            )),
+            Some(
+                row()
+                    .gap(8.0)
+                    .child(if !s.pages.history.is_empty() {
+                        pill_btn(
+                            "history-play-all",
+                            Some(&icons::PLAY_FILLED),
+                            strings.play_all,
+                            30.0,
+                            12.0,
+                            palette.primary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.play_list(ListAction::All);
+                                }
+                            },
+                        )
+                    } else {
+                        el()
+                    })
+                    .child(pill_btn(
+                        "history-clear",
+                        Some(&icons::TRASH),
+                        if zh { "清空历史" } else { "Clear" },
+                        30.0,
+                        12.0,
+                        PillStyle {
+                            bg: Color::srgb(palette.surface),
+                            fg: palette.muted,
+                            border: Some(Color::srgb(palette.border_subtle)),
+                        },
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.history.clear();
+                                s.pages.history_total = 0;
+                            }
+                        },
+                    )),
+            ),
             palette,
         ))
         .child(body)
@@ -3616,7 +3904,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             palette,
         ));
     } else {
-        for (idx, item) in matches.iter().take(25).enumerate() {
+        for (idx, item) in matches.iter().take(s.pages.search_local_limit).enumerate() {
             list = list.child(catalog_song_row(
                 s,
                 item,
@@ -3626,7 +3914,40 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 w - 18.0,
             ));
         }
-        for (idx, item) in results.iter().take(40).enumerate() {
+        if matches.len() > s.pages.search_local_limit {
+            list = list.child(
+                row()
+                    .w_full()
+                    .py(8.0)
+                    .gap(10.0)
+                    .center()
+                    .child(label(
+                        &format!(
+                            "本地已显示 {} / {} 首",
+                            s.pages.search_local_limit,
+                            matches.len()
+                        ),
+                        12.0,
+                        400.0,
+                        palette.muted,
+                    ))
+                    .child(pill_btn(
+                        "search-local-more",
+                        None,
+                        strings.tr("加载更多", "Load more"),
+                        28.0,
+                        12.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.search_local_limit =
+                                    s.pages.search_local_limit.saturating_add(50);
+                            }
+                        },
+                    )),
+            );
+        }
+        for (idx, item) in results.iter().take(s.pages.search_online_limit).enumerate() {
             list = list.child(catalog_song_row(
                 s,
                 item,
@@ -3635,6 +3956,39 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
                 w - 18.0,
             ));
+        }
+        if results.len() > s.pages.search_online_limit {
+            list = list.child(
+                row()
+                    .w_full()
+                    .py(8.0)
+                    .gap(10.0)
+                    .center()
+                    .child(label(
+                        &format!(
+                            "在线已显示 {} / {} 首",
+                            s.pages.search_online_limit,
+                            results.len()
+                        ),
+                        12.0,
+                        400.0,
+                        palette.muted,
+                    ))
+                    .child(pill_btn(
+                        "search-online-more",
+                        None,
+                        strings.tr("加载更多", "Load more"),
+                        28.0,
+                        12.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.search_online_limit =
+                                    s.pages.search_online_limit.saturating_add(50);
+                            }
+                        },
+                    )),
+            );
         }
     }
 
@@ -4323,6 +4677,9 @@ pub fn render_modal(
                                                 accent: palette.accent_fg,
                                             });
                                             s.pages.selected_playlist = Some(id);
+                                            crate::local_state::save_local_playlists(
+                                                &s.pages.playlists,
+                                            );
                                             s.pages.navigate(PageId::Collection);
                                         }
                                         s.modal_kind = None;
@@ -4340,17 +4697,27 @@ pub fn render_modal(
         }
         ModalKind::AddToPlaylist { track_id } => {
             let mut list = col().w_full().gap(6.0);
-            let liked_playlist = s.pages.playlists.iter().find(|pl| pl.is_online);
+            let liked_playlist = s.pages.playlists.iter().find(|pl| pl.is_online && !pl.subscribed);
             for pl in &s.pages.playlists {
-                let is_liked_playlist = liked_playlist.is_some_and(|liked| liked.id == pl.id);
+                let is_liked = liked_playlist.is_some_and(|liked| liked.id == pl.id);
+                let readonly = pl.is_online && pl.subscribed && !is_liked;
                 let pl_id = pl.id.clone();
                 let tid = track_id.clone();
+                let count_label = if is_liked {
+                    format!("{} 首 · 红心", pl.track_count.max(pl.track_ids.len()))
+                } else if readonly {
+                    format!("{} 首 · 只读", pl.track_count.max(pl.track_ids.len()))
+                } else if pl.is_online {
+                    format!("{} 首 · 在线", pl.track_count.max(pl.track_ids.len()))
+                } else {
+                    format!("{} 首 · 本地", pl.track_ids.len())
+                };
                 list = list.child(
                     row()
                         .key(format!("add-pl-{}", pl.id))
                         .role("button")
                         .label(pl.name.clone())
-                        .focusable(true)
+                        .focusable(!readonly)
                         .w_full()
                         .h(44.0)
                         .px(12.0)
@@ -4358,40 +4725,26 @@ pub fn render_modal(
                         .radius(10.0)
                         .items_center()
                         .justify_between()
+                        .opacity(if readonly { 0.55 } else { 1.0 })
                         .fill(Color::srgb(palette.bg))
-                        .hover_fill(Color::srgb(palette.surface_alt))
+                        .hover_fill(if readonly {
+                            Color::srgb(palette.bg)
+                        } else {
+                            Color::srgb(palette.surface_alt)
+                        })
                         .child(
                             row()
                                 .gap(10.0)
+                                .min_w(0.0)
+                                .grow(1.0)
                                 .items_center()
                                 .child(cover_art(28.0, 6.0, None, palette.accent_fg, false))
-                                .child(label(&pl.name, 13.5, 500.0, palette.text)),
+                                .child(label(&pl.name, 13.5, 500.0, palette.text).max_lines(1)),
                         )
-                        .child(label(
-                            &format!("{} 首", pl.track_ids.len()),
-                            12.0,
-                            400.0,
-                            palette.subtle,
-                        ))
+                        .child(label(&count_label, 11.5, 400.0, palette.subtle))
                         .on_press(move |state: &mut State| {
                             if let Some(s) = state {
-                                if is_liked_playlist {
-                                    if !s.active_online_track.as_ref().is_some_and(|t| t.id == tid)
-                                    {
-                                        s.modal = Some((
-                                            "加入歌单".into(),
-                                            "请先播放要收藏的网易云歌曲".into(),
-                                        ));
-                                    } else if !s.current_track_liked() {
-                                        s.toggle_current_like();
-                                    }
-                                } else if let Some(pl) =
-                                    s.pages.playlists.iter_mut().find(|p| p.id == pl_id)
-                                    && !pl.track_ids.contains(&tid)
-                                {
-                                    pl.track_ids.push(tid.clone());
-                                    pl.track_count = pl.track_ids.len();
-                                }
+                                s.add_track_to_playlist(&pl_id, &tid);
                                 s.modal_kind = None;
                             }
                         }),
@@ -4399,7 +4752,7 @@ pub fn render_modal(
             }
             modal_shell(
                 "添加到歌单",
-                clamp_modal_width(viewport_w, 380.0),
+                clamp_modal_width(viewport_w, 400.0),
                 list,
                 palette,
                 |state: &mut State| {
@@ -4410,86 +4763,11 @@ pub fn render_modal(
             )
         }
         ModalKind::Equalizer => {
-            let freqs = [
-                "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
-            ];
-            let gains = s.eq_preset.gains();
-            let mut bars = row()
-                .w_full()
-                .h(120.0)
-                .gap(10.0)
-                .items_center()
-                .justify_center();
-            for (i, f) in freqs.iter().enumerate() {
-                let norm = ((gains[i] + 12.0) / 24.0).clamp(0.08, 1.0);
-                let bh = 12.0 + norm * 76.0;
-                bars = bars.child(
-                    col()
-                        .w(32.0)
-                        .h(120.0)
-                        .gap(6.0)
-                        .items_center()
-                        .justify_end()
-                        .child(el().size(10.0, bh).radius(5.0).fill(if s.eq_enabled {
-                            Color::srgb(palette.accent_fg)
-                        } else {
-                            Color::srgb(palette.border)
-                        }))
-                        .child(label(f, 10.5, 500.0, palette.subtle)),
-                );
-            }
-            let mut presets = row().w_full().gap(6.0).justify_center();
-            for p in EqPreset::ALL {
-                let active = s.eq_preset == p;
-                presets = presets.child(pill_btn(
-                    format!("eq-preset-{p:?}"),
-                    None,
-                    p.label(),
-                    28.0,
-                    10.0,
-                    if active {
-                        palette.primary_pill()
-                    } else {
-                        palette.secondary_pill()
-                    },
-                    move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.eq_preset = p;
-                            s.eq_enabled = true;
-                        }
-                    },
-                ));
-            }
-            modal_shell(
+            modal_card(
                 "10 段均衡器",
-                clamp_modal_width(viewport_w, 500.0),
-                col()
-                    .w_full()
-                    .gap(16.0)
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_between()
-                            .child(label(
-                                "启用均衡器预设（DSP 管线接入后生效）",
-                                12.5,
-                                400.0,
-                                palette.muted,
-                            ))
-                            .child(switch_btn(
-                                "eq-toggle",
-                                s.eq_enabled,
-                                "开关",
-                                palette,
-                                |state: &mut State| {
-                                    if let Some(s) = state {
-                                        s.eq_enabled = !s.eq_enabled;
-                                    }
-                                },
-                            )),
-                    )
-                    .child(bars)
-                    .child(presets),
+                "当前音频引擎暂不支持实时 DSP 均衡器与音调调节，暂不可用。已隐藏假生效状态，避免误导。",
+                strings.close,
+                viewport_w,
                 palette,
                 |state: &mut State| {
                     if let Some(s) = state {
@@ -4516,7 +4794,7 @@ pub fn render_modal(
                     },
                     move |state: &mut State| {
                         if let Some(s) = state {
-                            s.playback_rate = rate;
+                            s.set_playback_rate(rate);
                         }
                     },
                 ));
@@ -4528,8 +4806,8 @@ pub fn render_modal(
                     .w_full()
                     .gap(16.0)
                     .child(label(
-                        &format!("当前倍速：{:.2}x", s.playback_rate),
-                        14.0,
+                        &format!("当前倍速：{:.2}x（实时同步音频与歌词）", s.playback_rate),
+                        13.5,
                         600.0,
                         palette.text,
                     ))
@@ -4560,17 +4838,25 @@ pub fn render_modal(
                     },
                     move |state: &mut State| {
                         if let Some(s) = state {
-                            s.sleep_timer_min = Some(m);
+                            s.set_sleep_timer(Some(m));
                         }
                     },
                 ));
             }
+            let status_text = s.sleep_deadline_ms.map_or_else(
+                || "未开启定时关闭".to_string(),
+                |deadline| {
+                    let remain_s = deadline.saturating_sub(s.playback.now) / 1000;
+                    format!("将在 {} 分 {:02} 秒后停止播放", remain_s / 60, remain_s % 60)
+                },
+            );
             modal_shell(
                 "定时关闭",
                 clamp_modal_width(viewport_w, 420.0),
                 col()
                     .w_full()
-                    .gap(16.0)
+                    .gap(14.0)
+                    .child(label(&status_text, 13.0, 500.0, palette.muted))
                     .child(r)
                     .child(row().w_full().justify_end().child(pill_btn(
                         "sleep-clear",
@@ -4581,7 +4867,7 @@ pub fn render_modal(
                         palette.secondary_pill(),
                         |state: &mut State| {
                             if let Some(s) = state {
-                                s.sleep_timer_min = None;
+                                s.set_sleep_timer(None);
                                 s.modal_kind = None;
                             }
                         },
@@ -4595,8 +4881,8 @@ pub fn render_modal(
             )
         }
         ModalKind::AbLoop => modal_card(
-            "AB 循环",
-            "可在播放过程中设定 A/B 片段循环。",
+            "AB 循环（待补）",
+            "A–B 片段循环与音调调节为待补能力，暂未接入当前播放管线。",
             strings.close,
             viewport_w,
             palette,

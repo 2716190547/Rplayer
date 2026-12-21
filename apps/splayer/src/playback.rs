@@ -53,6 +53,11 @@ impl Session {
         match self.pages.page {
             PageId::Library => Origin::Library,
             PageId::Liked => Origin::Likes(self.pages.liked_tab),
+            PageId::Daily => Origin::Daily,
+            PageId::Cloud => Origin::Cloud,
+            PageId::History => Origin::History,
+            PageId::Search => Origin::Search,
+            PageId::OnlineDetail => Origin::Detail,
             PageId::Collection => self
                 .selected_playlist()
                 .map_or(Origin::Single, |pl| Origin::Playlist(pl.id.clone())),
@@ -93,6 +98,31 @@ impl Session {
                     .map(|i| self.pages.library[i].clone())
                     .collect()
             }
+            Origin::Daily => {
+                if !self.pages.daily_songs.is_empty() {
+                    self.pages.daily_songs.clone()
+                } else {
+                    self.pages.library.clone()
+                }
+            }
+            Origin::Cloud => self.pages.cloud_tracks.clone(),
+            Origin::History => self.pages.history.clone(),
+            Origin::Search => {
+                let q = self.pages.search_query.trim();
+                let mut rows: Vec<CatalogRow> = pages::filter_catalog(&self.pages.library, q)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                if q == self.pages.online_search_query {
+                    rows.extend(self.pages.online_search_results.iter().cloned());
+                }
+                rows
+            }
+            Origin::Detail => self
+                .detail
+                .as_ref()
+                .map(|d| d.tracks.clone())
+                .unwrap_or_default(),
             Origin::Single => vec![],
         }
     }
@@ -238,6 +268,7 @@ impl Session {
 
     pub(super) fn toggle_repeat(&mut self) {
         self.hub.queue.repeat_one = !self.hub.queue.repeat_one;
+        self.save_playback_snapshot();
     }
 
     pub(super) fn select_position(&mut self, index: usize) {
@@ -274,6 +305,7 @@ impl Session {
         self.second = 0;
         self.preview = None;
         self.progress.set(0.0);
+        self.save_playback_snapshot();
     }
 
     pub(super) fn seek_to_lyric_line(&mut self, index: usize) {
@@ -295,6 +327,28 @@ impl Session {
         self.lyric_scroll_pending = true;
         self.progress
             .set(self.bar_width.get() * target_ms as f32 / self.audio.duration_ms.max(1) as f32);
+    }
+
+    pub(super) fn play_next_in_queue(&mut self, item: CatalogRow) {
+        if self.hub.queue.is_empty() {
+            self.play_catalog_row(item);
+            return;
+        }
+        let at = self
+            .hub
+            .queue
+            .current_index()
+            .map_or(self.hub.queue.len(), |i| i + 1);
+        self.hub.queue.insert(at, vec![item]);
+    }
+
+    pub(super) fn append_to_queue(&mut self, item: CatalogRow) {
+        if self.hub.queue.is_empty() {
+            self.play_catalog_row(item);
+            return;
+        }
+        let len = self.hub.queue.len();
+        self.hub.queue.insert(len, vec![item]);
     }
 
     pub fn play_catalog_row(&mut self, item: CatalogRow) {
@@ -526,32 +580,62 @@ impl Session {
     }
 
     pub(super) fn update_playback(&mut self) -> bool {
-        let p = &mut self.playback;
-        if p.requests.skip_due(p.request, p.now) {
+        if self
+            .playback
+            .requests
+            .skip_due(self.playback.request, self.playback.now)
+        {
             self.navigate(ControlCommand::Next, true);
             return true;
         }
-        if p.stopped || p.resolving || p.skip_at.is_some() || p.trial.is_some() {
+        if self.playback.stopped
+            || self.playback.resolving
+            || self.playback.skip_at.is_some()
+            || self.playback.trial.is_some()
+        {
             return false;
         }
         self.hub.playing = self.audio.state == PlayerState::Playing;
         match self.audio.state {
-            PlayerState::Playing if p.requests.loaded(p.request) => {
-                if !p.started
+            PlayerState::Playing if self.playback.requests.loaded(self.playback.request) => {
+                if !self.playback.started
                     && self.record_history
                     && let Some(row) = self.hub.queue.current()
                 {
+                    let stat = crate::local_state::PlayStatRecord {
+                        id: row.id.clone(),
+                        source: row.source.clone(),
+                        title: row.title.clone(),
+                        artist: row.artist.clone(),
+                        album: row.album.clone(),
+                        format: self
+                            .playback
+                            .quality
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| row.format.clone()),
+                        started_at_sec: crate::local_state::now_unix_secs(),
+                        listened_ms: row.duration_ms.max(self.audio.duration_ms),
+                    };
                     self.pages.record_history(row.clone());
                     self.pages.history_total =
                         self.pages.history_total.max(self.pages.history.len());
+                    self.pages.stats_records.push(stat);
+                    if self.pages.stats_records.len() > 2000 {
+                        let drop_n = self.pages.stats_records.len() - 2000;
+                        self.pages.stats_records.drain(..drop_n);
+                    }
+                    crate::local_state::save_play_stats(&self.pages.stats_records);
+                    self.save_playback_snapshot();
                 }
-                p.started = true;
+                self.playback.started = true;
             }
-            PlayerState::Ended if p.requests.ended(p.request) => {
+            PlayerState::Ended if self.playback.requests.ended(self.playback.request) => {
                 self.navigate(ControlCommand::Ended, true);
             }
             // 初始预载失败留给用户重试，真正发起播放后再执行连续失败策略。
-            PlayerState::Failed(_) if !p.preloading => self.fail_playback("音频加载失败"),
+            PlayerState::Failed(_) if !self.playback.preloading => {
+                self.fail_playback("音频加载失败");
+            }
             _ => return false,
         }
         true

@@ -2096,6 +2096,7 @@ dependencies = [
  "rune-media-av",
  "rune-objc",
  "rune-update",
+ "serde",
  "serde_json",
  "splayer-core",
  "splayer-native",

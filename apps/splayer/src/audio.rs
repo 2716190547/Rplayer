@@ -5,6 +5,7 @@ pub struct Audio {
     player: Option<Player>,
     pub state: PlayerState,
     pub duration_ms: u64,
+    rate: f32,
     clock: PlaybackClock,
     sequence: u64,
     pending: Option<(u64, u64)>,
@@ -27,6 +28,7 @@ impl Audio {
             player: Some(player),
             state: PlayerState::Loading,
             duration_ms: 0,
+            rate: 1.0,
             clock: PlaybackClock::new(0),
             sequence: 0,
             pending: None,
@@ -36,6 +38,20 @@ impl Audio {
     pub fn set_volume(&self, volume: f32) {
         if let Some(player) = &self.player {
             player.set_volume(volume);
+        }
+    }
+
+    /// 同步调整底层播放速率与插值时钟，保持歌词时间轴一致。
+    pub fn set_rate(&mut self, rate: f32, now: u64) {
+        let rate = if rate.is_finite() {
+            rate.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        self.rate = rate;
+        self.clock.set_speed(rate as f64, now);
+        if let Some(player) = &self.player {
+            player.set_rate(rate);
         }
     }
 
@@ -109,6 +125,7 @@ impl Audio {
         if duration != self.duration_ms || restored {
             self.duration_ms = duration;
             self.clock = PlaybackClock::new(duration);
+            self.clock.set_speed(self.rate as f64, now);
             if let Some((id, target)) = self.pending {
                 self.clock.begin_seek(id, target);
             }

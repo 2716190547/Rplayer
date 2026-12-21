@@ -314,6 +314,37 @@ where
         tracks_to_upsert.clear();
     }
 
+    // 仅在完整扫描未取消时清理本次目录内已被删除的物理文件记录，避免取消扫描误删。
+    if !cancelled {
+        let found: HashSet<String> = audio_files
+            .iter()
+            .map(|p| p.to_string_lossy().to_lowercase())
+            .collect();
+        let norm_dirs: Vec<String> = dirs
+            .iter()
+            .map(|d| {
+                let s = d.trim_end_matches(['/', '\\']).to_lowercase();
+                if s.is_empty() { d.to_lowercase() } else { s }
+            })
+            .collect();
+        let mut guard = conn.lock().map_err(|e| e.to_string())?;
+        let stale: Vec<String> = db::get_file_records(&guard)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| {
+                let lower = r.path.to_lowercase();
+                let in_scope = norm_dirs.iter().any(|d| {
+                    lower.starts_with(d)
+                        && matches!(lower.as_bytes().get(d.len()), Some(b'/' | b'\\'))
+                });
+                (in_scope && !found.contains(&lower)).then_some(r.path)
+            })
+            .collect();
+        if !stale.is_empty() {
+            let _ = db::delete_tracks_by_paths(&mut guard, &stale)?;
+        }
+    }
+
     on_progress(ScanProgress {
         phase: "done".to_string(),
         total,

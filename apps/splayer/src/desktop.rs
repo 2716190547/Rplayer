@@ -9,6 +9,11 @@ pub enum Origin {
     Library,
     Likes(LikedTab),
     Playlist(String),
+    Daily,
+    Cloud,
+    History,
+    Search,
+    Detail,
     Single,
 }
 

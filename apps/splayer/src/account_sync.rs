@@ -116,6 +116,10 @@ pub enum AccountCmd {
     SyncAll,
     LoadPlaylistDetail(String),
     ToggleLike(LikeChange),
+    AddToPlaylist {
+        playlist_id: String,
+        track: Arc<OnlineTrack>,
+    },
     SearchOnline(String),
     Logout,
 }
@@ -161,6 +165,15 @@ pub enum AccountEvent {
         Result<ResolvedAudio, &'static str>,
     ),
     LikeSaved,
+    PlaylistTrackAdded {
+        playlist_id: String,
+        track_id: String,
+    },
+    PlaylistTrackAddFailed {
+        playlist_id: String,
+        track_id: String,
+        error: String,
+    },
     LikedTracksLoaded {
         ids: Vec<String>,
         tracks: Vec<OnlineTrack>,
@@ -1087,6 +1100,31 @@ mod imp {
                                             ids: cache.liked_ids.clone(),
                                             tracks: cache.liked_tracks.clone(),
                                             failed_change: Some(reason),
+                                        },
+                                    };
+                                    send_event(&evt_tx, &wake, event);
+                                }
+                                AccountCmd::AddToPlaylist { playlist_id, track } => {
+                                    let result = if client.has_session() {
+                                        client
+                                            .playlist_manipulate_tracks(
+                                                "add",
+                                                &playlist_id,
+                                                &track.id,
+                                            )
+                                            .await
+                                    } else {
+                                        Err("登录凭据已失效，请重新登录".to_string())
+                                    };
+                                    let event = match result {
+                                        Ok(()) => AccountEvent::PlaylistTrackAdded {
+                                            playlist_id,
+                                            track_id: track.id.clone(),
+                                        },
+                                        Err(error) => AccountEvent::PlaylistTrackAddFailed {
+                                            playlist_id,
+                                            track_id: track.id.clone(),
+                                            error,
                                         },
                                     };
                                     send_event(&evt_tx, &wake, event);

@@ -55,6 +55,9 @@ impl Session {
         self.online_covers = prefs["online_covers"].as_bool().unwrap_or(true);
         self.record_history = prefs["record_history"].as_bool().unwrap_or(true);
         self.include_beta_updates = prefs["include_beta_updates"].as_bool().unwrap_or(false);
+        if let Some(rate) = prefs["playback_rate"].as_f64() {
+            self.playback_rate = (rate as f32).clamp(0.5, 2.0);
+        }
     }
 
     pub fn set_lyric_offset(&mut self, value: i64) {

@@ -616,6 +616,32 @@ impl NeteaseClient {
         )
     }
 
+    /// 添加或移除用户自建在线歌单中的单曲（`op` 取 `"add"` 或 `"del"`）。
+    pub async fn playlist_manipulate_tracks(
+        &self,
+        op: &str,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> Result<(), String> {
+        let mut params = Map::new();
+        params.insert("op".into(), json!(op));
+        params.insert("pid".into(), json!(playlist_id));
+        params.insert("trackIds".into(), json!(format!("[{track_id}]")));
+        params.insert("imme".into(), json!("true"));
+        let body = self
+            .request_eapi("/api/playlist/manipulate/tracks", params)
+            .await?;
+        let code = body.get("code").and_then(Value::as_i64);
+        if code == Some(502) {
+            return Ok(());
+        }
+        ensure_ok_code(
+            code,
+            body.get("message").and_then(Value::as_str),
+            body.get("msg").and_then(Value::as_str),
+        )
+    }
+
     pub async fn song_url(
         &self,
         song_id: &str,
