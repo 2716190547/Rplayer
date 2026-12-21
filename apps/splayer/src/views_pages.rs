@@ -365,6 +365,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     el().key("hero-cover-btn")
                         .role("button")
                         .label(hero_title.to_owned())
+                        .help(strings.fullscreen_enter)
                         .focusable(true)
                         .hover_scale(1.02)
                         .press_scale(0.97)
@@ -3447,7 +3448,7 @@ fn onboarding_view(s: &Session, _strings: &Strings, palette: Palette, w: f32) ->
                     .child(if idx == 0 {
                         el().w_full()
                             .center()
-                            .child(crate::brand::Mark::Stacked.view(palette.is_dark))
+                            .child(crate::brand::Mark::Stacked.view(palette))
                     } else {
                         el()
                     })

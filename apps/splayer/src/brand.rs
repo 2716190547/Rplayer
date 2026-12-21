@@ -1,6 +1,7 @@
-//! 品牌图形仅随外观变化，独立于用户强调色与封面取色。
+//! 仅应用内标识的中页跟随强调色，保留原稿两侧与字标的墨色。
+use crate::{color::contrast, ui::Palette};
 use rune::{El, Pixels, el};
-use std::sync::OnceLock;
+use std::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub enum Mark {
@@ -10,57 +11,84 @@ pub enum Mark {
 }
 
 impl Mark {
-    fn pixels(self, dark: bool) -> &'static Pixels {
-        // 每种形状只缓存浅、深两份。按 3× 像素密度栅格化，避免切换页面时反复解析路径。
-        static CACHE: [[OnceLock<Pixels>; 2]; 3] = [const { [const { OnceLock::new() }; 2] }; 3];
-        CACHE[self as usize][dark as usize].get_or_init(|| {
-            let (svg, size): (&[u8], u32) = match (self, dark) {
-                (Self::Symbol, false) => (
-                    include_bytes!("../../../assets/brand/symbol-color.svg"),
-                    102,
-                ),
+    fn pixels(self, palette: Palette) -> Pixels {
+        // 连续切歌可能产生任意多种封面色，每种形状仅保留上次使用的位图。
+        thread_local! {
+            static CACHE: RefCell<[Option<(bool, u32, Pixels)>; 3]> = const { RefCell::new([None, None, None]) };
+        }
+        let dark = palette.is_dark;
+        CACHE.with_borrow_mut(|cache| {
+            let slot = &mut cache[self as usize];
+            if let Some((was_dark, color, pixels)) = slot
+                && (*was_dark, *color) == (dark, palette.accent)
+            {
+                return pixels.clone();
+            }
+            let (svg, size): (&str, u32) = match (self, dark) {
+                (Self::Symbol, false) => {
+                    (include_str!("../../../assets/brand/symbol-color.svg"), 102)
+                }
                 (Self::Symbol, true) => (
-                    include_bytes!("../../../assets/brand/symbol-dark-color.svg"),
+                    include_str!("../../../assets/brand/symbol-dark-color.svg"),
                     102,
                 ),
                 (Self::Horizontal, false) => (
-                    include_bytes!("../../../assets/brand/lockup-horizontal-color.svg"),
+                    include_str!("../../../assets/brand/lockup-horizontal-color.svg"),
                     336,
                 ),
                 (Self::Horizontal, true) => (
-                    include_bytes!("../../../assets/brand/lockup-horizontal-dark.svg"),
+                    include_str!("../../../assets/brand/lockup-horizontal-dark.svg"),
                     336,
                 ),
                 (Self::Stacked, false) => (
-                    include_bytes!("../../../assets/brand/lockup-stacked-color.svg"),
+                    include_str!("../../../assets/brand/lockup-stacked-color.svg"),
                     288,
                 ),
                 (Self::Stacked, true) => (
-                    include_bytes!("../../../assets/brand/derived/lockup-stacked-dark.svg"),
+                    include_str!("../../../assets/brand/derived/lockup-stacked-dark.svg"),
                     288,
                 ),
             };
-            let (w, h, rgba) = rune::image::svg_rgba(svg, size).expect("内置品牌 SVG 无效");
-            Pixels::from_rgba(w, h, rgba)
+            let accent = if contrast(palette.accent, palette.panel) >= 3.0
+                && contrast(palette.accent, palette.surface) >= 3.0
+            {
+                palette.accent
+            } else {
+                palette.accent_fg
+            };
+            let leaf = if dark { "#729BD1" } else { "#3D6599" };
+            let tinted = svg.replacen(leaf, &format!("#{accent:06X}"), 1);
+            let (w, h, rgba) =
+                rune::image::svg_rgba(tinted.as_bytes(), size).expect("内置品牌 SVG 无效");
+            let pixels = Pixels::from_rgba(w, h, rgba);
+            *slot = Some((dark, palette.accent, pixels.clone()));
+            pixels
         })
     }
 
-    pub fn view(self, dark: bool) -> El {
+    pub fn view(self, palette: Palette) -> El {
         let (w, h) = match self {
             Self::Symbol => (34.0, 34.0),
             Self::Horizontal => (112.0, 112.0 * 256.0 / 840.0),
             Self::Stacked => (96.0, 96.0),
         };
-        el().size(w, h).pixels(self.pixels(dark))
+        el().size(w, h).pixels(&self.pixels(palette))
     }
 }
 
 #[test]
-fn marks_preserve_aspect_ratio_and_center_blue() {
+fn marks_tint_only_the_leaf_and_reuse_the_current_bitmap() {
+    use crate::{color::AccentPreset, ui::ThemeMode};
+    use std::sync::Arc;
     for dark in [false, true] {
+        let default = Palette::for_mode(ThemeMode::System, dark, None);
+        let ink = if dark {
+            [240, 237, 230, 255]
+        } else {
+            [35, 35, 33, 255]
+        };
         for mark in [Mark::Symbol, Mark::Horizontal, Mark::Stacked] {
-            let pixels = mark.pixels(dark);
-            let (w, h, rgba) = pixels.to_rgba().unwrap();
+            let (w, h, base) = mark.pixels(default).to_rgba().unwrap();
             let ratio = if matches!(mark, Mark::Horizontal) {
                 840.0 / 256.0
             } else {
@@ -72,8 +100,42 @@ fn marks_preserve_aspect_ratio_and_center_blue() {
             } else {
                 [61, 101, 153, 255]
             };
-            assert!(rgba.as_chunks::<4>().0.contains(&blue));
-            assert!(std::ptr::eq(pixels, mark.pixels(dark)));
+            assert!(base.as_chunks::<4>().0.contains(&blue));
+            assert!(base.as_chunks::<4>().0.contains(&ink));
+            for accent in [
+                AccentPreset::Crimson.rgb(dark, None),
+                0x009777,
+                default.panel,
+                default.accent,
+            ] {
+                let p = Palette::for_mode(ThemeMode::System, dark, Some(accent));
+                let pixels = mark.pixels(p);
+                assert!(Arc::ptr_eq(&pixels.source, &mark.pixels(p).source));
+                let (_, _, tinted) = pixels.to_rgba().unwrap();
+                for (before, after) in base
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(tinted.as_chunks::<4>().0)
+                {
+                    assert_eq!(before[3], after[3]);
+                    if *before == ink {
+                        assert_eq!(*after, ink);
+                    }
+                    if *before == blue {
+                        let rgb = u32::from_be_bytes([0, after[0], after[1], after[2]]);
+                        assert_eq!(
+                            rgb,
+                            if accent == default.panel {
+                                p.accent_fg
+                            } else {
+                                accent
+                            }
+                        );
+                        assert!(contrast(rgb, p.panel) >= 3.0);
+                    }
+                }
+            }
         }
     }
 }

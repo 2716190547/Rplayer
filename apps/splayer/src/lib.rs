@@ -1018,8 +1018,9 @@ fn mobile_shell(
     usable_w: f32,
     usable_h: f32,
     safe: [f32; 4],
-    layout: LayoutClass,
+    chrome: rune::ChromeInsets,
 ) -> El {
+    let layout = LayoutClass::Compact;
     let [top, right, bottom, left] = safe;
     let body_h =
         (usable_h - MOBILE_HEADER_H - MOBILE_PLAYER_BAR_H - MOBILE_TAB_BAR_H - 12.0).max(1.0);
@@ -1036,7 +1037,7 @@ fn mobile_shell(
                 .pr(right)
                 .pb(bottom)
                 .pl(left)
-                .child(top_header(s, strings, palette, usable_w, layout))
+                .child(top_header(s, strings, palette, usable_w, layout, chrome))
                 .child(
                     el().w(usable_w)
                         .h(body_h)
@@ -1053,6 +1054,13 @@ fn mobile_shell(
 
     if s.mobile_drawer_open {
         let drawer_w = (usable_w * 0.80).clamp(240.0, 288.0);
+        // 窄窗菜单的两端都能点击，碰到窗口控件时将菜单放在标题栏下方。
+        let inset = if chrome.leading > 0.0 || drawer_w + chrome.trailing > usable_w {
+            chrome.height
+        } else {
+            0.0
+        };
+        let drawer_h = (usable_h - inset).max(1.0);
         root = root
             .child(
                 el().key("mobile-drawer-backdrop")
@@ -1080,9 +1088,9 @@ fn mobile_shell(
             )
             .child(
                 el().key("mobile-drawer-panel")
-                    .absolute(left, top)
+                    .absolute(left, top + inset)
                     .w(drawer_w)
-                    .h(usable_h)
+                    .h(drawer_h)
                     .transition(Transition::offset(-28.0, 0.0).combined(Transition::opacity()))
                     .transition_motion(
                         Curve::tween(0.22, Easing::EASE_OUT),
@@ -1094,7 +1102,7 @@ fn mobile_shell(
                         Color::srgba_u8(0, 0, 0, if palette.is_dark { 110 } else { 36 }),
                     )
                     .child(sidebar(
-                        s, strings, palette, usable_h, false, true, drawer_w, false,
+                        s, strings, palette, drawer_h, false, true, drawer_w, false,
                     )),
             );
     }
@@ -1136,7 +1144,14 @@ fn mobile_shell(
                         Curve::tween(0.22, Easing::EASE_OUT),
                         Curve::tween(0.16, Easing::EASE_IN),
                     )
-                    .child(queue_drawer(s, strings, palette, usable_h, drawer_w)),
+                    .child(queue_drawer(
+                        s,
+                        strings,
+                        palette,
+                        usable_h,
+                        drawer_w,
+                        chrome.trailing,
+                    )),
             );
     }
 
@@ -1144,6 +1159,7 @@ fn mobile_shell(
 }
 
 fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let chrome = cx.chrome_insets();
     let mut safe = cx.safe_area();
     safe[2] = safe[2].max(cx.keyboard_inset());
     let [top, right, bottom, left] = safe;
@@ -1171,12 +1187,12 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     let mut base = el().key("base-layer").w_full().h_full();
     if !s.fullscreen {
         let shell = if layout.is_mobile() {
-            mobile_shell(s, &strings, palette, usable_w, usable_h, safe, layout)
+            mobile_shell(s, &strings, palette, usable_w, usable_h, safe, chrome)
         } else {
             el().absolute(left, top)
                 .size(usable_w, usable_h)
                 .child(desktop_shell(
-                    s, &strings, palette, usable_w, usable_h, layout,
+                    s, &strings, palette, usable_w, usable_h, layout, chrome,
                 ))
         };
         base = base.child(
@@ -1206,7 +1222,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                     Curve::tween(0.36, Easing::EASE_OUT),
                     Curve::tween(0.26, Easing::EASE_IN),
                 )
-                .child(full_player(s, &strings, palette, w, h, safe)),
+                .child(full_player(s, &strings, palette, w, h, safe, chrome)),
         );
     }
     if let Some(modal) = render_modal(s, &strings, palette, usable_w) {
@@ -1246,6 +1262,7 @@ fn desktop_shell(
     usable_w: f32,
     usable_h: f32,
     layout: LayoutClass,
+    chrome: rune::ChromeInsets,
 ) -> El {
     // 平板断点自动折叠侧栏，但不覆盖用户在桌面宽屏下的显式偏好。
     let effective_collapsed = s.sidebar_collapsed || layout.is_tablet();
@@ -1262,8 +1279,11 @@ fn desktop_shell(
         0.0
     };
     let overlay_queue = s.queue_open && !dock_queue;
+    // 停靠时窗口按钮位于队列上方，主栏不重复留白。
+    let mut header_chrome = chrome;
+    header_chrome.trailing = (chrome.trailing - docked_drawer_w).max(0.0);
     let queue_panel = |height: f32| {
-        queue_drawer(s, strings, palette, height, QUEUE_DRAWER_W)
+        queue_drawer(s, strings, palette, height, QUEUE_DRAWER_W, chrome.trailing)
             .key("shell-queue")
             .transition(Transition::offset(28.0, 0.0).combined(Transition::opacity()))
             .transition_motion(
@@ -1295,7 +1315,14 @@ fn desktop_shell(
                         .key("shell-main-col")
                         .w(main_w)
                         .h(body_h)
-                        .child(top_header(s, strings, palette, main_w, layout))
+                        .child(top_header(
+                            s,
+                            strings,
+                            palette,
+                            main_w,
+                            layout,
+                            header_chrome,
+                        ))
                         .child(page_content(s, strings, palette, main_w, layout)),
                 )
                 .child(if s.queue_open && dock_queue {
@@ -1345,7 +1372,14 @@ fn desktop_shell(
                                         .key("shell-main-col")
                                         .w(main_w)
                                         .h(body_h)
-                                        .child(top_header(s, strings, palette, main_w, layout))
+                                        .child(top_header(
+                                            s,
+                                            strings,
+                                            palette,
+                                            main_w,
+                                            layout,
+                                            header_chrome,
+                                        ))
                                         .child(page_content(s, strings, palette, main_w, layout)),
                                 )
                                 .child(if s.queue_open && dock_queue {
@@ -1386,7 +1420,14 @@ fn desktop_shell(
                         .key("shell-main-col")
                         .w(main_w)
                         .h(side_h)
-                        .child(top_header(s, strings, palette, main_w, layout))
+                        .child(top_header(
+                            s,
+                            strings,
+                            palette,
+                            main_w,
+                            layout,
+                            header_chrome,
+                        ))
                         .child(page_content(s, strings, palette, main_w, layout)),
                 )
                 .child(if s.queue_open && dock_queue {
@@ -1665,6 +1706,84 @@ mod tests {
     }
 
     #[test]
+    fn player_shortcuts_and_touch_do_not_require_hover() {
+        use rune::{Key, KeyEvent, Mods, TouchPhase};
+        for (width, key) in [(390.0, "mobile-bar-open-full"), (1240.0, "bar-open-full")] {
+            let s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            let mut rt = Runtime::new(Some(s), view, (width, 820.0), Env::new(false, 2.0));
+            rt.on_key = app().on_key;
+            rt.frame(0.0);
+            let (x, y) = rt.find(key).unwrap();
+            rt.touch(1, TouchPhase::Started, x, y, 0.0);
+            rt.touch(1, TouchPhase::Ended, x, y, 0.05);
+            rt.frame(0.06);
+            assert!(rt.state.as_ref().unwrap().fullscreen);
+            for (key, open) in [(Key::Escape, false), (Key::Text("f".into()), true)] {
+                rt.key(KeyEvent {
+                    key,
+                    mods: Mods::NONE,
+                });
+                rt.frame(0.016);
+                assert_eq!(rt.state.as_ref().unwrap().fullscreen, open);
+            }
+        }
+    }
+
+    #[test]
+    fn cover_hint_follows_pointer_and_keyboard_focus() {
+        for (dark, locale, open, next) in [
+            (false, Locale::ZhCn, "展开全屏播放器", "下一曲"),
+            (true, Locale::EnUs, "Open full player", "Next track"),
+        ] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.locale = locale;
+            let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(dark, 2.0));
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let button = |key| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+            };
+            let cover = button("bar-open-full");
+            assert_eq!(cover.label.as_deref(), Some(open));
+            assert_eq!(cover.help, cover.label);
+            assert_eq!(button("bar-next").help.as_deref(), Some(next));
+            let (x, y) = rt.find("bar-open-full").unwrap();
+            for (x, y, expected) in [(x, y, 1.0), (500.0, 100.0, 0.0)] {
+                rt.pointer_move(x, y);
+                for _ in 0..20 {
+                    rt.frame(0.016);
+                }
+                let opacity = rt.presented("bar-cover-hint").unwrap().1;
+                assert!((opacity - expected).abs() < 0.01, "{opacity} != {expected}");
+            }
+            for _ in 0..elements.iter().filter(|e| e.focusable).count() {
+                rt.key(rune::Key::Tab.into());
+                rt.frame(0.016);
+                if rt.presented_focus_key() == Some("bar-open-full") {
+                    break;
+                }
+            }
+            assert_eq!(rt.presented_focus_key(), Some("bar-open-full"));
+            for _ in 0..20 {
+                rt.frame(0.016);
+            }
+            assert!(rt.presented("bar-cover-hint").unwrap().1 > 0.99);
+            rt.click("bar-open-full");
+            rt.frame(0.016);
+            assert!(rt.state.as_ref().unwrap().fullscreen);
+            let next_button = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("full-next"))
+                .unwrap();
+            assert_eq!(next_button.help.as_deref(), Some(next));
+        }
+    }
+
+    #[test]
     fn desktop_cover_reveals_player_over_visible_shell_then_releases_it() {
         let s = Session::open("missing.wav".into(), Arc::new(|| {}));
         let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
@@ -1888,6 +2007,42 @@ mod tests {
     }
 
     #[test]
+    fn theme_control_cycles_modes_and_tracks_settings() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Settings);
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        for (button, expected, icon) in [
+            ("header-theme", ThemeMode::Light, "theme-ic-sun"),
+            ("header-theme", ThemeMode::Dark, "theme-ic-moon"),
+            ("header-theme", ThemeMode::System, "theme-ic-system"),
+            ("theme-dark", ThemeMode::Dark, "theme-ic-moon"),
+            ("theme-light", ThemeMode::Light, "theme-ic-sun"),
+            ("theme-system", ThemeMode::System, "theme-ic-system"),
+        ] {
+            rt.click(button);
+            for dark in [true, false] {
+                rt.set_system_dark(dark);
+                rt.frame(0.016);
+                let s = rt.state.as_ref().unwrap();
+                assert_eq!(s.theme, expected);
+                assert_eq!(
+                    s.active_palette(dark).is_dark,
+                    expected == ThemeMode::Dark || (expected == ThemeMode::System && dark)
+                );
+                assert!(rt.find(icon).is_some());
+                let theme = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("header-theme"))
+                    .unwrap();
+                assert_eq!(theme.label, theme.help);
+                assert_eq!(theme.help, Some(expected.toggle_hint(true)));
+            }
+        }
+    }
+
+    #[test]
     fn cerulean_and_cover_fallback_follow_resolved_theme() {
         let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
         assert_eq!(s.accent_preset, AccentPreset::Cerulean);
@@ -1975,7 +2130,8 @@ mod tests {
         s.audio.duration_ms = 20000;
         let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(true, 2.0));
         rt.frame(0.0);
-        let (fx, fy) = rt.find("toggle-fullscreen").unwrap();
+        assert!(rt.find("toggle-fullscreen").is_none());
+        let (fx, fy) = rt.find("hero-open-full").unwrap();
         rt.pointer_down(fx, fy);
         rt.pointer_up(fx, fy);
         rt.frame(0.016);
@@ -1987,6 +2143,80 @@ mod tests {
         rt.pointer_up(mx, my);
         rt.frame(0.016);
         assert!(!rt.state.as_ref().unwrap().motion_enabled);
+    }
+
+    #[test]
+    fn caption_buttons_leave_header_and_player_controls_clickable() {
+        let caption = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+        for (width, layout) in [
+            (390.0, LayoutMode::Default),
+            (768.0, LayoutMode::Floating),
+            (820.0, LayoutMode::Default),
+            (1240.0, LayoutMode::SidebarFull),
+            (1240.0, LayoutMode::Floating),
+        ] {
+            for (leading, trailing) in [(0.0, caption), (76.0, 0.0)] {
+                let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+                s.layout_mode = layout;
+                s.pages.navigate(PageId::Settings);
+                let mut rt =
+                    Runtime::new(Some(s), view, (width, 820.0), Env::new(leading > 0.0, 2.0));
+                rt.set_chrome_insets(rune::ChromeInsets::new(leading, trailing, 50.0));
+                rt.frame(0.0);
+                let check = |rt: &Runtime<State>, key: &str| {
+                    let ([x, y, w, _], _) = rt.presented(key).unwrap();
+                    assert!(
+                        (y >= 50.0 || (x >= leading && x + w <= width - trailing)) && w > 0.0,
+                        "{key} x={x} w={w} width={width} {layout:?} insets={leading},{trailing}"
+                    );
+                };
+                for key in [
+                    "nav-back",
+                    "header-search-input",
+                    "header-theme",
+                    "header-account",
+                ] {
+                    check(&rt, key);
+                }
+                if width < LayoutClass::COMPACT_MAX {
+                    rt.click("tab-more");
+                    rt.settle_all();
+                    rt.frame(0.016);
+                    check(&rt, "sidebar-logo");
+                    check(&rt, "close-mobile-drawer");
+                    rt.click("close-mobile-drawer");
+                    assert!(!rt.state.as_ref().unwrap().mobile_drawer_open);
+                }
+                rt.click("header-search-input");
+                rt.key(rune::Key::Text("a".into()).into());
+                rt.frame(0.016);
+                assert_eq!(rt.state.as_ref().unwrap().search_input.text, "a");
+                rt.click("header-account");
+                rt.frame(0.016);
+                assert!(matches!(
+                    rt.state.as_ref().unwrap().modal_kind,
+                    Some(ModalKind::Login)
+                ));
+                rt.state.as_mut().unwrap().modal_kind = None;
+                rt.state.as_mut().unwrap().queue_open = true;
+                rt.invalidate();
+                rt.frame(0.016);
+                rt.settle_all();
+                rt.frame(0.016);
+                check(&rt, "close-queue-drawer");
+                rt.click("close-queue-drawer");
+                assert!(!rt.state.as_ref().unwrap().queue_open);
+                rt.click(if width < 768.0 {
+                    "mobile-bar-open-full"
+                } else {
+                    "bar-open-full"
+                });
+                rt.settle_all();
+                rt.frame(0.016);
+                check(&rt, "full-queue-btn");
+                check(&rt, "exit-fullscreen");
+            }
+        }
     }
 
     #[test]
@@ -2014,15 +2244,19 @@ mod tests {
             assert_eq!(rt.state.as_ref().unwrap().pages.page, expected);
         }
 
-        // 切换布局模式与右侧队列抽屉
-        let (lx, ly) = rt.find("header-layout").unwrap();
-        rt.pointer_down(lx, ly);
-        rt.pointer_up(lx, ly);
+        assert!(rt.find("header-layout").is_none());
+        rt.click("nav-settings");
         rt.frame(0.016);
-        assert_eq!(
-            rt.state.as_ref().unwrap().layout_mode,
-            LayoutMode::SidebarFull
-        );
+        for (button, layout, shell) in [
+            ("lay-full", LayoutMode::SidebarFull, "shell-sidebar-full"),
+            ("lay-flt", LayoutMode::Floating, "shell-floating"),
+            ("lay-def", LayoutMode::Default, "shell-default"),
+        ] {
+            rt.click(button);
+            rt.frame(0.016);
+            assert_eq!(rt.state.as_ref().unwrap().layout_mode, layout);
+            assert!(rt.find(shell).is_some());
+        }
 
         let (qx, qy) = rt.find("bar-queue-toggle").unwrap();
         rt.pointer_down(qx, qy);

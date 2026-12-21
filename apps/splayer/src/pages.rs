@@ -37,14 +37,6 @@ pub enum LayoutMode {
 }
 
 impl LayoutMode {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Default => Self::SidebarFull,
-            Self::SidebarFull => Self::Floating,
-            Self::Floating => Self::Default,
-        }
-    }
-
     pub fn label(self, zh: bool) -> &'static str {
         match (self, zh) {
             (Self::Default, true) => "默认",

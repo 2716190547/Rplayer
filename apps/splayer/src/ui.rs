@@ -55,12 +55,21 @@ impl ThemeMode {
         }
     }
 
-    /// 快捷按钮切换为当前实际外观的反色，避免在跟随系统时首次点击无感。
-    pub fn toggle_from(self, system_dark: bool) -> Self {
-        if self.resolve_is_dark(system_dark) {
-            Self::Light
+    pub fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+
+    pub fn toggle_hint(self, zh: bool) -> String {
+        let current = self.label(zh);
+        let next = self.next().label(zh);
+        if zh {
+            format!("当前主题为{current}，点击切换到{next}")
         } else {
-            Self::Dark
+            format!("Current theme is {current}. Switch to {next}")
         }
     }
 
@@ -231,7 +240,6 @@ pub struct Strings {
     pub search_placeholder: &'static str,
     pub fullscreen_enter: &'static str,
     pub fullscreen_exit: &'static str,
-    pub theme_toggle: &'static str,
     pub lang_toggle: &'static str,
     pub motion_on: &'static str,
     pub motion_off: &'static str,
@@ -245,6 +253,10 @@ pub struct Strings {
 }
 
 impl Strings {
+    pub fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {
+        if self.zh { zh } else { en }
+    }
+
     pub const fn for_locale(locale: Locale) -> Self {
         match locale {
             Locale::ZhCn => Self {
@@ -283,9 +295,8 @@ impl Strings {
                 group_personal: "个人音乐",
                 group_playlists: "我的歌单",
                 search_placeholder: "搜索歌曲、歌手、专辑...",
-                fullscreen_enter: "全屏",
+                fullscreen_enter: "展开全屏播放器",
                 fullscreen_exit: "收起",
-                theme_toggle: "切换主题",
                 lang_toggle: "EN",
                 motion_on: "动效：开",
                 motion_off: "动效：关",
@@ -333,9 +344,8 @@ impl Strings {
                 group_personal: "YOUR MUSIC",
                 group_playlists: "PLAYLISTS",
                 search_placeholder: "Search tracks, artists, albums...",
-                fullscreen_enter: "Fullscreen",
-                fullscreen_exit: "Close",
-                theme_toggle: "Theme",
+                fullscreen_enter: "Open full player",
+                fullscreen_exit: "Collapse",
                 lang_toggle: "中",
                 motion_on: "Motion: On",
                 motion_off: "Motion: Off",
@@ -530,6 +540,15 @@ pub fn format_duration_ms(ms: u64) -> String {
     timestamp(ms / 1000)
 }
 
+pub fn icon_button_base(key: impl Into<String>, action: impl Into<String>) -> El {
+    let action = action.into();
+    el().key(key.into())
+        .role("button")
+        .label(action.clone())
+        .help(action)
+        .focusable(true)
+}
+
 /// 圆形/方圆角图标按钮，带柔和悬停与轻快按压回弹反馈。
 pub fn icon_btn<S: 'static>(
     key: impl Into<String>,
@@ -542,10 +561,7 @@ pub fn icon_btn<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     apply_press_feel(
-        el().key(key.into())
-            .role("button")
-            .label(aria.into())
-            .focusable(true)
+        icon_button_base(key, aria)
             .size(size, size)
             .radius(size * 0.5)
             .center()
@@ -863,6 +879,15 @@ pub fn cover_card_img<S: 'static>(
         .on_press(on_press)
 }
 
+pub fn like_action(zh: bool, liked: bool) -> &'static str {
+    match (zh, liked) {
+        (true, true) => "取消喜欢",
+        (true, false) => "喜欢",
+        (false, true) => "Unlike",
+        (false, false) => "Like",
+    }
+}
+
 pub struct SongRowProps<'a> {
     pub key: String,
     pub index: usize,
@@ -970,12 +995,7 @@ pub fn song_row<S: 'static>(
         ));
     }
 
-    let action = match (props.zh, props.liked) {
-        (true, true) => "取消喜欢",
-        (true, false) => "喜欢",
-        (false, true) => "Unlike",
-        (false, false) => "Like",
-    };
+    let action = like_action(props.zh, props.liked);
     let heart = icon_btn(
         format!("{}-like", props.key),
         if props.liked {
@@ -1035,6 +1055,7 @@ pub fn seek_bar<S: 'static>(
     el().key("timeline")
         .role("slider")
         .label(aria_label.to_owned())
+        .help(aria_label)
         .hover_group()
         .size(width, height)
         .child(
@@ -1084,13 +1105,15 @@ pub fn seek_bar<S: 'static>(
 pub fn volume_bar<S: 'static>(
     width: f32,
     volume: f32,
+    action: &str,
     palette: Palette,
     on_drag: impl Fn(&mut S, f32) + 'static,
 ) -> El {
     let v = volume.clamp(0.0, 1.0);
     el().key("volume-bar")
         .role("slider")
-        .label("音量")
+        .label(action.to_owned())
+        .help(action)
         .hover_group()
         .size(width, 24.0)
         .child(

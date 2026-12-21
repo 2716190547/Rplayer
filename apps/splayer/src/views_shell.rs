@@ -6,8 +6,9 @@ use crate::{
     icons, lyrics,
     pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
     ui::{
-        LayoutClass, Palette, Strings, badge, cover_art, icon_btn, icon_el, label, label_color,
-        motion, pill_btn, seek_bar, sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
+        LayoutClass, Palette, Strings, ThemeMode, badge, cover_art, icon_btn, icon_button_base,
+        icon_el, label, label_color, like_action, motion, pill_btn, seek_bar, sidebar_item,
+        swap_icon, tabular_label, timestamp, volume_bar,
     },
 };
 use rune::{
@@ -79,7 +80,7 @@ pub fn sidebar(
                             .press_scale(0.93)
                             .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
                             .center()
-                            .child(crate::brand::Mark::Symbol.view(palette.is_dark))
+                            .child(crate::brand::Mark::Symbol.view(palette))
                             .on_press(move |state: &mut State| {
                                 if let Some(s) = state {
                                     if is_tablet {
@@ -99,7 +100,7 @@ pub fn sidebar(
                         .focusable(true)
                         .h(36.0)
                         .items_center()
-                        .child(crate::brand::Mark::Horizontal.view(palette.is_dark))
+                        .child(crate::brand::Mark::Horizontal.view(palette))
                         .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.pages.navigate(PageId::Home);
@@ -343,7 +344,7 @@ pub fn sidebar(
                     .child(icon_btn(
                         "sidebar-create-playlist",
                         &icons::PLUS,
-                        "新建歌单",
+                        strings.tr("新建歌单", "Create playlist"),
                         22.0,
                         14.0,
                         palette.muted,
@@ -471,24 +472,18 @@ pub fn top_header(
     palette: Palette,
     avail_w: f32,
     layout: LayoutClass,
+    chrome: rune::ChromeInsets,
 ) -> El {
     let mobile = layout.is_mobile();
+    let avail_w = avail_w - chrome.trailing;
     let can_back = !s.pages.back_stack.is_empty();
     let can_fwd = !s.pages.forward_stack.is_empty();
     let show_forward = !mobile && avail_w >= 680.0;
-    let show_layout_pill = !mobile && avail_w >= 620.0;
     let show_account_name = !mobile && avail_w >= 760.0;
-    let show_fullscreen = !mobile;
-    let mobile_left_inset = if mobile && cfg!(target_os = "macos") {
-        76.0
-    } else if mobile {
-        12.0
-    } else {
-        18.0
-    };
+    let left_inset = if mobile { 12.0 + chrome.leading } else { 18.0 };
     let mobile_back_w = if mobile && can_back { 34.0 } else { 0.0 };
     let search_w = if mobile {
-        (avail_w - mobile_left_inset - 12.0 - mobile_back_w - 82.0).clamp(112.0, 320.0)
+        (avail_w - left_inset - 12.0 - mobile_back_w - 82.0).clamp(112.0, 320.0)
     } else {
         (avail_w - 360.0).clamp(140.0, 290.0)
     };
@@ -544,7 +539,7 @@ pub fn top_header(
         search_box = search_box.child(icon_btn(
             "clear-header-search",
             &icons::CLOSE,
-            "清空搜索",
+            strings.tr("清空搜索", "Clear search"),
             22.0,
             13.0,
             palette.muted,
@@ -563,7 +558,7 @@ pub fn top_header(
         left_group = left_group.child(icon_btn(
             "nav-back",
             &icons::CHEVRON_LEFT,
-            "后退",
+            strings.tr("后退", "Back"),
             if mobile { 30.0 } else { 32.0 },
             16.0,
             if can_back {
@@ -583,7 +578,7 @@ pub fn top_header(
         left_group = left_group.child(icon_btn(
             "nav-forward",
             &icons::CHEVRON_RIGHT,
-            "前进",
+            strings.tr("前进", "Forward"),
             32.0,
             16.0,
             if can_fwd {
@@ -620,53 +615,24 @@ pub fn top_header(
             |_: &mut State| crate::web::return_to_vue(),
         ));
     }
-    if show_layout_pill {
-        right_group = right_group.child(pill_btn(
-            "header-layout",
-            Some(&icons::LAYERS),
-            s.layout_mode.label(strings.zh),
-            30.0,
-            10.0,
-            Color::srgb(palette.surface),
-            palette.muted,
-            Some(Color::srgb(palette.border_subtle)),
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.layout_mode = s.layout_mode.next();
-                }
-            },
-        ));
-    }
+    let (theme_key, theme_icon) = match s.theme {
+        ThemeMode::System => ("theme-ic-system", &icons::MONITOR),
+        ThemeMode::Light => ("theme-ic-sun", &icons::SUN),
+        ThemeMode::Dark => ("theme-ic-moon", &icons::MOON),
+    };
     right_group = right_group
         .child(
-            el().key("header-theme")
-                .role("button")
-                .label(strings.theme_toggle.to_owned())
-                .focusable(true)
+            icon_button_base("header-theme", s.theme.toggle_hint(strings.zh))
                 .size(32.0, 32.0)
                 .radius(16.0)
                 .center()
                 .hover_fill(palette.hover_bg())
                 .press_scale(0.92)
                 .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-                .child(swap_icon(
-                    if palette.is_dark {
-                        "theme-ic-sun"
-                    } else {
-                        "theme-ic-moon"
-                    },
-                    if palette.is_dark {
-                        &icons::SUN
-                    } else {
-                        &icons::MOON
-                    },
-                    16.0,
-                    palette.muted,
-                    false,
-                ))
-                .on_press(move |state: &mut State| {
+                .child(swap_icon(theme_key, theme_icon, 16.0, palette.muted, false))
+                .on_press(|state: &mut State| {
                     if let Some(s) = state {
-                        s.theme = s.theme.toggle_from(palette.is_dark);
+                        s.theme = s.theme.next();
                     }
                 }),
         )
@@ -696,7 +662,11 @@ pub fn top_header(
                         palette.accent_fg,
                         true,
                     ))
-                    .child(label(&profile.nickname, 12.0, 550.0, palette.text).max_lines(1))
+                    .child(
+                        label(&profile.nickname, 12.0, 550.0, palette.text)
+                            .max_w(160.0)
+                            .max_lines(1),
+                    )
                     .child(if s.pages.is_syncing {
                         el().key("header-sync-spin")
                             .size(14.0, 14.0)
@@ -738,7 +708,7 @@ pub fn top_header(
             icon_btn(
                 "header-account",
                 &icons::USER,
-                "账户",
+                strings.tr("账户", "Account"),
                 32.0,
                 16.0,
                 palette.muted,
@@ -750,28 +720,12 @@ pub fn top_header(
                 },
             )
         });
-    if show_fullscreen {
-        right_group = right_group.child(icon_btn(
-            "toggle-fullscreen",
-            &icons::MAXIMIZE,
-            strings.fullscreen_enter,
-            32.0,
-            15.0,
-            palette.muted,
-            palette.hover_bg(),
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.fullscreen = !s.fullscreen;
-                }
-            },
-        ));
-    }
 
     row()
         .w_full()
         .h(if mobile { MOBILE_HEADER_H } else { HEADER_H })
-        .pl(mobile_left_inset)
-        .pr(if mobile { 12.0 } else { 18.0 })
+        .pl(left_inset)
+        .pr(chrome.trailing + if mobile { 12.0 } else { 18.0 })
         .gap(if mobile { 6.0 } else { 10.0 })
         .items_center()
         .justify_between()
@@ -965,7 +919,8 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
                     row()
                         .key("mobile-bar-open-full")
                         .role("button")
-                        .label("展开全屏播放器")
+                        .label(strings.fullscreen_enter)
+                        .help(strings.fullscreen_enter)
                         .focusable(true)
                         .grow(1.0)
                         .min_w(0.0)
@@ -998,10 +953,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
                         .gap(2.0)
                         .items_center()
                         .child(
-                            el().key("bar-like")
-                                .role("button")
-                                .label("喜欢")
-                                .focusable(true)
+                            icon_button_base("bar-like", like_action(strings.zh, is_liked))
                                 .size(32.0, 32.0)
                                 .radius(16.0)
                                 .center()
@@ -1033,41 +985,41 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
                                 }),
                         )
                         .child(
-                            el().key("play")
-                                .role("button")
-                                .label(if playing { strings.pause } else { strings.play })
-                                .focusable(true)
-                                .size(36.0, 36.0)
-                                .radius(18.0)
-                                .center()
-                                .fill(Color::srgb(palette.accent))
-                                .press_scale(0.92)
-                                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                                .child(swap_icon(
-                                    if playing {
-                                        "mob-ic-pause"
-                                    } else {
-                                        "mob-ic-play"
-                                    },
-                                    if playing {
-                                        &icons::PAUSE_FILLED
-                                    } else {
-                                        &icons::PLAY_FILLED
-                                    },
-                                    16.0,
-                                    palette.accent_ink,
-                                    false,
-                                ))
-                                .on_press(|state: &mut State| {
-                                    if let Some(s) = state {
-                                        s.press();
-                                    }
-                                }),
+                            icon_button_base(
+                                "play",
+                                if playing { strings.pause } else { strings.play },
+                            )
+                            .size(36.0, 36.0)
+                            .radius(18.0)
+                            .center()
+                            .fill(Color::srgb(palette.accent))
+                            .press_scale(0.92)
+                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                            .child(swap_icon(
+                                if playing {
+                                    "mob-ic-pause"
+                                } else {
+                                    "mob-ic-play"
+                                },
+                                if playing {
+                                    &icons::PAUSE_FILLED
+                                } else {
+                                    &icons::PLAY_FILLED
+                                },
+                                16.0,
+                                palette.accent_ink,
+                                false,
+                            ))
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.press();
+                                }
+                            }),
                         )
                         .child(icon_btn(
                             "bar-next",
                             &icons::SKIP_FORWARD,
-                            "下一曲",
+                            strings.tr("下一曲", "Next track"),
                             32.0,
                             16.0,
                             palette.text,
@@ -1081,7 +1033,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
                         .child(icon_btn(
                             "bar-queue-toggle",
                             &icons::LIST_MUSIC,
-                            "播放队列",
+                            strings.nav_queue,
                             32.0,
                             16.0,
                             if s.queue_open {
@@ -1151,10 +1103,10 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .gap(10.0)
         .items_center()
         .child(
-            el().key("bar-open-full")
-                .role("button")
-                .label("展开全屏播放器")
-                .focusable(true)
+            icon_button_base("bar-open-full", strings.fullscreen_enter)
+                .size(46.0, 46.0)
+                .radius(8.0)
+                .hover_group()
                 .hover_scale(1.04)
                 .press_scale(0.95)
                 .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
@@ -1165,6 +1117,17 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                     palette.accent_fg,
                     false,
                 ))
+                .child(
+                    el().key("bar-cover-hint")
+                        .absolute(0.0, 0.0)
+                        .size(46.0, 46.0)
+                        .radius(8.0)
+                        .continuous_corners()
+                        .center()
+                        .fill(alpha(0, 0.58))
+                        .group_opacity(0.0, 1.0)
+                        .child(icon_el(&icons::MAXIMIZE, 21.0, 0xffffff)),
+                )
                 .on_press(|state: &mut State| {
                     if let Some(s) = state {
                         s.fullscreen = true;
@@ -1180,10 +1143,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 .child(label(subline, 11.5, 400.0, palette.muted).max_lines(1)),
         )
         .child(
-            el().key("bar-like")
-                .role("button")
-                .label("喜欢")
-                .focusable(true)
+            icon_button_base("bar-like", like_action(strings.zh, is_liked))
                 .size(30.0, 30.0)
                 .radius(15.0)
                 .center()
@@ -1219,7 +1179,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         left = left.child(icon_btn(
             "bar-add-pl",
             &icons::PLUS,
-            "加入歌单",
+            strings.tr("加入歌单", "Add to playlist"),
             28.0,
             15.0,
             palette.muted,
@@ -1250,10 +1210,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .items_center()
         .justify_center()
         .child(
-            el().key("bar-mode")
-                .role("button")
-                .label(s.repeat_mode.label(strings.zh).to_owned())
-                .focusable(true)
+            icon_button_base("bar-mode", s.repeat_mode.label(strings.zh))
                 .size(32.0, 32.0)
                 .radius(16.0)
                 .center()
@@ -1280,7 +1237,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .child(icon_btn(
             "bar-prev",
             &icons::SKIP_BACK,
-            "上一曲",
+            strings.tr("上一曲", "Previous track"),
             34.0,
             17.0,
             palette.text,
@@ -1292,10 +1249,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
             },
         ))
         .child(
-            el().key("play")
-                .role("button")
-                .label(if playing { strings.pause } else { strings.play })
-                .focusable(true)
+            icon_button_base("play", if playing { strings.pause } else { strings.play })
                 .size(40.0, 40.0)
                 .radius(20.0)
                 .center()
@@ -1328,7 +1282,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .child(icon_btn(
             "bar-next",
             &icons::SKIP_FORWARD,
-            "下一曲",
+            strings.tr("下一曲", "Next track"),
             34.0,
             17.0,
             palette.text,
@@ -1343,7 +1297,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
             icon_btn(
                 "bar-eq",
                 &icons::SLIDERS,
-                "均衡器",
+                strings.tr("均衡器", "Equalizer"),
                 32.0,
                 15.0,
                 if s.eq_enabled {
@@ -1389,28 +1343,29 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .justify_end();
     if show_time {
         right = right.child(
-            el().key("bar-time-toggle")
-                .role("button")
-                .label("切换剩余时间")
-                .focusable(true)
-                .px(6.0)
-                .py(4.0)
-                .radius(6.0)
-                .hover_fill(palette.hover_bg())
-                .child(tabular_label(&time_str, 11.5, 500.0, palette.muted))
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.show_remaining = !s.show_remaining;
-                    }
-                }),
+            icon_button_base(
+                "bar-time-toggle",
+                if s.show_remaining {
+                    strings.tr("显示已播时间", "Show elapsed time")
+                } else {
+                    strings.tr("显示剩余时间", "Show remaining time")
+                },
+            )
+            .px(6.0)
+            .py(4.0)
+            .radius(6.0)
+            .hover_fill(palette.hover_bg())
+            .child(tabular_label(&time_str, 11.5, 500.0, palette.muted))
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.show_remaining = !s.show_remaining;
+                }
+            }),
         );
     }
     right = right
         .child(if show_speed {
-            el().key("bar-speed")
-                .role("button")
-                .label("倍速")
-                .focusable(true)
+            icon_button_base("bar-speed", strings.tr("播放速度", "Playback speed"))
                 .child(badge(
                     &format!("{:.2}x", s.playback_rate),
                     if (s.playback_rate - 1.0).abs() > 0.01 {
@@ -1434,39 +1389,44 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
             el()
         })
         .child(
-            el().key("bar-mute")
-                .role("button")
-                .label("静音")
-                .focusable(true)
-                .size(28.0, 28.0)
-                .radius(14.0)
-                .center()
-                .hover_fill(palette.hover_bg())
-                .press_scale(0.90)
-                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-                .child(swap_icon(
-                    if s.muted || s.volume <= 0.001 {
-                        "vol-ic-x"
-                    } else if s.volume < 0.5 {
-                        "vol-ic-1"
-                    } else {
-                        "vol-ic-2"
-                    },
-                    vol_icon,
-                    15.0,
-                    palette.muted,
-                    false,
-                ))
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.toggle_mute();
-                    }
-                }),
+            icon_button_base(
+                "bar-mute",
+                if s.muted {
+                    strings.tr("取消静音", "Unmute")
+                } else {
+                    strings.tr("静音", "Mute")
+                },
+            )
+            .size(28.0, 28.0)
+            .radius(14.0)
+            .center()
+            .hover_fill(palette.hover_bg())
+            .press_scale(0.90)
+            .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+            .child(swap_icon(
+                if s.muted || s.volume <= 0.001 {
+                    "vol-ic-x"
+                } else if s.volume < 0.5 {
+                    "vol-ic-1"
+                } else {
+                    "vol-ic-2"
+                },
+                vol_icon,
+                15.0,
+                palette.muted,
+                false,
+            ))
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.toggle_mute();
+                }
+            }),
         )
         .child(if show_vol_slider {
             volume_bar(
                 74.0,
                 if s.muted { 0.0 } else { s.volume },
+                strings.tr("音量", "Volume"),
                 palette,
                 |state: &mut State, v| {
                     if let Some(s) = state {
@@ -1480,7 +1440,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .child(icon_btn(
             "bar-queue-toggle",
             &icons::LIST_MUSIC,
-            "播放队列",
+            strings.nav_queue,
             32.0,
             16.0,
             if s.queue_open {
@@ -1549,6 +1509,7 @@ pub fn queue_drawer(
     palette: Palette,
     height: f32,
     drawer_w: f32,
+    caption_w: f32,
 ) -> El {
     let mut list = col().w_full().px(10.0).py(8.0).gap(4.0);
     if s.hub.queue.is_empty() {
@@ -1646,26 +1607,32 @@ pub fn queue_drawer(
             row()
                 .w_full()
                 .h(52.0)
-                .px(16.0)
+                .pl(16.0)
+                .pr(16.0 + caption_w)
                 .items_center()
                 .justify_between()
                 .border_sides([0.0, 0.0, 1.0, 0.0], Color::srgb(palette.border_subtle))
                 .child(
                     row()
                         .gap(8.0)
+                        .min_w(0.0)
                         .items_center()
                         .child(label(strings.nav_queue, 15.0, 600.0, palette.text))
-                        .child(badge(
-                            &s.hub.queue.len().to_string(),
-                            Color::srgb(palette.surface_alt),
-                            palette.muted,
-                            None,
-                        )),
+                        .child(if drawer_w - caption_w >= 190.0 {
+                            badge(
+                                &s.hub.queue.len().to_string(),
+                                Color::srgb(palette.surface_alt),
+                                palette.muted,
+                                None,
+                            )
+                        } else {
+                            el()
+                        }),
                 )
                 .child(icon_btn(
                     "close-queue-drawer",
                     &icons::CLOSE,
-                    "关闭队列",
+                    strings.tr("关闭队列", "Close queue"),
                     28.0,
                     15.0,
                     palette.muted,
@@ -1698,6 +1665,7 @@ pub fn full_player(
     w: f32,
     h: f32,
     safe: [f32; 4],
+    chrome: rune::ChromeInsets,
 ) -> El {
     let [safe_top, safe_right, safe_bottom, safe_left] = safe;
     let playing = s.audio.state == PlayerState::Playing;
@@ -1731,7 +1699,9 @@ pub fn full_player(
         let mob_top = row()
             .w_full()
             .h(52.0)
-            .px(12.0)
+            .pl(12.0 + chrome.leading)
+            .pr(12.0 + chrome.trailing)
+            .window_drag()
             .items_center()
             .justify_between()
             .child(icon_btn(
@@ -1770,9 +1740,9 @@ pub fn full_player(
                             &icons::LIST
                         },
                         if s.full_mobile_lyrics {
-                            "显示封面"
+                            strings.tr("显示封面", "Show cover")
                         } else {
-                            "显示歌词"
+                            strings.tr("显示歌词", "Show lyrics")
                         },
                         36.0,
                         18.0,
@@ -1810,7 +1780,14 @@ pub fn full_player(
                 .continuous_corners()
                 .fill(Color::srgba_u8(0, 0, 0, 88))
                 .border(1.0, Color::srgba_u8(255, 255, 255, 22))
-                .child(queue_drawer(s, strings, palette, body_h, usable_w - 24.0))
+                .child(queue_drawer(
+                    s,
+                    strings,
+                    palette,
+                    body_h,
+                    usable_w - 24.0,
+                    0.0,
+                ))
         } else if s.full_mobile_lyrics {
             full_lyrics_panel(s, strings, cover_fg, usable_w - 32.0, body_h)
         } else {
@@ -1881,10 +1858,7 @@ pub fn full_player(
                     .gap(16.0)
                     .items_center()
                     .child(
-                        el().key("full-like")
-                            .role("button")
-                            .label("喜欢")
-                            .focusable(true)
+                        icon_button_base("full-like", like_action(strings.zh, is_liked))
                             .size(38.0, 38.0)
                             .radius(19.0)
                             .center()
@@ -1914,7 +1888,7 @@ pub fn full_player(
                     .child(icon_btn(
                         "full-prev",
                         &icons::SKIP_BACK,
-                        "上一曲",
+                        strings.tr("上一曲", "Previous track"),
                         42.0,
                         22.0,
                         0xf4f4f6,
@@ -1926,42 +1900,42 @@ pub fn full_player(
                         },
                     ))
                     .child(
-                        el().key("play")
-                            .role("button")
-                            .label(if playing { strings.pause } else { strings.play })
-                            .focusable(true)
-                            .size(58.0, 58.0)
-                            .radius(29.0)
-                            .center()
-                            .fill(Color::srgb(0xffffff))
-                            .press_scale(0.92)
-                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                            .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
-                            .child(swap_icon(
-                                if playing {
-                                    "full-mob-pause"
-                                } else {
-                                    "full-mob-play"
-                                },
-                                if playing {
-                                    &icons::PAUSE_FILLED
-                                } else {
-                                    &icons::PLAY_FILLED
-                                },
-                                24.0,
-                                0x121216,
-                                false,
-                            ))
-                            .on_press(|state: &mut State| {
-                                if let Some(s) = state {
-                                    s.press();
-                                }
-                            }),
+                        icon_button_base(
+                            "play",
+                            if playing { strings.pause } else { strings.play },
+                        )
+                        .size(58.0, 58.0)
+                        .radius(29.0)
+                        .center()
+                        .fill(Color::srgb(0xffffff))
+                        .press_scale(0.92)
+                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                        .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
+                        .child(swap_icon(
+                            if playing {
+                                "full-mob-pause"
+                            } else {
+                                "full-mob-play"
+                            },
+                            if playing {
+                                &icons::PAUSE_FILLED
+                            } else {
+                                &icons::PLAY_FILLED
+                            },
+                            24.0,
+                            0x121216,
+                            false,
+                        ))
+                        .on_press(|state: &mut State| {
+                            if let Some(s) = state {
+                                s.press();
+                            }
+                        }),
                     )
                     .child(icon_btn(
                         "full-next",
                         &icons::SKIP_FORWARD,
-                        "下一曲",
+                        strings.tr("下一曲", "Next track"),
                         42.0,
                         22.0,
                         0xf4f4f6,
@@ -2051,12 +2025,8 @@ pub fn full_player(
     let top_bar = row()
         .w_full()
         .h(56.0)
-        .pl(if cfg!(target_os = "macos") {
-            92.0
-        } else {
-            20.0
-        })
-        .pr(20.0)
+        .pl(20.0 + chrome.leading)
+        .pr(20.0 + chrome.trailing)
         .items_center()
         .justify_between()
         .window_drag()
@@ -2064,79 +2034,95 @@ pub fn full_player(
             row()
                 .gap(8.0)
                 .items_center()
-                .child(pill_btn(
-                    "toggle-motion",
-                    Some(&icons::ACTIVITY),
-                    if s.motion_enabled {
-                        strings.motion_on
+                .child(
+                    pill_btn(
+                        "toggle-motion",
+                        Some(&icons::ACTIVITY),
+                        if s.motion_enabled {
+                            strings.motion_on
+                        } else {
+                            strings.motion_off
+                        },
+                        30.0,
+                        12.0,
+                        Color::srgba_u8(255, 255, 255, 22),
+                        0xf4f4f6,
+                        Some(Color::srgba_u8(255, 255, 255, 36)),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.motion_enabled = !s.motion_enabled;
+                            }
+                        },
+                    )
+                    .help(if s.motion_enabled {
+                        strings.tr("关闭动效", "Disable motion")
                     } else {
-                        strings.motion_off
-                    },
-                    30.0,
-                    12.0,
-                    Color::srgba_u8(255, 255, 255, 22),
-                    0xf4f4f6,
-                    Some(Color::srgba_u8(255, 255, 255, 36)),
-                    |state: &mut State| {
-                        if let Some(s) = state {
-                            s.motion_enabled = !s.motion_enabled;
-                        }
-                    },
-                ))
-                .child(pill_btn(
-                    "toggle-cover-layout",
-                    Some(&icons::LAYOUT_GRID),
-                    if s.cover_layout == CoverLayout::Centered {
-                        "居中封面"
-                    } else {
-                        "铺满封面"
-                    },
-                    30.0,
-                    12.0,
-                    Color::srgba_u8(255, 255, 255, 20),
-                    0xf4f4f6,
-                    Some(Color::srgba_u8(255, 255, 255, 30)),
-                    |state: &mut State| {
-                        if let Some(s) = state {
-                            s.cover_layout = s.cover_layout.toggle();
-                        }
-                    },
-                )),
+                        strings.tr("开启动效", "Enable motion")
+                    }),
+                )
+                .child(
+                    pill_btn(
+                        "toggle-cover-layout",
+                        Some(&icons::LAYOUT_GRID),
+                        if s.cover_layout == CoverLayout::Centered {
+                            strings.tr("居中封面", "Centered cover")
+                        } else {
+                            strings.tr("铺满封面", "Fill cover")
+                        },
+                        30.0,
+                        12.0,
+                        Color::srgba_u8(255, 255, 255, 20),
+                        0xf4f4f6,
+                        Some(Color::srgba_u8(255, 255, 255, 30)),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.cover_layout = s.cover_layout.toggle();
+                            }
+                        },
+                    )
+                    .help(strings.tr("切换封面布局", "Change cover layout")),
+                ),
         )
         .child(
             row()
                 .gap(8.0)
                 .items_center()
-                .child(pill_btn(
-                    "full-queue-btn",
-                    Some(&icons::LIST_MUSIC),
-                    strings.nav_queue,
-                    30.0,
-                    12.0,
-                    Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
-                    0xf4f4f6,
-                    None,
-                    |state: &mut State| {
-                        if let Some(s) = state {
-                            s.queue_open = !s.queue_open;
-                        }
-                    },
-                ))
-                .child(pill_btn(
-                    "exit-fullscreen",
-                    Some(&icons::MINIMIZE),
-                    strings.fullscreen_exit,
-                    30.0,
-                    12.0,
-                    Color::srgba_u8(255, 255, 255, 26),
-                    0xf4f4f6,
-                    None,
-                    |state: &mut State| {
-                        if let Some(s) = state {
-                            s.fullscreen = false;
-                        }
-                    },
-                )),
+                .child(
+                    pill_btn(
+                        "full-queue-btn",
+                        Some(&icons::LIST_MUSIC),
+                        strings.nav_queue,
+                        30.0,
+                        12.0,
+                        Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
+                        0xf4f4f6,
+                        None,
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.queue_open = !s.queue_open;
+                            }
+                        },
+                    )
+                    .help(strings.nav_queue),
+                )
+                .child(
+                    pill_btn(
+                        "exit-fullscreen",
+                        Some(&icons::MINIMIZE),
+                        strings.fullscreen_exit,
+                        30.0,
+                        12.0,
+                        Color::srgba_u8(255, 255, 255, 26),
+                        0xf4f4f6,
+                        None,
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.fullscreen = false;
+                            }
+                        },
+                    )
+                    .help(strings.fullscreen_exit),
+                ),
         );
 
     // 左侧封面与元数据（播放时还原尺寸，暂停时轻柔微收）
@@ -2215,6 +2201,7 @@ pub fn full_player(
                 palette,
                 (h - 210.0).max(240.0),
                 right_w,
+                0.0,
             ))
     } else {
         full_lyrics_panel(s, strings, cover_fg, right_w, (h - 220.0).max(220.0))
@@ -2255,10 +2242,7 @@ pub fn full_player(
                 .gap(18.0)
                 .items_center()
                 .child(
-                    el().key("full-like")
-                        .role("button")
-                        .label("喜欢")
-                        .focusable(true)
+                    icon_button_base("full-like", like_action(strings.zh, is_liked))
                         .size(38.0, 38.0)
                         .radius(19.0)
                         .center()
@@ -2289,7 +2273,7 @@ pub fn full_player(
                 .child(icon_btn(
                     "full-prev",
                     &icons::SKIP_BACK,
-                    "上一曲",
+                    strings.tr("上一曲", "Previous track"),
                     40.0,
                     20.0,
                     0xf4f4f6,
@@ -2301,10 +2285,7 @@ pub fn full_player(
                     },
                 ))
                 .child(
-                    el().key("play")
-                        .role("button")
-                        .label(if playing { strings.pause } else { strings.play })
-                        .focusable(true)
+                    icon_button_base("play", if playing { strings.pause } else { strings.play })
                         .size(54.0, 54.0)
                         .radius(27.0)
                         .center()
@@ -2337,7 +2318,7 @@ pub fn full_player(
                 .child(icon_btn(
                     "full-next",
                     &icons::SKIP_FORWARD,
-                    "下一曲",
+                    strings.tr("下一曲", "Next track"),
                     40.0,
                     20.0,
                     0xf4f4f6,
@@ -2351,7 +2332,7 @@ pub fn full_player(
                 .child(icon_btn(
                     "full-info",
                     &icons::INFO,
-                    "曲目详情",
+                    strings.tr("曲目详情", "Track details"),
                     38.0,
                     18.0,
                     0xe4e4e7,

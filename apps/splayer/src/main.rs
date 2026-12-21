@@ -50,6 +50,12 @@ fn main() {
     {
         // 保留宿主默认关窗行为，以免无托盘的桌面环境无法恢复窗口。
         let app = rune::App::new(splayer::app());
+        #[cfg(target_os = "windows")]
+        let app = {
+            // rune-update 将 EXE 的主图标组写入资源 1，窗口和任务栏复用这组图标。
+            rune::set_app_icon_resource(1);
+            app.titlebar(rune::Titlebar::new(50.0))
+        };
         splayer::set_app_handle(app.handle());
         app.run();
     }

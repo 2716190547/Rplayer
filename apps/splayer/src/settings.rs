@@ -307,7 +307,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         SettingsTab::About => col().w(right_w).gap(16.0).child(setting_card(
             if zh { "关于 Rplayer" } else { "About Rplayer" },
             vec![
-                el().w_full().center().child(crate::brand::Mark::Stacked.view(palette.is_dark)),
+                el().w_full().center().child(crate::brand::Mark::Stacked.view(palette)),
                 setting_row(
                     "Rplayer",
                     if zh { "Rust + Rune 跨平台音乐播放器" } else { "Rust + Rune cross-platform music player" },
