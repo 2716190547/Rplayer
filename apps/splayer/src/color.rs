@@ -134,16 +134,33 @@ pub fn extract_palette_rgba(rgba: &[u8]) -> CoverPalette {
     let mut sum_g: u64 = 0;
     let mut sum_b: u64 = 0;
     let mut count: u64 = 0;
+    // 对有一定饱和度的像素加权，避免大面积白底/黑底冲淡封面的特征色。
+    let mut w_sum_r: f64 = 0.0;
+    let mut w_sum_g: f64 = 0.0;
+    let mut w_sum_b: f64 = 0.0;
+    let mut w_total: f64 = 0.0;
 
     let mut i = 0;
     while i < pixel_count {
         let off = i * 4;
         let a = rgba[off + 3];
         if a > 32 {
-            sum_r += u64::from(rgba[off]);
-            sum_g += u64::from(rgba[off + 1]);
-            sum_b += u64::from(rgba[off + 2]);
+            let (r, g, b) = (rgba[off], rgba[off + 1], rgba[off + 2]);
+            sum_r += u64::from(r);
+            sum_g += u64::from(g);
+            sum_b += u64::from(b);
             count += 1;
+
+            let max = r.max(g).max(b) as f64;
+            let min = r.min(g).min(b) as f64;
+            let sat = if max > 0.0 { (max - min) / max } else { 0.0 };
+            let lum = (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0;
+            let mid_weight = 1.0 - (lum - 0.5).abs() * 1.4;
+            let weight = (0.05 + sat * sat * 2.5) * mid_weight.max(0.15);
+            w_sum_r += r as f64 * weight;
+            w_sum_g += g as f64 * weight;
+            w_sum_b += b as f64 * weight;
+            w_total += weight;
         }
         i += stride;
     }
@@ -152,9 +169,19 @@ pub fn extract_palette_rgba(rgba: &[u8]) -> CoverPalette {
         return CoverPalette::default();
     }
 
-    let r = (sum_r / count) as u8;
-    let g = (sum_g / count) as u8;
-    let b = (sum_b / count) as u8;
+    let (r, g, b) = if w_total > 0.05 {
+        (
+            (w_sum_r / w_total).round().clamp(0.0, 255.0) as u8,
+            (w_sum_g / w_total).round().clamp(0.0, 255.0) as u8,
+            (w_sum_b / w_total).round().clamp(0.0, 255.0) as u8,
+        )
+    } else {
+        (
+            (sum_r / count) as u8,
+            (sum_g / count) as u8,
+            (sum_b / count) as u8,
+        )
+    };
     let pack =
         |r: u8, g: u8, b: u8| -> u32 { (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b) };
     let darken = |v: u8, num: u16, den: u16| -> u8 { ((u16::from(v) * num) / den).min(255) as u8 };
@@ -165,6 +192,114 @@ pub fn extract_palette_rgba(rgba: &[u8]) -> CoverPalette {
         bg_primary: pack(darken(r, 18, 100), darken(g, 18, 100), darken(b, 20, 100)),
         bg_secondary: pack(darken(r, 32, 100), darken(g, 32, 100), darken(b, 36, 100)),
     }
+}
+
+/// 生成低分辨率高斯近似模糊封面底图，供全屏播放页零每帧开销地渲染氛围背景。
+pub fn build_blurred_cover_backdrop(width: u32, height: u32, rgba: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    if rgba.len() < expected {
+        return None;
+    }
+    const OUT_W: usize = 64;
+    const OUT_H: usize = 64;
+    const RADIUS: usize = 7;
+
+    // 1. 下采样到 64×64（按区域平均，避免硬锯齿和噪点），同时轻微提饱和。
+    let mut buf = vec![[0.0_f32; 3]; OUT_W * OUT_H];
+    let src_w = width as usize;
+    let src_h = height as usize;
+    for oy in 0..OUT_H {
+        let y0 = oy * src_h / OUT_H;
+        let y1 = ((oy + 1) * src_h / OUT_H).max(y0 + 1).min(src_h);
+        for ox in 0..OUT_W {
+            let x0 = ox * src_w / OUT_W;
+            let x1 = ((ox + 1) * src_w / OUT_W).max(x0 + 1).min(src_w);
+            let mut sr = 0.0_f32;
+            let mut sg = 0.0_f32;
+            let mut sb = 0.0_f32;
+            let mut cnt = 0.0_f32;
+            for sy in y0..y1 {
+                let row_off = sy * src_w;
+                for sx in x0..x1 {
+                    let off = (row_off + sx) * 4;
+                    let a = rgba[off + 3] as f32 / 255.0;
+                    if a > 0.05 {
+                        sr += rgba[off] as f32 * a;
+                        sg += rgba[off + 1] as f32 * a;
+                        sb += rgba[off + 2] as f32 * a;
+                        cnt += a;
+                    }
+                }
+            }
+            if cnt > 0.0 {
+                let mut r = sr / cnt;
+                let mut g = sg / cnt;
+                let mut b = sb / cnt;
+                // 对齐老版模糊背景 saturate(1.2) 的氛围质感，同时轻微压住高光防刺眼。
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let sat = 1.28_f32;
+                r = (lum + (r - lum) * sat).clamp(0.0, 255.0);
+                g = (lum + (g - lum) * sat).clamp(0.0, 255.0);
+                b = (lum + (b - lum) * sat).clamp(0.0, 255.0);
+                // 压低过亮封面亮度，保留色相供白字歌词叠加。
+                let scale = if lum > 170.0 {
+                    0.56
+                } else if lum > 110.0 {
+                    0.72
+                } else {
+                    0.88
+                };
+                buf[oy * OUT_W + ox] = [r * scale, g * scale, b * scale];
+            } else {
+                buf[oy * OUT_W + ox] = [18.0, 22.0, 30.0];
+            }
+        }
+    }
+
+    // 2. 三遍可分离盒式模糊（边缘钳制），近似大半径高斯模糊且无黑边。
+    let mut tmp = vec![[0.0_f32; 3]; OUT_W * OUT_H];
+    let inv = 1.0 / (RADIUS * 2 + 1) as f32;
+    for _ in 0..3 {
+        for y in 0..OUT_H {
+            let row = y * OUT_W;
+            for x in 0..OUT_W {
+                let mut acc = [0.0_f32; 3];
+                for d in -(RADIUS as isize)..=(RADIUS as isize) {
+                    let sx = (x as isize + d).clamp(0, OUT_W as isize - 1) as usize;
+                    let p = buf[row + sx];
+                    acc[0] += p[0];
+                    acc[1] += p[1];
+                    acc[2] += p[2];
+                }
+                tmp[row + x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+            }
+        }
+        for x in 0..OUT_W {
+            for y in 0..OUT_H {
+                let mut acc = [0.0_f32; 3];
+                for d in -(RADIUS as isize)..=(RADIUS as isize) {
+                    let sy = (y as isize + d).clamp(0, OUT_H as isize - 1) as usize;
+                    let p = tmp[sy * OUT_W + x];
+                    acc[0] += p[0];
+                    acc[1] += p[1];
+                    acc[2] += p[2];
+                }
+                buf[y * OUT_W + x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(OUT_W * OUT_H * 4);
+    for p in buf {
+        out.push(p[0].round().clamp(0.0, 255.0) as u8);
+        out.push(p[1].round().clamp(0.0, 255.0) as u8);
+        out.push(p[2].round().clamp(0.0, 255.0) as u8);
+        out.push(255);
+    }
+    Some((OUT_W as u32, OUT_H as u32, out))
 }
 
 /// 在两种背景色之间线性插值，用于在开启流体动效时驱动柔和呼吸背景。
@@ -244,5 +379,30 @@ mod tests {
         assert_eq!(background_color(palette, 1500, false), palette.bg_primary);
         let animated = background_color(palette, 1500, true);
         assert_ne!(animated, palette.bg_primary);
+    }
+
+    #[test]
+    fn blurred_backdrop_smooths_edges_and_rejects_invalid_buffers() {
+        assert!(build_blurred_cover_backdrop(0, 4, &[]).is_none());
+        assert!(build_blurred_cover_backdrop(4, 4, &[0u8; 8]).is_none());
+
+        // 左半暖红、右半青绿，模糊后中线附近应产生平滑过渡。
+        let mut src = Vec::with_capacity(16 * 16 * 4);
+        for _y in 0..16 {
+            for x in 0..16 {
+                if x < 8 {
+                    src.extend_from_slice(&[220, 70, 50, 255]);
+                } else {
+                    src.extend_from_slice(&[40, 180, 160, 255]);
+                }
+            }
+        }
+        let (bw, bh, out) = build_blurred_cover_backdrop(16, 16, &src).unwrap();
+        assert_eq!((bw, bh), (64, 64));
+        assert_eq!(out.len(), 64 * 64 * 4);
+        let left_r = out[(32 * 64 + 4) * 4];
+        let mid_r = out[(32 * 64 + 32) * 4];
+        let right_r = out[(32 * 64 + 59) * 4];
+        assert!(left_r > mid_r && mid_r > right_r);
     }
 }

@@ -6,9 +6,9 @@ use crate::{
     icons, lyrics,
     pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
     ui::{
-        LayoutClass, Palette, PillStyle, Strings, ThemeMode, badge, cover_art, icon_btn,
-        icon_button_base, icon_el, label, like_action, motion, pill_btn, seek_bar, sidebar_item,
-        swap_icon, tabular_label, timestamp, volume_bar,
+        LayoutClass, Palette, PillStyle, PlayButtonStyle, Strings, ThemeMode, badge, cover_art,
+        icon_btn, icon_button_base, icon_el, label, label_color, like_action, motion, pill_btn,
+        play_pause_button, seek_bar, sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
     },
 };
 use rune::{
@@ -18,7 +18,7 @@ use rune::{
 
 pub const SIDEBAR_EXPANDED_W: f32 = 228.0;
 pub const SIDEBAR_COLLAPSED_W: f32 = 80.0;
-pub const HEADER_H: f32 = 50.0;
+pub const HEADER_H: f32 = 56.0;
 pub const MOBILE_HEADER_H: f32 = 50.0;
 pub const PLAYER_BAR_H: f32 = 76.0;
 const MOBILE_PLAYER_BAR_H: f32 = 60.0;
@@ -486,7 +486,7 @@ pub fn top_header(
     let can_fwd = !s.pages.forward_stack.is_empty();
     let show_forward = !mobile && avail_w >= 680.0;
     let show_account_name = !mobile && avail_w >= 760.0;
-    let left_inset = if mobile { 12.0 + chrome.leading } else { 18.0 };
+    let left_inset = if mobile { 12.0 + chrome.leading } else { 12.0 };
     let mobile_back_w = if mobile && can_back { 34.0 } else { 0.0 };
     let search_w = if mobile {
         (avail_w - left_inset - 12.0 - mobile_back_w - 82.0).clamp(112.0, 320.0)
@@ -746,7 +746,7 @@ pub fn top_header(
         .w_full()
         .h(if mobile { MOBILE_HEADER_H } else { HEADER_H })
         .pl(left_inset)
-        .pr(chrome.trailing + if mobile { 12.0 } else { 18.0 })
+        .pr(chrome.trailing + 12.0)
         .gap(if mobile { 6.0 } else { 10.0 })
         .items_center()
         .justify_between()
@@ -1094,7 +1094,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     let show_time = bar_w >= 700.0;
     let show_speed = bar_w >= 860.0;
     let show_vol_slider = bar_w >= 920.0;
-    let side_budget = ((bar_w - 220.0) * 0.48).clamp(132.0, 320.0);
+    let side_budget = ((bar_w - 252.0) * 0.48).clamp(132.0, 320.0);
     let left_w = side_budget;
     let mut left = row()
         .key("bar-left")
@@ -1200,20 +1200,15 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         RepeatMode::One => &icons::REPEAT_1,
         RepeatMode::Shuffle => &icons::SHUFFLE,
     };
-    let play_icon = if playing {
-        &icons::PAUSE_FILLED
-    } else {
-        &icons::PLAY_FILLED
-    };
     let center = row()
         .key("bar-center")
-        .gap(10.0)
+        .gap(12.0)
         .items_center()
         .justify_center()
         .child(
             icon_button_base("bar-mode", s.repeat_mode.label(strings.zh))
-                .size(32.0, 32.0)
-                .radius(16.0)
+                .size(36.0, 36.0)
+                .radius(18.0)
                 .center()
                 .hover_fill(palette.hover_bg())
                 .press_scale(0.90)
@@ -1221,7 +1216,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 .child(swap_icon(
                     format!("bar-mode-{:?}", s.repeat_mode),
                     mode_icon,
-                    15.0,
+                    16.5,
                     if s.repeat_mode == RepeatMode::List {
                         palette.muted
                     } else {
@@ -1240,8 +1235,8 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 "bar-prev",
                 &icons::SKIP_BACK,
                 strings.tr("上一曲", "Previous track"),
-                34.0,
-                17.0,
+                38.0,
+                19.5,
                 palette.text,
                 palette.hover_bg(),
             )
@@ -1251,44 +1246,34 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 }
             }),
         )
-        .child(
-            icon_button_base("play", if playing { strings.pause } else { strings.play })
-                .size(40.0, 40.0)
-                .radius(20.0)
-                .center()
-                .fill(Color::srgb(palette.accent))
-                .hover_scale(1.05)
-                .press_scale(0.92)
-                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                .shadow(
+        .child(play_pause_button(
+            "play",
+            if playing { strings.pause } else { strings.play },
+            PlayButtonStyle {
+                size: 46.0,
+                icon_size: 20.0,
+                bg: palette.accent,
+                fg: palette.accent_ink,
+                shadow: (
                     2.0,
-                    8.0,
+                    10.0,
                     Color::srgba_u8(0, 0, 0, if palette.is_dark { 64 } else { 24 }),
-                )
-                .child(swap_icon(
-                    if playing {
-                        "bar-ic-pause"
-                    } else {
-                        "bar-ic-play"
-                    },
-                    play_icon,
-                    17.0,
-                    palette.accent_ink,
-                    false,
-                ))
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.press();
-                    }
-                }),
-        )
+                ),
+            },
+            s.play_morph,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.press();
+                }
+            },
+        ))
         .child(
             icon_btn(
                 "bar-next",
                 &icons::SKIP_FORWARD,
                 strings.tr("下一曲", "Next track"),
-                34.0,
-                17.0,
+                38.0,
+                19.5,
                 palette.text,
                 palette.hover_bg(),
             )
@@ -1303,8 +1288,8 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 "bar-eq",
                 &icons::SLIDERS,
                 strings.tr("均衡器", "Equalizer"),
-                32.0,
-                15.0,
+                36.0,
+                16.5,
                 if s.eq_enabled {
                     palette.accent_fg
                 } else {
@@ -1836,6 +1821,65 @@ fn comments_panel(
         )
 }
 
+fn full_player_backdrop(
+    s: &Session,
+    w: f32,
+    h: f32,
+    bg_base: u32,
+    bg_glow: u32,
+    playing: bool,
+    portrait: bool,
+) -> El {
+    let mut layer = el()
+        .key("full-backdrop")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .clip_rounded(0.0);
+    if let Some(backdrop) = &s.cover_backdrop {
+        let zoom = if playing && s.motion_enabled {
+            1.18
+        } else {
+            1.12
+        };
+        let glow_center = if portrait { [0.5, 0.30] } else { [0.28, 0.38] };
+        layer = layer
+            .child(
+                el().key("full-backdrop-img")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .scale(zoom)
+                    .scale_motion(Curve::tween(0.9, Easing::EASE_OUT))
+                    .pixels_fit(backdrop.pixels(), rune::SurfaceFit::Fill),
+            )
+            .child(
+                el().absolute(0.0, 0.0)
+                    .size(w, h)
+                    .fill(Color::srgba_u8(8, 10, 14, 92))
+                    .radial_gradient(
+                        glow_center,
+                        w.max(h) * 0.78,
+                        [
+                            (0.0, Color::srgba_u8(8, 10, 14, 18)),
+                            (0.58, Color::srgba_u8(8, 10, 14, 86)),
+                            (1.0, Color::srgba_u8(6, 7, 11, 152)),
+                        ],
+                    ),
+            );
+    } else {
+        let center = if portrait { [0.5, 0.28] } else { [0.28, 0.36] };
+        layer = layer.fill(Color::srgb(bg_base)).radial_gradient(
+            center,
+            w.max(300.0) * if portrait { 1.0 } else { 0.68 },
+            [
+                (0.0, Color::srgb(bg_glow)),
+                (0.55, alpha(bg_base, 0.35)),
+                (1.0, alpha(0x09090d, 0.90)),
+            ],
+        );
+    }
+    layer
+}
+
 /// 沉浸式全屏播放页（宽屏双栏 / 移动端与窄屏竖版单栏封面↔歌词切换）。
 pub fn full_player(
     s: &Session,
@@ -1995,7 +2039,7 @@ pub fn full_player(
                     0.0,
                 ))
         } else if s.full_mobile_lyrics {
-            full_lyrics_panel(s, strings, cover_fg, usable_w - 32.0, body_h)
+            full_lyrics_panel(s, strings, usable_w - 32.0, body_h)
         } else {
             col()
                 .w_full()
@@ -2109,39 +2153,23 @@ pub fn full_player(
                             }
                         }),
                     )
-                    .child(
-                        icon_button_base(
-                            "play",
-                            if playing { strings.pause } else { strings.play },
-                        )
-                        .size(58.0, 58.0)
-                        .radius(29.0)
-                        .center()
-                        .fill(Color::srgb(0xffffff))
-                        .press_scale(0.92)
-                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                        .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
-                        .child(swap_icon(
-                            if playing {
-                                "full-mob-pause"
-                            } else {
-                                "full-mob-play"
-                            },
-                            if playing {
-                                &icons::PAUSE_FILLED
-                            } else {
-                                &icons::PLAY_FILLED
-                            },
-                            24.0,
-                            0x121216,
-                            false,
-                        ))
-                        .on_press(|state: &mut State| {
+                    .child(play_pause_button(
+                        "play",
+                        if playing { strings.pause } else { strings.play },
+                        PlayButtonStyle {
+                            size: 58.0,
+                            icon_size: 24.0,
+                            bg: 0xffffff,
+                            fg: 0x121216,
+                            shadow: (6.0, 20.0, Color::srgba_u8(0, 0, 0, 88)),
+                        },
+                        s.play_morph,
+                        |state: &mut State| {
                             if let Some(s) = state {
                                 s.press();
                             }
-                        }),
-                    )
+                        },
+                    ))
                     .child(
                         icon_btn(
                             "full-next",
@@ -2188,43 +2216,45 @@ pub fn full_player(
             .pb(safe_bottom)
             .pl(safe_left)
             .fill(Color::srgb(bg_base))
-            .radial_gradient(
-                [0.5, 0.28],
-                usable_w.max(300.0),
-                [
-                    (0.0, Color::srgb(bg_glow)),
-                    (0.55, alpha(bg_base, 0.38)),
-                    (1.0, alpha(0x09090d, 0.94)),
-                ],
-            )
+            .child(full_player_backdrop(
+                s, w, h, bg_base, bg_glow, playing, true,
+            ))
             .child(mob_top)
             .child(el().grow(1.0).min_h(0.0).w_full().center().child(mob_body))
             .child(mob_controls);
     }
 
     // 画布本身也需要明确宽度，否则按默认尺寸绘制，只占左下角。
+    // 压低振幅、线宽和不透明度，并对两侧和播放键下方做渐隐，退为柔和氛围衬底。
     let elapsed_s = s.elapsed_ms as f32 / 1000.0;
     let spectrum = rune::canvas_with(move |size, _| {
         let mut shape = Shape::new();
-        let bars = (size[0] / 7.0).round().clamp(64.0, 320.0) as usize;
+        let bars = (size[0] / 6.0).round().clamp(48.0, 320.0) as usize;
         let step = size[0] / bars as f32;
         for i in 0..bars {
             let x = (i as f32 + 0.5) * step;
-            let dist = (2.0 * x / size[0] - 1.0).abs();
-            let a = (elapsed_s * 3.8 + x * 0.042).sin();
-            let b = (elapsed_s * 6.3 - x * 0.097).cos();
-            let bh = 3.0 + (0.54 + a * 0.29 + b * 0.17) * (13.0 + 20.0 * dist);
+            let norm = (x / size[0]).clamp(0.0, 1.0);
+            let edge_fade = (norm / 0.14).min((1.0 - norm) / 0.14).clamp(0.0, 1.0);
+            let dist = (2.0 * norm - 1.0).abs();
+            let center_dip = 0.24 + 0.76 * dist;
+            let alpha_u8 = (22.0 * edge_fade * center_dip).round().clamp(0.0, 22.0) as u8;
+            if alpha_u8 == 0 {
+                continue;
+            }
+            let a = (elapsed_s * 3.2 + x * 0.040).sin();
+            let b = (elapsed_s * 5.4 - x * 0.091).cos();
+            let bh = 2.0 + (0.50 + a * 0.28 + b * 0.22) * (6.0 + 11.0 * dist);
             shape = shape.rounded_rect(
-                [x - 1.5, size[1] - bh, 3.0, bh],
-                1.5,
-                Color::srgba_u8(255, 255, 255, 46),
+                [x - 1.0, size[1] - bh, 2.0, bh],
+                1.0,
+                Color::srgba_u8(255, 255, 255, alpha_u8),
             );
         }
         shape
     })
     .key("full-spectrum")
-    .absolute(0.0, h - 52.0)
-    .size(w, 52.0)
+    .absolute(0.0, h - 34.0)
+    .size(w, 34.0)
     .opacity(if playing && s.motion_enabled {
         1.0
     } else {
@@ -2423,7 +2453,7 @@ pub fn full_player(
                 0.0,
             ))
     } else {
-        full_lyrics_panel(s, strings, cover_fg, right_w, (h - 220.0).max(220.0))
+        full_lyrics_panel(s, strings, right_w, (h - 220.0).max(220.0))
     };
 
     // 底部控制条
@@ -2511,40 +2541,23 @@ pub fn full_player(
                                 }
                             }),
                         )
-                        .child(
-                            icon_button_base(
-                                "play",
-                                if playing { strings.pause } else { strings.play },
-                            )
-                            .size(54.0, 54.0)
-                            .radius(27.0)
-                            .center()
-                            .fill(Color::srgb(0xffffff))
-                            .hover_scale(1.05)
-                            .press_scale(0.92)
-                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                            .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
-                            .child(swap_icon(
-                                if playing {
-                                    "full-ic-pause"
-                                } else {
-                                    "full-ic-play"
-                                },
-                                if playing {
-                                    &icons::PAUSE_FILLED
-                                } else {
-                                    &icons::PLAY_FILLED
-                                },
-                                22.0,
-                                0x121216,
-                                false,
-                            ))
-                            .on_press(|state: &mut State| {
+                        .child(play_pause_button(
+                            "play",
+                            if playing { strings.pause } else { strings.play },
+                            PlayButtonStyle {
+                                size: 54.0,
+                                icon_size: 22.0,
+                                bg: 0xffffff,
+                                fg: 0x121216,
+                                shadow: (6.0, 20.0, Color::srgba_u8(0, 0, 0, 88)),
+                            },
+                            s.play_morph,
+                            |state: &mut State| {
                                 if let Some(s) = state {
                                     s.press();
                                 }
-                            }),
-                        )
+                            },
+                        ))
                         .child(
                             icon_btn(
                                 "full-next",
@@ -2585,19 +2598,13 @@ pub fn full_player(
         .w(w)
         .h(h)
         .fill(Color::srgb(bg_base))
-        .radial_gradient(
-            [0.28, 0.36],
-            (w * 0.65).max(300.0),
-            [
-                (0.0, Color::srgb(bg_glow)),
-                (0.55, alpha(bg_base, 0.35)),
-                (1.0, alpha(0x09090d, 0.92)),
-            ],
-        )
         .pt(safe_top)
         .pr(safe_right)
         .pb(safe_bottom)
         .pl(safe_left)
+        .child(full_player_backdrop(
+            s, w, h, bg_base, bg_glow, playing, false,
+        ))
         .child(spectrum)
         .child(top_bar)
         .child(
@@ -2615,7 +2622,7 @@ pub fn full_player(
         .child(bottom_bar)
 }
 
-fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, height: f32) -> El {
+fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) -> El {
     let actions = row()
         .gap(6.0)
         .items_center()
@@ -2683,36 +2690,55 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
     }
 
     // 每行以同一字号排版，缩放以左侧为原点，切行时不会重新断行。
+    // 对齐老版 SPlayer：同色系纯白已唱 + 半透明白未唱，避免无关主色硬切。
     let cur = s.line.unwrap_or(0);
-    let font = (width * 0.055).clamp(21.0, 28.0);
+    let font = (width * 0.062).clamp(24.0, 32.0);
     let viewport = (height - 38.0).max(1.0);
     let translated = s.show_translation && s.lines.iter().any(|l| !l.translated_lyric.is_empty());
-    let step = font * 2.8 + if translated { 22.0 } else { 0.0 };
-    let center = (viewport - step) * 0.5;
-    let radius = (viewport * 0.5 / step).ceil() as usize;
+    let step = font * 2.55 + if translated { 24.0 } else { 0.0 };
+    let center = ((viewport - step) * 0.38).max(0.0);
+    let radius = (viewport / step).ceil() as usize;
     let mut stack = el()
         .key("lyrics-viewport")
         .size(width, viewport)
         .clip_rounded(0.0)
-        .mask_fade_y(0.15, 0.15);
+        .mask_fade_y(0.16, 0.18);
     let slide = Curve::tween(0.46, Easing::cubic(0.24, 0.08, 0.16, 1.0));
+    const UNHEARD_A: u8 = 88;
     for idx in cur.saturating_sub(radius)..(cur + radius + 1).min(s.lines.len()) {
         let line = &s.lines[idx];
         let text = line.text();
         let dist = idx.abs_diff(cur);
-        let mut main = label(&text, font, 600.0, 0xfafafa).w_full().max_lines(2);
-        if s.line == Some(idx) && s.lyric_progress > 0.0 {
-            // 按 UTF-8 字符边界着色，避免固定字宽的遮罩在英文和换行处错位。
+        let word_sweep = s.line == Some(idx) && s.lyric_progress > 0.0;
+        let mut main = if word_sweep {
+            label_color(&text, font, 700.0, Color::srgba_u8(255, 255, 255, UNHEARD_A))
+                .w_full()
+                .max_lines(2)
+        } else {
+            label(&text, font, 700.0, 0xffffff).w_full().max_lines(2)
+        };
+        if word_sweep {
+            // 按 UTF-8 字符边界做柔边亮度扫光：已唱纯白，当前字与下一字平滑衰减至半透明白。
             let mut chars = text.char_indices().skip(s.lyric_progress as usize);
             let end = chars.next().map_or(text.len(), |(i, _)| i);
-            let mut spans = Vec::with_capacity(2);
+            let frac = s.lyric_progress.fract();
+            let mut spans = Vec::with_capacity(3);
             if end > 0 {
-                spans.push(rune::Span::new(0, end).color(Color::srgb(cover_fg)));
+                spans.push(rune::Span::new(0, end).color(Color::srgba_u8(255, 255, 255, 255)));
             }
             if end < text.len() {
                 let next = chars.next().map_or(text.len(), |(i, _)| i);
-                let tint = crate::color::lerp_rgb(0xfafafa, cover_fg, s.lyric_progress.fract());
-                spans.push(rune::Span::new(end, next).color(Color::srgb(tint)));
+                let cur_a = (UNHEARD_A as f32 + (255.0 - UNHEARD_A as f32) * frac).round() as u8;
+                spans.push(rune::Span::new(end, next).color(Color::srgba_u8(255, 255, 255, cur_a)));
+                if next < text.len() && frac > 0.35 {
+                    let after = chars.next().map_or(text.len(), |(i, _)| i);
+                    let lead = ((frac - 0.35) / 0.65).clamp(0.0, 1.0) * 0.45;
+                    let next_a =
+                        (UNHEARD_A as f32 + (255.0 - UNHEARD_A as f32) * lead).round() as u8;
+                    spans.push(
+                        rune::Span::new(next, after).color(Color::srgba_u8(255, 255, 255, next_a)),
+                    );
+                }
             }
             main = main.spans(spans);
         }
@@ -2723,17 +2749,17 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             .offset(0.0, (idx as f32 - cur as f32) * step)
             .offset_motion(slide)
             .justify_center()
-            .gap(4.0)
+            .gap(5.0)
             .origin(0.0, 0.5)
-            .scale(if dist == 0 { 1.0 } else { 0.86 })
+            .scale(if dist == 0 { 1.0 } else { 0.88 })
             .scale_motion(slide)
             .opacity(match dist {
                 0 => 1.0,
-                1 => 0.72,
-                2 => 0.52,
-                _ => 0.32,
+                1 => 0.34,
+                2 => 0.22,
+                _ => 0.14,
             })
-            .opacity_motion(Curve::tween(0.30, Easing::EASE_OUT))
+            .opacity_motion(Curve::tween(0.32, Easing::EASE_OUT))
             .transition(Transition::opacity())
             .transition_motion(
                 Curve::tween(0.24, Easing::EASE_OUT),
@@ -2742,9 +2768,14 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             .child(main);
         if translated && !line.translated_lyric.is_empty() {
             block = block.child(
-                label(&line.translated_lyric, 15.0, 400.0, 0xd4d4dc)
-                    .w_full()
-                    .max_lines(1),
+                label_color(
+                    &line.translated_lyric,
+                    15.0,
+                    400.0,
+                    Color::srgba_u8(255, 255, 255, 148),
+                )
+                .w_full()
+                .max_lines(1),
             );
         }
         stack = stack.child(block);

@@ -133,6 +133,10 @@ pub struct Session {
     qr_id: u64,
     qr: Option<QrState>,
     pub cover_palette: CoverPalette,
+    cover_palette_key: Option<String>,
+    cover_backdrop_key: Option<String>,
+    pub cover_backdrop: Option<Image>,
+    pub play_morph: ui::PlayButtonAnim,
     pub pages: PageState,
     pub hub: DesktopHub,
     pub account: Option<AccountHandle>,
@@ -322,6 +326,10 @@ impl Session {
             qr_id: 0,
             qr: None,
             cover_palette,
+            cover_palette_key: None,
+            cover_backdrop_key: None,
+            cover_backdrop: None,
+            play_morph: ui::PlayButtonAnim::new(false),
             pages,
             hub,
             account: None,
@@ -1010,9 +1018,65 @@ impl Session {
         self.progress.set(0.0);
     }
 
+    fn clear_cover_visuals(&mut self) {
+        self.cover_palette_key = None;
+        self.cover_backdrop_key = None;
+        self.cover_backdrop = None;
+    }
+
+    /// 封面像素就绪后仅执行一次主色提取与低分辨率模糊底图生成，避免每帧处理图像。
+    fn sync_cover_visuals(&mut self) -> bool {
+        let key = match &self.active_online_track {
+            Some(track) => track
+                .cover_url
+                .as_deref()
+                .filter(|u| !u.trim().is_empty())
+                .map(|u| format!("url:{u}")),
+            None => self
+                .cover
+                .is_some()
+                .then(|| format!("local:{}", self.path.display())),
+        };
+        let Some(key) = key else {
+            let had = self.cover_palette_key.is_some() || self.cover_backdrop.is_some();
+            self.clear_cover_visuals();
+            return had;
+        };
+        let need_palette = self.cover_palette_key.as_deref() != Some(key.as_str());
+        let need_backdrop =
+            self.fullscreen && self.cover_backdrop_key.as_deref() != Some(key.as_str());
+        if !need_palette && !need_backdrop {
+            return false;
+        }
+        let Some(img) = self.current_cover() else {
+            return false;
+        };
+        if img.error().is_some() || img.pixels().size() == (0, 0) {
+            return false;
+        }
+        let Some((iw, ih, rgba)) = img.pixels().to_rgba() else {
+            return false;
+        };
+        let mut updated = false;
+        if need_palette {
+            self.cover_palette = color::extract_palette_rgba(&rgba);
+            self.cover_palette_key = Some(key.clone());
+            updated = true;
+        }
+        if need_backdrop
+            && let Some((bw, bh, blurred)) = color::build_blurred_cover_backdrop(iw, ih, &rgba)
+        {
+            self.cover_backdrop = Some(self.img_cache.rgba(bw, bh, blurred));
+            self.cover_backdrop_key = Some(key);
+            updated = true;
+        }
+        updated
+    }
+
     fn reload_local_media(&mut self) {
         let (audio, cover, lines) = Self::local_media(&self.path, &self.wake, &self.img_cache);
         self.cover = cover;
+        self.clear_cover_visuals();
         self.replace_audio(audio, lines);
     }
 
@@ -1071,11 +1135,8 @@ impl Session {
             self.pages.history_total = self.pages.history_total.max(self.pages.history.len());
         }
         if online {
-            self.cover_palette = CoverPalette {
-                accent: item.accent,
-                bg_primary: color::lerp_rgb(item.accent, 0x0a0a0e, 0.84),
-                bg_secondary: color::lerp_rgb(item.accent, 0x101018, 0.72),
-            };
+            self.clear_cover_visuals();
+            self.cover_palette = CoverPalette::default();
             self.active_online_track = Some(item);
             self.request_online_audio();
             self.load_comments();
@@ -1094,6 +1155,7 @@ impl Session {
                 self.pending_cache = Some(target_path.clone());
             }
             self.cover_palette = palette_for_path(target_path);
+            self.clear_cover_visuals();
             self.path.clone_from(target_path);
             self.reload_local_media();
             self.audio.toggle();
@@ -1202,7 +1264,9 @@ impl Session {
     }
 
     fn preset_color(&self, preset: AccentPreset, dark: bool) -> u32 {
-        let source = if let Some(track) = &self.active_online_track {
+        let source = if self.cover_palette_key.is_some() {
+            Some(self.cover_palette.accent)
+        } else if let Some(track) = &self.active_online_track {
             track.cover_url.as_ref().map(|_| track.accent)
         } else {
             self.cover
@@ -1280,11 +1344,22 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
-    let animate = s.fullscreen && s.motion_enabled && s.audio.state == PlayerState::Playing;
+    let playing = s.audio.state == PlayerState::Playing;
+    let buffering = s.pending_online_play_id.is_some()
+        || (s.active_online_track.is_some()
+            && s.online_source.is_some()
+            && s.audio.state == PlayerState::Loading);
+    let morph_changed = s.play_morph.step(playing, buffering, now, s.motion_enabled);
+    let cover_changed = s.sync_cover_visuals();
+    let animate = s.fullscreen && s.motion_enabled && playing;
     if animate {
         s.elapsed_ms = now;
     }
-    if animate || (s.audio.ticking() && s.preview.is_none()) {
+    if animate
+        || (s.audio.ticking() && s.preview.is_none())
+        || s.play_morph.is_animating()
+        || (buffering && s.motion_enabled)
+    {
         tx.wake_after(Duration::ZERO);
     }
     let ms = s.preview.unwrap_or_else(|| s.audio.position(now));
@@ -1298,6 +1373,8 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         || moved
         || restored
         || animate
+        || morph_changed
+        || cover_changed
 }
 
 /// 移动端 / 窄视口完整响应式壳（避让 macOS 红绿灯顶栏 + 悬浮 Mini 播放条 + 底部四栏 Tab 导航 + 「更多」侧滑抽屉）。

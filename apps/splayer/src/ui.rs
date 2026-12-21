@@ -2,9 +2,285 @@
 
 use crate::color::{AccentPreset, alpha, button_ink, lerp_rgb, readable_accent};
 use rune::{
-    Beat, Color, Curve, Easing, El, Icon, Live, Phase, Sequence, TextStyle, Transition, col, el,
-    icon, row, text,
+    Beat, Color, Curve, Easing, El, Icon, LineCap, Live, Path, Phase, Sequence, Shape, TextStyle,
+    Transition, col, el, icon, row, text,
 };
+
+/// 临界阻尼形变弹簧（对齐 Rclash / MarkUI 参数），连击打断时保留速度。
+#[derive(Debug, Clone, Copy)]
+pub struct Morph {
+    last_ms: Option<u64>,
+    position: f32,
+    velocity: f32,
+    target: f32,
+}
+
+impl Default for Morph {
+    fn default() -> Self {
+        Self::settled(false)
+    }
+}
+
+impl Morph {
+    const STIFFNESS: f32 = 144.0;
+    const DAMPING: f32 = 24.0;
+    const EPSILON: f32 = 0.002;
+
+    pub fn settled(active: bool) -> Self {
+        let p = f32::from(active);
+        Self {
+            last_ms: None,
+            position: p,
+            velocity: 0.0,
+            target: p,
+        }
+    }
+
+    pub fn value(&self) -> f32 {
+        self.position.clamp(0.0, 1.0)
+    }
+
+    pub fn is_animating(&self) -> bool {
+        (self.position - self.target).abs() > Self::EPSILON || self.velocity.abs() > Self::EPSILON
+    }
+
+    pub fn step(&mut self, active: bool, now_ms: u64, animate: bool) -> bool {
+        let target = f32::from(active);
+        let prev = self.position;
+        let was_running = self.is_animating();
+        if !animate {
+            self.last_ms = Some(now_ms);
+            self.position = target;
+            self.velocity = 0.0;
+            self.target = target;
+            return (prev - target).abs() > f32::EPSILON || was_running;
+        }
+        if let Some(last) = self.last_ms.replace(now_ms) {
+            let elapsed = now_ms.saturating_sub(last) as f32 / 1000.0;
+            // 单帧步长上限防丢帧跳变；长时间遮挡后直接收尾到目标态。
+            if elapsed >= 0.75 {
+                self.position = target;
+                self.velocity = 0.0;
+            } else if elapsed > 0.0 {
+                let dt = elapsed.min(1.0 / 30.0);
+                // 子步积分保持临界阻尼稳定性。
+                let sub = 2;
+                let h = dt / sub as f32;
+                for _ in 0..sub {
+                    let accel = Self::STIFFNESS * (target - self.position) - Self::DAMPING * self.velocity;
+                    self.velocity += accel * h;
+                    self.position += self.velocity * h;
+                }
+            }
+        } else {
+            self.position = target;
+            self.velocity = 0.0;
+        }
+        self.target = target;
+        if !self.is_animating() {
+            self.position = target;
+            self.velocity = 0.0;
+        }
+        (self.position - prev).abs() > 0.0005 || was_running != self.is_animating()
+    }
+}
+
+/// 播放/暂停按钮双轨弹簧动效：底盘先动，图标滞后跟随，其间显示缓冲外弧。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayButtonAnim {
+    plate: Morph,
+    glyph: Morph,
+    arc_angle: f32,
+    arc_last_ms: Option<u64>,
+}
+
+impl PlayButtonAnim {
+    pub fn new(playing: bool) -> Self {
+        Self {
+            plate: Morph::settled(playing),
+            glyph: Morph::settled(playing),
+            arc_angle: 0.0,
+            arc_last_ms: None,
+        }
+    }
+
+    pub fn roundness(&self) -> f32 {
+        self.plate.value()
+    }
+
+    pub fn pause(&self) -> f32 {
+        self.glyph.value()
+    }
+
+    pub fn arc_angle(&self) -> f32 {
+        self.arc_angle
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.plate.is_animating() || self.glyph.is_animating()
+    }
+
+    pub fn loading(&self) -> f32 {
+        (self.plate.value() - self.glyph.value()).max(0.0)
+    }
+
+    pub fn step(&mut self, playing: bool, buffering: bool, now_ms: u64, animate: bool) -> bool {
+        let p_changed = self.plate.step(playing || buffering, now_ms, animate);
+        let g_changed = self.glyph.step(playing, now_ms, animate);
+        let loading = self.loading();
+        let mut arc_changed = false;
+        if loading > 0.01 && animate {
+            if let Some(last) = self.arc_last_ms.replace(now_ms) {
+                let dt = (now_ms.saturating_sub(last) as f32 / 1000.0).min(0.1);
+                if dt > 0.0 {
+                    // 对齐 MarkUI 1050ms 一圈的缓冲弧旋转速度。
+                    self.arc_angle =
+                        (self.arc_angle + dt * std::f32::consts::TAU / 1.05).rem_euclid(std::f32::consts::TAU);
+                    arc_changed = true;
+                }
+            } else {
+                arc_changed = true;
+            }
+        } else {
+            self.arc_last_ms = None;
+        }
+        p_changed || g_changed || arc_changed
+    }
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub struct PlayButtonStyle {
+    pub size: f32,
+    pub icon_size: f32,
+    pub bg: u32,
+    pub fg: u32,
+    pub shadow: (f32, f32, Color),
+}
+
+/// 绘制 Rclash/MarkUI 风格播放/暂停按钮：底盘圆角方↔圆旋转形变 + 三角↔双杠变形 + 缓冲外弧。
+pub fn play_pause_button<S: 'static>(
+    key: &'static str,
+    label_text: &'static str,
+    style: PlayButtonStyle,
+    anim: PlayButtonAnim,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let PlayButtonStyle {
+        size,
+        icon_size,
+        bg: bg_color,
+        fg: fg_color,
+        shadow,
+    } = style;
+    let roundness = anim.roundness();
+    let pause = anim.pause();
+    let loading = anim.loading();
+    let arc_angle = anim.arc_angle();
+    let square_r = size * 0.30;
+    let glyph_t = smoothstep(0.10, 0.90, pause);
+    let bg = Color::srgb(bg_color);
+    let fg = Color::srgb(fg_color);
+
+    let shape_canvas = rune::canvas_with(move |dims, _| {
+        let w = dims[0];
+        let h = dims[1];
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+        let half = size * 0.5;
+        let r = square_r + (half - square_r) * roundness;
+        let edge = half - r;
+        let tan = edge + 0.552_284_8 * r;
+        let turn = roundness * roundness * (2.0 - roundness) * std::f32::consts::FRAC_PI_2;
+        let ang = roundness * std::f32::consts::PI;
+        let pulse = 1.0 - 0.095 * ang.sin() - 0.022 * (2.0 * ang).sin();
+        let (sin_t, cos_t) = turn.sin_cos();
+        let xf = |x: f32, y: f32| -> [f32; 2] {
+            let sx = x * pulse;
+            let sy = y * pulse;
+            [cx + sx * cos_t - sy * sin_t, cy + sx * sin_t + sy * cos_t]
+        };
+
+        let mut plate = Path::new().move_to(xf(-edge, -half));
+        for (rx, ry) in [(1.0_f32, 0.0_f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+            let rot = |a: f32, b: f32| xf(a * rx - b * ry, a * ry + b * rx);
+            plate = plate
+                .line_to(rot(edge, -half))
+                .cubic_to(rot(tan, -half), rot(half, -tan), rot(half, -edge));
+        }
+        plate = plate.close();
+
+        // 播放三角形沿中线拆成对称左右两半，平滑开合为暂停双杠。
+        let unit = icon_size / 28.0;
+        let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
+        let p = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
+        let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
+        let join = 3.5 + (14.0 - 9.4) * (12.0 - 3.5) / (24.5 - 9.4);
+        let left = [
+            p(6.0, 5.4, 4.0, 5.0),
+            p(6.0, 1.6, 4.0, 3.0),
+            p(9.4, 3.5, 6.0, 3.0),
+            p(14.0, join, 9.0, 3.0),
+            p(14.0, join, 11.0, 3.0),
+            p(14.0, join, 11.0, 5.0),
+        ];
+        let right = [
+            p(14.0, join, 17.0, 5.0),
+            p(14.0, join, 17.0, 3.0),
+            p(14.0, join, 19.0, 3.0),
+            p(24.5, 12.0, 22.0, 3.0),
+            p(26.0, 13.0, 24.0, 3.0),
+            p(26.0, 14.0, 24.0, 5.0),
+        ];
+        let mut glyph = Path::new();
+        for [a, ab, b, c, cd, d] in [left, right] {
+            glyph = glyph
+                .move_to(a)
+                .quad_to(ab, b)
+                .line_to(c)
+                .quad_to(cd, d)
+                .line_to(mirror(d))
+                .quad_to(mirror(cd), mirror(c))
+                .line_to(mirror(b))
+                .quad_to(mirror(ab), mirror(a))
+                .close();
+        }
+
+        let mut shape = Shape::new().fill_path(&plate, bg).fill_path(&glyph, fg);
+        if loading > 0.01 {
+            let arc_r = size * (22.0 / 64.0);
+            let arc = Path::arc(
+                [cx, cy],
+                arc_r,
+                arc_angle,
+                arc_angle + std::f32::consts::PI * 1.5,
+            );
+            shape = shape.stroke_path(
+                &arc,
+                (size / 26.0).max(1.8),
+                LineCap::Round,
+                alpha(fg_color, loading),
+            );
+        }
+        shape
+    })
+    .size(size, size);
+
+    let radius = square_r + (size * 0.5 - square_r) * roundness;
+    icon_button_base(key, label_text)
+        .size(size, size)
+        .radius(radius)
+        .center()
+        .hover_scale(1.04)
+        .press_scale(0.93)
+        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+        .shadow(shadow.0, shadow.1, shadow.2)
+        .child(shape_canvas)
+        .on_press(on_press)
+}
 
 /// 统一动效弹簧令牌（对齐 Rune motion tokens，避免零散手写参数）。
 pub mod motion {
@@ -691,7 +967,7 @@ pub fn badge(text_val: &str, bg: Color, fg: u32, border: Option<Color>) -> El {
     b
 }
 
-/// 分组之间距离较远，选中底色只在原位淡入淡出。
+/// 侧边栏菜单项：使用共享元素滑动底色胶囊代替单侧竖条，切换页面时自然平滑过渡。
 pub fn sidebar_item(
     key: impl Into<String>,
     ic: &'static Icon,
@@ -707,9 +983,8 @@ pub fn sidebar_item(
         palette.muted
     };
     let text_fg = if active { palette.text } else { palette.muted };
-    let key = key.into();
     let mut item = row()
-        .key(key.clone())
+        .key(key.into())
         .role("tab")
         .label(title.to_owned())
         .focusable(true)
@@ -721,22 +996,27 @@ pub fn sidebar_item(
         .continuous_corners()
         .items_center()
         .justify_between()
+        .press_scale(0.98)
+        .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
         .hover_fill(if active {
             Color::TRANSPARENT
         } else {
             palette.hover_bg()
-        })
-        .child(
-            el().key(format!("{key}-active-bg"))
+        });
+    if active {
+        item = item.child(
+            el().key("sidebar-active-bg")
+                .matched("sidebar-active-pill")
+                .matched_in_place()
+                .matched_motion(motion::SNAP)
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .radius(8.0)
                 .continuous_corners()
-                .fill(palette.active_row_bg())
-                .opacity(if active { 1.0 } else { 0.0 })
-                .opacity_motion(Curve::tween(0.16, Easing::ENTER)),
+                .fill(palette.active_row_bg()),
         );
+    }
     if collapsed {
         item.justify_center().child(icon_el(ic, 17.0, fg))
     } else {
@@ -1452,4 +1732,38 @@ pub fn modal_card<S: 'static>(
         palette,
         move |s: &mut S| close(s),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_button_anim_morphs_shows_buffering_arc_and_snaps_when_reduced() {
+        let mut anim = PlayButtonAnim::new(false);
+        assert_eq!(anim.roundness(), 0.0);
+        assert_eq!(anim.pause(), 0.0);
+        assert_eq!(anim.loading(), 0.0);
+
+        // 开始缓冲：底盘先转向圆，图标保持播放态，外弧渐现。
+        anim.step(false, true, 0, true);
+        anim.step(false, true, 160, true);
+        assert!(anim.roundness() > anim.pause());
+        assert!(anim.loading() > 0.05);
+        assert!(anim.arc_angle() > 0.0);
+
+        // 播放就绪后连跑直到稳态。
+        for t in (180..=2000).step_by(20) {
+            anim.step(true, false, t, true);
+        }
+        assert!((anim.roundness() - 1.0).abs() < 0.01);
+        assert!((anim.pause() - 1.0).abs() < 0.01);
+        assert!(anim.loading() < 0.01);
+
+        // 关闭动效时立即落位。
+        anim.step(false, false, 2020, false);
+        assert_eq!(anim.roundness(), 0.0);
+        assert_eq!(anim.pause(), 0.0);
+        assert!(!anim.is_animating());
+    }
 }
