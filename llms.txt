@@ -6,13 +6,13 @@ Rplayer evolved from SPlayer-Tauri (UI inspired by SPlayer-Next / @imsyy) into a
 
 ## Key Links
 
-- [Official Website (English)](https://2716190547.github.io/Rplayer/)
 - [Official Website (简体中文)](https://2716190547.github.io/Rplayer/zh-cn/)
-- [Downloads](https://2716190547.github.io/Rplayer/download/)
+- [Official Website (English)](https://2716190547.github.io/Rplayer/)
+- [Downloads](https://2716190547.github.io/Rplayer/zh-cn/download/)
 - [GitHub Repository](https://github.com/2716190547/Rplayer)
 - [GitHub Releases](https://github.com/2716190547/Rplayer/releases)
-- [English README](https://github.com/2716190547/Rplayer/blob/main/README.md)
-- [Chinese README](https://github.com/2716190547/Rplayer/blob/main/README.zh-CN.md)
+- [简体中文 README (Default)](https://github.com/2716190547/Rplayer/blob/main/README.md)
+- [English README](https://github.com/2716190547/Rplayer/blob/main/README.en.md)
 - [v0.2.0 Release Notes](https://github.com/2716190547/Rplayer/blob/main/docs/releases/v0.2.0.md)
 - [Full AI Context (llms-full.txt)](https://2716190547.github.io/Rplayer/llms-full.txt)
 

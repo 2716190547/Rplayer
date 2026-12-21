@@ -7,137 +7,137 @@
 
 # Rplayer
 
-**Fast, native cross-platform music player built with Rust & Rune — targeting macOS, Windows, Linux, iOS, Android, and WebAssembly.**
+**基于 Rust + Rune 构建的原生跨平台音乐播放器，面向 macOS、Windows、Linux、iOS、Android 与 WebAssembly。**
 
 [![Release](https://img.shields.io/github/v/release/2716190547/Rplayer?include_prereleases&label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rplayer/releases)
 [![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](Cargo.toml)
 [![UI](https://img.shields.io/badge/UI-Rune%20GPU%20Native-3D6599?style=flat-square)](https://github.com/anomalyco/rune)
-[![Platforms](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-485260?style=flat-square)](#download-and-install)
+[![Platforms](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-485260?style=flat-square)](#下载与安装)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-537566?style=flat-square)](LICENSE)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Official Website](https://2716190547.github.io/Rplayer/) · [Download](https://github.com/2716190547/Rplayer/releases) · [llms.txt](https://2716190547.github.io/Rplayer/llms.txt) · [GitHub Repo](https://github.com/2716190547/Rplayer)
+**简体中文** · [English](README.en.md) · [官方网站](https://2716190547.github.io/Rplayer/zh-cn/) · [下载安装包](https://github.com/2716190547/Rplayer/releases) · [llms.txt](https://2716190547.github.io/Rplayer/llms.txt) · [GitHub 仓库](https://github.com/2716190547/Rplayer)
 
 </div>
 
 ---
 
-## Why Rplayer?
+## 为什么选择 Rplayer？
 
-**Rplayer** is an open-source, GPU-native **music player written in Rust** using the **Rune** UI framework. It replaces heavy Electron/Chromium desktop wrappers with a single native codebase aimed at desktop, mobile, and WebAssembly—combining a local SQLite music library, multi-format word-by-word lyrics (`.ttml`, `.yrc`, `.qrc`, `.lrc`), and optional NetEase Cloud Music integration.
+**Rplayer** 是一款开源、GPU 原生渲染的 **Rust 跨平台音乐播放器**，基于 **Rune** 界面框架打造。它用单一原生代码库替代笨重的 Electron / Chromium 桌面套壳，同时覆盖桌面、移动与 WebAssembly，融合本地 SQLite 曲库、多格式逐字歌词（`.ttml`、`.yrc`、`.qrc`、`.lrc`）以及可选的网易云音乐账号与评论能力。
 
-- **Lightweight Native UI (No Electron)**: Built with **Rust 1.100.0** and **Rune**, keeping rendering smooth and letting macOS enter a lightweight tray background mode (stopping UI animations and freeing GPU surfaces while audio keeps playing).
-- **Rich Word-by-Word Lyrics**: Supports `.json` (P0 timeline), `.ttml`, `.yrc`, plain-text `.qrc`, and `.lrc` with paired `.trans.lrc` translations and `.roma.lrc` romanizations, plus timing offset control and LRC export.
-- **Local Library + Optional Cloud Sync**: Manages local folders with SQLite, CUE sheet parsing, and tag editing via `lofty`, alongside optional desktop NetEase Cloud Music sign-in (QR code, Cookie, or read-only SPlayer-Tauri migration) and song comments.
-- **Warm Paper × Calm Cerulean Design**: Default three-state appearance (`System`, `Light`, `Dark`), three layout modes (`Default`, `Full Sidebar`, `Floating Dock`), adaptive cover-color extraction with contrast checks, and an opt-in Beta update channel.
+- **轻量原生渲染（无 Electron 开销）**：采用 **Rust 1.100.0** 与 **Rune** 构建，桌面端关窗后可进入 macOS 菜单栏轻量后台模式，暂停呼吸动效并释放 GPU 表面，音频持续播放。
+- **多格式逐字歌词引擎**：支持 `.json`（P0 时间轴）、`.ttml`、`.yrc`、明文 `.qrc` 与 `.lrc`，支持同名 `.trans.lrc` 译文与 `.roma.lrc` 音译、时间偏移调节、播放栏歌词以及 LRC 导出。
+- **本地曲库 + 可选云端服务**：使用 SQLite 管理本地曲库，支持目录扫描、CUE 分轨解析与 `lofty` 标签编辑；桌面端可选接入网易云音乐（扫码登录、Cookie 登录、旧版 SPlayer-Tauri 只读迁移）与热评/最新评论。
+- **暖纸 × 霁蓝视觉与 Beta 通道**：支持跟随系统 / 浅色 / 深色三态主题、三种窗口布局、封面取色与对比度校验，并在「设置 → 关于」提供官网直达、GitHub Releases 检测和 **Beta 测试版更新开关**。
 
-> The `main` branch is structured around the Rust + Rune workspace. The legacy Vue 3 + TypeScript + Tauri 2 baseline source is preserved in Git history at commit `a484fb2`.
+> 主分支（`main`）已整理为以 Rust 为主的代码结构。旧版 Vue 3 + TypeScript + Tauri 2 基线源码已从主分支跟踪中移除（完整历史保留在提交 `a484fb2`）。
 
 ---
 
-## Highlights & Feature Matrix
+## 核心特性矩阵
 
-| Area | Capabilities |
+| 模块 | 能力说明 |
 | --- | --- |
-| **Playback & Audio Controls** | Plays local audio files and built-in offline samples (`low.wav` / `high.wav`); Repeat all / Repeat one / Shuffle; Equalizer modal, playback speed/pitch modal, sleep timer modal; draggable progress bar with preview-then-seek. |
-| **Lyrics Engine** | Parses `.json` (P0 timeline), `.ttml`, `.yrc`, plain-text `.qrc`, and `.lrc` (plus `.trans.lrc` and `.roma.lrc`, UTF-8, up to 4 MiB each); live timing offset (`-10s` to `+10s`); toggleable translation; player-bar lyric line; temporary external lyric import and LRC export. |
-| **Local Music Library** | Native SQLite library (`rusqlite`), directory scanning (`walkdir`), CUE sheet parsing, audio metadata tag reading/editing (`lofty`), local audio proxy, offline cache, and OpenCC Simplified/Traditional conversion. |
-| **NetEase Cloud Music (Optional)** | Desktop QR code login, Cookie login, and read-only one-click migration from legacy SPlayer-Tauri credentials (stored separately under Rplayer's data directory with `0600` permissions); deduplicated local vs. online Liked counts; playlists, daily recommendations, cloud disk view, artist top-song pagination, album tracks, and hot/latest song comments (comments also supported on native mobile). |
-| **Cross-Platform Layouts & Brand** | Adaptive desktop and compact mobile shells (with floating dock & drawer); fused Windows titlebar; three layouts (*Default*, *Full Sidebar*, *Floating Dock*); three-state theme (*System*, *Light*, *Dark*); Cerulean default palette, user presets, and cover-extracted accents; linked fullscreen open/close animation respecting reduced motion. |
-| **Updates & Official Website** | Built-in GitHub Releases update checker in **Settings → About** with an opt-in **Receive Beta Updates** switch (`include_beta_updates`), plus direct links to the bilingual official website, releases, and source code. Updates link safely to official GitHub Releases rather than auto-installing unsigned binaries. |
-| **Desktop Integration** | macOS menu bar tray with lightweight background mode; configurable global playback hotkeys with conflict rollback on desktop; in-app keyboard shortcuts suspended while typing in text fields. |
+| **播放与音频控制** | 支持播放本地音频与内置离线样本（`low.wav` / `high.wav`）；列表循环 / 单曲循环 / 随机播放；均衡器、倍速与音调、定时关闭弹窗；进度条支持拖动预览后松手定位。 |
+| **多格式歌词引擎** | 按顺序解析 `.json`（P0 时间轴）、`.ttml`、`.yrc`、明文 `.qrc` 与 `.lrc`，可搭配 `.trans.lrc` 和 `.roma.lrc`（UTF-8，单个上限 4 MiB）；支持 `-10s` 到 `+10s` 时间偏移、译文开关、播放栏单行歌词、临时载入外部歌词与导出 LRC。 |
+| **本地曲库与元数据** | 原生 SQLite 曲库（`rusqlite`）、目录扫描（`walkdir`）、CUE 分轨解析、音频标签读取与编辑（`lofty`）、本地音频代理、离线缓存与 OpenCC 简繁映射。 |
+| **网易云音乐（可选）** | 桌面端支持扫码登录、Cookie 登录与只读一键导入旧版 SPlayer-Tauri 凭据（独立保存于 Rplayer 数据目录，`0600` 权限）；本地/在线红心去重计数与独立标签页；歌单、每日推荐、云盘、收藏歌手热门歌曲分页、专辑曲目以及歌曲热评/最新评论（原生移动端亦支持匿名搜索与只读评论）。 |
+| **跨平台布局与品牌** | 桌面与窄屏自适应壳（含移动端悬浮 Dock 与侧滑抽屉）；Windows 融合标题栏；默认 / 通高侧栏 / 悬浮 Dock 三种布局；三态主题（跟随系统 / 浅色 / 深色）；默认霁蓝配色、自选强调色与封面取色；全屏播放器联动开合动效并遵循减弱动态效果偏好。 |
+| **关于页与 Beta 更新通道** | 「设置 → 关于」提供官网入口、Releases 下载链接、使用引导以及基于 GitHub Releases API 的版本检测与**「接收 Beta 测试版更新」**开关（`include_beta_updates`），发现新版本后安全跳转官方页面下载，不执行未签名自动覆盖安装。 |
+| **桌面集成与快捷键** | macOS 菜单栏托盘与后台轻量模式；桌面端可选启用全局播放快捷键（注册冲突时自动回滚）；应用内快捷键在编辑输入框时自动暂停。 |
 
 ---
 
-## Architecture & Tech Stack
+## 架构与技术栈
 
 ```mermaid
 flowchart LR
-    Local["Local Audio, CUE & Lyrics"] --> Native["splayer-native"]
-    Cloud["NetEase EAPI & GitHub Releases"] --> Native
-    subgraph Core["splayer-core (Host-Independent)"]
-        Playback["Playback Clock & Queue"]
-        Lyrics["TTML / YRC / QRC / LRC Parser"]
-        Models["Sanitized Models & Cache Policy"]
-        SemVer["SemVer & Beta Update Channel"]
+    Local["本地音频 · CUE · 歌词"] --> Native["splayer-native"]
+    Cloud["网易云 EAPI · GitHub Releases"] --> Native
+    subgraph Core["splayer-core（无宿主依赖）"]
+        Playback["播放时钟与队列"]
+        Lyrics["TTML / YRC / QRC / LRC 解析"]
+        Models["脱敏模型与缓存策略"]
+        SemVer["SemVer 与 Beta 通道筛选"]
     end
-    Native --> App["apps/splayer (Rune UI)"]
+    Native --> App["apps/splayer（Rune 界面）"]
     Core --> App
     App --> Targets["macOS · Windows · Linux · iOS · Android · Web (WASM)"]
 ```
 
-| Layer | Technology | Role in Rplayer |
+| 层级 | 技术栈 | 在 Rplayer 中的职责 |
 | --- | --- | --- |
-| **Language & Toolchain** | **Rust `1.100.0`** | Single workspace targeting desktop, mobile, and WebAssembly (`Cargo.toml`). |
-| **Cross-Platform UI** | **Rune** (pinned commit `4434ae9`) | GPU-accelerated native rendering, media playback, tray, SVG/image caching, text editing, virtual lists, and `web-browser` WASM boot. |
-| **Shared Core (`splayer-core`)** | Pure Rust + `serde` + `roxmltree` | Host-independent playback clock, queue, `.ttml`/`.yrc`/`.qrc`/`.lrc` parsers, request sequence guards, cache policy, sanitized NetEase models, and SemVer update channel selection. |
-| **Native Services (`splayer-native`)** | `rusqlite`, `lofty`, `walkdir`, `reqwest`, `tokio`, `sha2`, `aes` | SQLite library, scanner, CUE parsing, tag editor, local audio proxy, UNM source resolver, offline cache, legacy account migration, EAPI client, and GitHub Releases update check. |
-| **Icons & Text Conversion** | **Lucide** (ISC) · **OpenCC** | Crisp vector UI icons extracted to `apps/splayer/src/icons.rs` and Simplified/Traditional Chinese mapping in `crates/splayer-native/src/zh.rs`. |
+| **语言与工具链** | **Rust `1.100.0`** | 统一工作区构建桌面、移动与 WebAssembly 目标（见 [`Cargo.toml`](Cargo.toml)）。 |
+| **跨平台 UI 框架** | **Rune**（锁定提交 `4434ae9`） | GPU 原生绘制、音频播放、系统托盘、SVG/图像缓存、文本编辑、虚拟列表与 `web-browser` WASM 启动。 |
+| **共享核心（`splayer-core`）** | 纯 Rust + `serde` + `roxmltree` | 无宿主依赖的播放时钟、队列、歌词解析、请求编号防竞态、缓存策略、脱敏网易云模型与 SemVer 更新比较。 |
+| **原生服务（`splayer-native`）** | `rusqlite`、`lofty`、`walkdir`、`reqwest`、`tokio`、`sha2`、`aes` | SQLite 曲库、扫描器、CUE 解析、标签编辑、音频代理、UNM 解析、离线缓存、账号迁移、EAPI 客户端与更新检查。 |
+| **图标与简繁转换** | **Lucide** (ISC) · **OpenCC** | 图标提取至 `apps/splayer/src/icons.rs`，简繁映射位于 `crates/splayer-native/src/zh.rs`。 |
 
-### Repository Layout
+### 仓库结构
 
 ```text
 Rplayer/
-├── apps/splayer/          # Rune cross-platform client (UI, views, settings, updater, tray, brand, Web entry)
+├── apps/splayer/          # Rune 跨平台客户端（界面、设置、关于与更新状态、托盘、品牌与 Web 入口）
 ├── crates/
-│   ├── splayer-core/      # Host-independent core (playback, queue, lyrics, requests, cache, netease, update)
-│   └── splayer-native/    # Native services (SQLite library, scanner, CUE, tags, proxy, UNM, migration, EAPI, update)
-├── assets/brand/          # Rplayer original brand vector masters & palette tokens
-├── packaging/             # Multi-platform icons, macOS AppIcon.icon, Windows NSIS, Linux desktop, iOS/Android manifests
-├── scripts/               # Sample generation, macOS install script, multi-platform packaging & brand tests
-├── docs/                  # Migration specs (rust-rune.md), task trackers, brand guidelines, release notes
-├── README.md              # English documentation (default)
-├── README.zh-CN.md        # Simplified Chinese documentation
-└── llms.txt               # Structured factual summary for AI assistants & crawlers
+│   ├── splayer-core/      # 无宿主依赖共享核心（播放、队列、歌词、请求编号、缓存、网易云模型、SemVer 更新）
+│   └── splayer-native/    # 原生服务（SQLite、扫描、CUE、标签编辑、代理、UNM、迁移、EAPI、GitHub Releases 检测）
+├── assets/brand/          # Rplayer 品牌矢量原稿与配色令牌
+├── packaging/             # 多端图标、macOS AppIcon.icon、Windows NSIS、Linux desktop、Android/iOS 清单
+├── scripts/               # 样本生成、macOS 安装脚本、多平台打包与品牌资产校验脚本
+├── docs/                  # 迁移规划（rust-rune.md）、任务验收记录、品牌规范与版本发布说明
+├── README.md              # 简体中文说明（默认）
+├── README.en.md           # 英文说明
+└── llms.txt               # 面向 AI 助手与检索系统的结构化项目摘要
 ```
 
 ---
 
-## Download and Install
+## 下载与安装
 
-Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** or the **[Rplayer Official Website](https://2716190547.github.io/Rplayer/download/)**, and verify integrity with `SHA256SUMS`.
+请前往 **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** 或 **[Rplayer 官方网站](https://2716190547.github.io/Rplayer/zh-cn/download/)** 下载对应平台安装包，并使用同页的 `SHA256SUMS` 校验完整性。
 
-**Latest release: `v0.2.0`** ([Release notes](docs/releases/v0.2.0.md)) — adds QR code login, song comments (desktop & native mobile), global playback hotkeys with conflict rollback, artist/album detail pagination, 3-state theme toggle, Windows fused titlebar & icon padding, linked fullscreen open/close motion, mobile floating dock, redesigned **Settings → About** with official website links, and an opt-in **Receive Beta Updates** switch.
+**最新版本：`v0.2.0`**（[发布说明](docs/releases/v0.2.0.md)）——新增网易云扫码登录、歌曲评论（桌面与原生移动）、桌面全局播放快捷键及冲突回滚、收藏歌手热门歌曲分页与专辑详情、三态主题切换、Windows 融合标题栏与图标留白优化、播放器开合联动动效、移动端悬浮 Dock、新版「设置 → 关于」官网入口以及**「接收 Beta 测试版更新」**开关。
 
-| Platform | Package | Verification Status | Install Instructions |
+| 平台 | 文件后缀 | 当前验证状态 | 安装说明 |
 | --- | --- | --- | --- |
-| **macOS 13+ (Apple Silicon)** | `macos-arm64.dmg` / `.zip` | Verified locally | Drag `Rplayer.app` into `/Applications`. Ad-hoc signed (not Apple-notarized). |
-| **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | Cross-built & CI-packaged; awaiting device test | Run the installer or extract the ZIP and launch `Rplayer/bin/Rplayer.exe`. Unsigned. |
-| **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | CI-packaged on Ubuntu 24.04; awaiting device test | Install the `.deb` or run `Rplayer/bin/splayer` (requires desktop graphics and GStreamer plugins). |
-| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI-packaged; awaiting device test | Temporary test signature; future builds may not install over previous APKs. |
-| **iOS 15+ (Device / Simulator)** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI-packaged; awaiting device test | Device IPA is unsigned and requires your own Apple signing & provisioning profile. |
-| **Web (WASM)** | `web-wasm.zip` | Verified in Chromium 156 | Extract and serve over HTTP (e.g. `python3 -m http.server 8080`). |
+| **macOS 13+（Apple Silicon）** | `macos-arm64.dmg` / `.zip` | 本机已验证 | 将 `Rplayer.app` 拖入 `/Applications`。仅本地 Ad-Hoc 签名，尚未经 Apple 公证。 |
+| **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | 已交叉构建与 CI 打包，待实机验收 | 运行安装器，或完整解压 ZIP 后运行 `Rplayer/bin/Rplayer.exe`。未签名。 |
+| **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | Ubuntu 24.04 CI 打包，待实机验收 | 安装 `.deb` 或解压后运行 `Rplayer/bin/splayer`（需图形环境与 GStreamer 插件）。 |
+| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI 打包，待真机验收 | 使用临时测试签名，后续构建可能无法直接覆盖安装。 |
+| **iOS 15+（真机 / 模拟器）** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI 打包，待真机验收 | 真机 IPA 未签名，需自行配置 Apple 签名与描述文件。 |
+| **Web（WASM）** | `web-wasm.zip` | Chromium 156 已验证 | 完整解压并通过 HTTP 静态服务访问（例如 `python3 -m http.server 8080`）。 |
 
-### Current Limitations (Transparent Status)
+### 当前能力边界（如实说明）
 
-- Streaming servers (**Subsonic / Navidrome / Jellyfin**) are **not yet implemented**.
-- Online audio file downloads are **unavailable** in the current version (lyrics export to `.lrc` is supported).
-- Native mobile builds currently focus on sample playback, online search, and comments; full account sync is still in progress.
-- Because release signing keys are not yet configured for this repository, in-app update checks open the official GitHub Release page rather than performing unattended binary replacement.
+- 流媒体服务器（**Subsonic / Navidrome / Jellyfin**）**暂未实现**。
+- 当前版本**不支持在线音频下载**（支持导出当前歌词为 `.lrc`）。
+- 原生移动端目前以样本播放、匿名搜索与只读评论为主，账号同步仍在适配中。
+- 仓库尚未配置更新签名私钥，应用内检测到新版本后会安全打开官方 GitHub Releases 页面，不执行未签名自动覆盖安装。
 
 ---
 
-## Default Keyboard Shortcuts
+## 默认快捷键速查
 
-In-app shortcuts are automatically suspended while editing text fields and can be toggled under **Settings → Hotkeys**:
+应用内快捷键在编辑输入框时自动暂停，可在「**设置 → 快捷键**」中开关：
 
-| Action | Shortcut |
+| 操作 | 快捷键 |
 | --- | --- |
-| Play / Pause | `Space` |
-| Seek −5s / +5s | `←` / `→` |
-| Previous / Next track | `Shift + ←` / `Shift + →` |
-| Volume −5% / +5% | `↓` / `↑` |
-| Mute / Unmute | `M` |
-| Toggle playback queue | `Q` |
-| Toggle fullscreen player | `F` |
-| Dismiss topmost panel / modal | `Esc` |
+| 播放 / 暂停 | `Space` |
+| 后退 / 前进 5 秒 | `←` / `→` |
+| 上一首 / 下一首 | `Shift + ←` / `Shift + →` |
+| 音量 −5% / +5% | `↓` / `↑` |
+| 静音 / 恢复声音 | `M` |
+| 展开 / 收起播放队列 | `Q` |
+| 展开 / 收起全屏播放器 | `F` |
+| 关闭最上层面板 / 弹窗 | `Esc` |
 
-Desktop builds also support optional **global playback hotkeys** (disabled by default) with automatic rollback when registration conflicts occur.
+桌面端还提供默认关闭的**全局播放快捷键**开关，系统注册冲突时自动回滚。
 
 ---
 
-## Build from Source
+## 从源码构建
 
-Requires **Rust `1.100.0`** and **Node.js 24** (to generate offline synthetic test samples). First build fetches the pinned Rune commit declared in [`Cargo.toml`](Cargo.toml).
+需要 **Rust `1.100.0`** 与 **Node.js 24**（用于生成离线合成样本）。首次构建会自动拉取 [`Cargo.toml`](Cargo.toml) 锁定的 Rune 提交：
 
 ```sh
 git clone https://github.com/2716190547/Rplayer.git
@@ -148,57 +148,57 @@ cargo +1.100.0 run --locked --release -p splayer -- fixtures/p0-01/high.wav
 cargo +1.100.0 test --locked --release --workspace
 ```
 
-You can pass any local audio path as the CLI argument. A sibling `.png` with the same stem is loaded as the cover art. Sidecar lyrics are matched in order: `.json` (P0 timeline), `.ttml`, `.yrc`, `.qrc` (plain text), `.lrc`, optionally paired with `.trans.lrc` and `.roma.lrc`.
+可将音频参数替换为本地音频文件，同目录同名 `.png` 将作为封面加载。歌词按 `.json`（P0 时间轴）、`.ttml`、`.yrc`、`.qrc`（明文）、`.lrc` 顺序查找，可搭配 `.trans.lrc` 与 `.roma.lrc`。
 
-### macOS Local Packaging & Multi-Platform Releases
+### macOS 本机打包与多平台发行
 
 ```sh
-bash scripts/install_macos_app.sh --package-only  # Package to target/macos/Rplayer.app
-bash scripts/install_macos_app.sh                 # Build, install, and relaunch /Applications/Rplayer.app
-bash scripts/package_release.sh <platform>        # macos | windows | linux | android | ios | web
+bash scripts/install_macos_app.sh --package-only  # 仅打包至 target/macos/Rplayer.app
+bash scripts/install_macos_app.sh                 # 构建、安装并重启 /Applications/Rplayer.app
+bash scripts/package_release.sh <平台>            # macos | windows | linux | android | ios | web
 ```
 
-`install_macos_app.sh` only manages `/Applications/Rplayer.app` and never overwrites `/Applications/SPlayer.app`. See [`.github/workflows/packages.yml`](.github/workflows/packages.yml) for full CI environment dependencies, [`docs/specs/rust-rune.md`](docs/specs/rust-rune.md) for the migration roadmap, and [`docs/specs/rplayer-brand.md`](docs/specs/rplayer-brand.md) for brand guidelines and verification logs.
+安装脚本仅操作 `/Applications/Rplayer.app`，不会覆盖本机已有的 `/Applications/SPlayer.app`。完整构建依赖见 [`.github/workflows/packages.yml`](.github/workflows/packages.yml)，架构迁移规划见 [`docs/specs/rust-rune.md`](docs/specs/rust-rune.md)，品牌规范与自测记录见 [`docs/specs/rplayer-brand.md`](docs/specs/rplayer-brand.md)。
 
 ---
 
-## FAQ
+## 常见问题（FAQ）
 
-**What is Rplayer?**
-Rplayer is an open-source, cross-platform music player built with **Rust** and **Rune** under the **AGPL-3.0** license, evolving from SPlayer-Tauri with UI inspiration from SPlayer-Next (@imsyy).
+**Rplayer 是什么？**
+Rplayer 是一款基于 **Rust + Rune** 构建的开源跨平台音乐播放器（**AGPL-3.0**），演进自 SPlayer-Tauri，界面设计参考自 SPlayer-Next（@imsyy）。
 
-**Is Rplayer an Electron app?**
-No. Rplayer renders directly through Rune's GPU-native backend with no Electron or Chromium bundled on desktop, and compiles to WebAssembly for browser preview.
+**Rplayer 是 Electron 应用吗？**
+不是。Rplayer 通过 Rune 的 GPU 原生后端直接渲染，桌面端不内置 Electron 或 Chromium；Web 端编译为 WebAssembly 独立静态站。
 
-**Which lyric formats does Rplayer support?**
-Rplayer parses `.json` (P0 timeline), `.ttml`, `.yrc`, plain-text `.qrc`, and `.lrc` files (UTF-8, up to 4 MiB each), plus companion `.trans.lrc` translations and `.roma.lrc` romanizations.
+**Rplayer 支持哪些歌词格式？**
+支持 `.json`（P0 时间轴）、`.ttml`、`.yrc`、明文 `.qrc` 与 `.lrc`（UTF-8，单个上限 4 MiB），并可配对 `.trans.lrc` 译文与 `.roma.lrc` 音译。
 
-**How do I receive Beta prerelease updates?**
-Open **Settings → About** and enable **Receive Beta Updates**. Rplayer compares SemVer tags against GitHub Releases, includes prerelease builds when enabled, and still notifies you when a newer stable release supersedes a beta build.
+**如何开启 Beta 测试版更新？**
+打开「**设置 → 关于**」，开启「**接收 Beta 测试版更新**」。开启后按 SemVer 规则同时检查正式版与预发布版；关闭时仅接收更高正式版（若当前已在测试版，仍会提示升级到更高正式版）。
 
-**Will Rplayer overwrite my existing SPlayer-Tauri installation or data?**
-No. On macOS it installs to `/Applications/Rplayer.app` (leaving `/Applications/SPlayer.app` untouched) and stores its own preferences and credentials separately in Rplayer's data directory. Legacy credential migration is read-only.
+**安装 Rplayer 会覆盖旧版 SPlayer.app 或其数据吗？**
+不会。macOS 安装到 `/Applications/Rplayer.app`（保留 `/Applications/SPlayer.app`），配置与凭据保存在独立的 Rplayer 数据目录，旧版账号迁移为只读操作。
 
-**Does Rplayer support Subsonic, Navidrome, or Jellyfin?**
-Not yet. Streaming server connectors and online audio downloads are unavailable in the current version.
+**目前是否支持 Subsonic / Navidrome / Jellyfin？**
+暂不支持。流媒体服务器连接与在线音频下载在当前版本中标记为不可用。
 
 ---
 
-## Attribution & License
+## 来源与许可
 
-Rplayer evolved from SPlayer-Tauri, with UI and interaction design inspired by [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) (@imsyy). `crates/splayer-native` reuses local library, CUE, tag, scanner, audio proxy, and source-resolver modules originally written in `src-tauri`; Rplayer's brand vector masters (`assets/brand/`, `packaging/`), `splayer-core`, and the Rune client (`apps/splayer/`) are created and rewritten for the cross-platform architecture.
+Rplayer 演进自 SPlayer-Tauri，界面与交互设计参考自 [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)（@imsyy）。`crates/splayer-native` 复用了原 `src-tauri` 的本地曲库、CUE、标签、扫描、音频代理与音源解析模块；品牌图形（`assets/brand/`、`packaging/`）、共享核心 `splayer-core` 与 Rune 客户端（`apps/splayer/`）为本项目面向全平台架构的重构与重写部分。
 
-- **Key Dependencies & Assets**: [Rune](https://github.com/anomalyco/rune) (MIT), [roxmltree](https://github.com/RazrFalcon/roxmltree) (MIT / Apache-2.0), [Lucide](https://github.com/lucide-icons/lucide) icons (ISC, extracted to `apps/splayer/src/icons.rs`), and OpenCC conversion tables (`crates/splayer-native/src/zh.rs`).
-- **Credits & Upstream Heritage**: [SPlayer](https://github.com/SPlayer-Dev/SPlayer), [UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server).
-- **Historical Baseline (commit `a484fb2`)**: [Tauri](https://tauri.app/), [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics), and [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced).
+- **主要依赖与素材**：[Rune](https://github.com/anomalyco/rune)（MIT）、[roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT / Apache-2.0）、[Lucide](https://github.com/lucide-icons/lucide) 图标集（ISC，提取至 `apps/splayer/src/icons.rs`）与 OpenCC 简繁映射表（`crates/splayer-native/src/zh.rs`）。
+- **沿用项目与致谢**：[SPlayer](https://github.com/SPlayer-Dev/SPlayer)、[UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server)。
+- **历史基线（提交 `a484fb2`）曾使用**：[Tauri](https://tauri.app/)、[applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) 与 [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced)。
 
-Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** (continuously developed as Rplayer since 2026-12-19 with original copyright and license notices preserved):
+本项目基于 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源（自 2026-12-19 起由 Rplayer 持续演进，完整保留原始版权与许可声明）：
 
-- Any modified version or distribution must remain under **AGPL-3.0** with complete corresponding source code provided.
-- Original copyright notices and attribution must be preserved.
-- Commercial use must include source code and a link to the original repository; note that third-party service integrations carry independent legal considerations.
-- Provided "AS IS" without warranty of any kind.
+- 任何修改或分发必须同样基于 **AGPL-3.0** 并提供完整源代码。
+- 必须保留原作者与版权署名，不得移除或篡改原始声明。
+- 商业用途须提供源代码及原项目链接；涉及第三方服务时需自行评估法律风险。
+- 本软件按「现状」提供，不附带任何担保。
 
-## Disclaimer
+## 免责声明
 
-Rplayer is provided for personal learning and research purposes only and must not be used for commercial or unlawful purposes. Some optional features rely on third-party APIs; users are responsible for complying with applicable laws and terms of service.
+本项目仅供个人学习与研究使用，禁止用于商业及非法用途。部分功能依赖第三方 API，使用者须自行确保符合相关法律法规及服务协议。
