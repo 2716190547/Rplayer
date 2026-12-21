@@ -111,7 +111,10 @@ M1、M2 对应第一批。其余各端从 B02 开始即可准备资源，随对�
 
 - Windows 单独使用 `derived/windows-small.svg`（16、20、24 px）与 `derived/windows-master.svg`（32–256 px）。暖纸底板保持满幅，内部符号围绕中心缩放至 0.78。以深色主体的像素边界测量，16 px 四边各留 4 px，24 px 各留 6 px，32 px 左、上、右、下分别留 8、8、7、8 px。原稿与 Dock 的 36/44 比例保持原样。
 - 在 macOS 上交叉构建 Windows x86-64 GNU Release 并生成测试 ZIP、NSIS 安装器。解包比对 EXE 和安装器的图标组，各有十帧与 ICO 一致。启动后的窗口、任务栏、固定快捷方式和系统缩放待 Windows 实机验收。
-- Chromium 在浅深两种外观下检查侧栏收展和关于页的绯红标识。选择跟随封面后连续切换两首离线样本，核对蓝、橙两色和引导页堆叠标。两侧与字标保留原色。
+- `00ce619` 已清零工作区 Clippy 警告，`clippy --locked --release --workspace --all-targets -- -D warnings` 通过。
+- **B08 进展（`1225e53`）**：浅色次要文字调为 `muted: 0x5d5a53`、`subtle: 0x64615a`，开关关闭底色改用 `palette.muted`，`player_colors` 对浅色封面增加渐变遮罩校验，补充合成背景对比度与浅色封面译文可读性单测。全控件悬停、焦点、禁用和报错组合仍待人工逐项复核。
+- **B09 进展（`ac85aa9`、`scripts/test_p2_web.mjs`）**：修复窄屏搜索占位词截断，接入收藏歌手热门歌曲分页与专辑曲目详情。Chromium 在 1240×820、1440×900、840×900、393×852 四种尺寸下切换系统/霁蓝/中文、浅色/绯红/英文、深色/跟随封面/中文，共生成 24 张首页与全屏播放器截图（`target/b09/`），2/2 用例通过（含离线拖动、切歌、缓存恢复与返回 Vue）。macOS 菜单栏实点关窗恢复仍待人工验证。
+- 截至 `8a6987c`，工作区 Release 测试 **113/113 通过**，macOS 隔离目录升级与回退演练通过。
 
 ### 复现品牌资产
 
@@ -134,4 +137,4 @@ RPLAYER_FLAT_ICON=1 bash scripts/install_macos_app.sh --package-only
 - `cargo +1.100.0 test --locked --release --workspace` 通过 74 项，其中应用 34 项、共享核心 29 项、原生服务 11 项。覆盖浅深主题、用户预设、封面回退、实色按钮与选中行对比度、双语短窗口引导、侧栏与抽屉点击、触控定位及全屏。仍需人工核对所有控件的焦点、悬停、禁用和报错组合。
 - `pnpm build`、`node scripts/build_p2_web.mjs`、`node --test scripts/test_p2_web.mjs` 通过。默认和禁用 WebGPU 两种配置均回退到 CPU 光栅化，断网拖至 15 秒均读到 15.008 秒，随后切歌、缓存恢复和返回 Vue 均通过。
 - [Web 测试](../../scripts/test_p2_web.mjs)用同一首 440 Hz 合成样本，在 1× 视口生成 `target/brand-<宽度>.png`。本次截图为[桌面浅色 1240×820](rplayer-brand/web-1240.png)、[宽屏深色 1440×900](rplayer-brand/web-1440.png)、[平板深色 840×900](rplayer-brand/web-840.png)和[手机浅色 393×852](rplayer-brand/web-393.png)。macOS 另查看 2× 浅色主窗口，标识与红绿灯及折叠按钮未重叠。仓库截图仅含离线样本。
-- `cargo +1.100.0 clippy --workspace --locked --all-targets` 仍报告 19 条警告，主要涉及既有账号处理、枚举大小和 UI 参数数量。严格的 `-D warnings` 检查未通过。
+- `cargo +1.100.0 clippy --workspace --locked --all-targets` 仍报告 19 条警告，主要涉及既有账号处理、枚举大小和 UI 参数数量。严格的 `-D warnings` 检查未通过（注：此为 2026-12-19 基线，后续已在 `00ce619` 清零，见上方 2026-12-21 更新）。

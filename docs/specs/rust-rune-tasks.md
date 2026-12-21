@@ -2,9 +2,12 @@
 
 [架构规格与验收方法](rust-rune.md) · [Web 离线缓存决策](../adr/0001-web-offline-audio-storage.md)
 
+[GitHub #1–#11 开发任务与验收条件](issue-tasks.md) 补充账号、红心、播放器、窗口与品牌改进的交付顺序。
+
 **P0、P1、P3 及本机可验证的 P4 主体（P4-01/02/03/04/06）已通过自测，P2 逐端验证中。**
-Chromium 已验证离线拖动、样本恢复与 MediaSession 接线，Safari 待补指针操作。iOS 两种目标仅通过编译和包检查。
-前台性能采样存在遮挡，暂不作性能优劣判断。Windows、Linux、Android 待对应设备验证；P5 候选核对与发布待跨端验收和授权。
+工作区 113 项 Release 测试与严格 Clippy（`-D warnings`）通过。已补齐桌面全局播放快捷键、收藏歌手/专辑详情、B08/B09 对比度与四尺寸回归、Windows 缺 `HOME` 路径回退及 macOS 升级回退演练。
+Chromium 已验证离线拖动、样本恢复、MediaSession 接线与 24 张 B09 回归图；Safari 指针拖动被自动化工具拦截。iOS 两种目标与 Android ARM64 仅通过编译和包检查。
+全屏前台性能采样存在遮挡，暂不作性能优劣判断。T15 实扫、macOS 菜单栏点击恢复、Windows / Linux / iOS / Android 实机及发布授权待完成。
 
 ### 排期与优先级
 
@@ -562,8 +565,8 @@ P4 共享 UI 与各端集成、P5 候选版本发布与回退演练。
 
 - [x] **P4-01　共享组件与布局。** 依赖 P1-04、P3-01。[`ui.rs`](../../apps/splayer/src/ui.rs) 统一主题（深浅切换）、封面、歌曲行、进度条、导航与弹窗，组合桌面/平板/手机响应式断点与安全区。经 Rune Runtime 验证触屏安全区、拖动预览/松手定位、弹窗关闭与中英文切换。
 - [x] **P4-02　主要页面。** 依赖 P4-01、P3-05、P3-06、P3-08。[`pages.rs`](../../apps/splayer/src/pages.rs) 贯通引导、曲库（万首虚拟窗口切片）、搜索、歌单、队列、历史与设置入口，附 21 个旧版页面完整迁移清单（在线 API 实时接线与推荐首页等标记延期）。
-- [x] **P4-03　全屏播放器。** 依赖 P4-01、P3-07。[`color.rs`](../../apps/splayer/src/color.rs) 与 [`lib.rs`](../../apps/splayer/src/lib.rs) 完成全屏视图、双语逐字高亮、动态主色采样与静态/流体背景开关（默认关闭动效以省电）。独占可见 5 分钟能耗与帧间隔基准仍待后续补测。
-- [x] **P4-04　桌面集成。** 依赖 P4-01、P3-02 和该端实测。[`desktop.rs`](../../apps/splayer/src/desktop.rs) 实现统一队列与多窗口订阅中心，验证反复开关浮窗与隐藏/显示主窗口无重复订阅、无隐藏态高频帧推送、无重复切歌。[原生托盘](../../apps/splayer/src/tray.rs)通过 Rune `desktop-shell` 接入，macOS 已打包。Windows 与 Linux 尚待运行验证，全局热键另行跟踪。
+- [x] **P4-03　全屏播放器。** 依赖 P4-01、P3-07。[`color.rs`](../../apps/splayer/src/color.rs) 与 [`lib.rs`](../../apps/splayer/src/lib.rs) 完成全屏视图、双语逐字高亮、动态主色采样与静态/流体背景开关（默认关闭动效以省电），`1225e53` 补齐浅色封面遮罩校验与按曲目显示来源/音质。独占可见 5 分钟能耗与帧间隔基准仍待后续补测（见[全屏采样记录](p4-full-playback.jsonl)）。
+- [x] **P4-04　桌面集成。** 依赖 P4-01、P3-02 和该端实测。[`desktop.rs`](../../apps/splayer/src/desktop.rs) 实现统一队列与多窗口订阅中心，验证反复开关浮窗与隐藏/显示主窗口无重复订阅、无隐藏态高频帧推送、无重复切歌。[原生托盘](../../apps/splayer/src/tray.rs)通过 Rune `desktop-shell` 接入，macOS 已打包。[`hotkeys.rs`](../../apps/splayer/src/hotkeys.rs)（`2eaeb89`）已接入默认关闭的五组全局播放快捷键与冲突回滚。Windows 与 Linux 尚待运行验证。
 - [ ] **P4-05　移动端集成。** 依赖 P4-01、P3-02 及对应移动端 P2 通过。接入系统媒体控制、
   后台播放和文件权限。锁屏切歌后前台曲名、歌词与位置一致。
 - [x] **P4-06　Web 集成。** 依赖 P2-01、P3-04、P4-01。[`web.rs`](../../apps/splayer/src/web.rs) 与
@@ -606,3 +609,23 @@ P2-06 跨端汇总、P4-05 移动端集成、独占可见 5 分钟前台性能�
 
 记录任务编号、提交或版本、设备与工具链、复现步骤、预期与实测结果、证据位置、遗留问题和回退方式。
 若任务仅完成编译或缺少真机，在对应条目写明下一步，保持未勾选。
+
+### 2026-12-21 本机验证与候选复核
+
+macOS 27.2.1 arm64，Rust 1.100.0，Node.js 24。本地提交涵盖 `00ce619`（清零 14 条 Clippy 警告）、
+`1225e53`（B08 对比度与曲目来源/音质标签）、`2eaeb89`（默认关闭的桌面全局播放快捷键与冲突回滚）、
+`ac85aa9`（收藏歌手热门歌曲分页、专辑曲目详情与窄屏搜索占位词）、
+`8a6987c`（缺少 `HOME` 时 `rplayer_data_dir()` 回退至 `std::env::home_dir()`）。
+
+| 检查项 | 结果 |
+| --- | --- |
+| `clippy --locked --release --workspace --all-targets -- -D warnings` | 通过（0 警告） |
+| `cargo +1.100.0 test --locked --release --workspace` | **113/113 通过**（`splayer` 70、`splayer-core` 30、`splayer-native` 13；0 失败、0 忽略） |
+| macOS 安装与升级回退 | `bash scripts/install_macos_app.sh` 已安装并启动 `8a6987c` 到 `/Applications/Rplayer.app`（保留 `/Applications/SPlayer.app`）。隔离目录演练 `Rplayer-8a6987c-macos-arm64.zip`（SHA-256 `f5fc4f49ad9426f46cfa31d97d41868921326bf2faffcbcfbcdf107869e77984`）通过全新安装、从上一版升级（保留 `preferences.json`）及回退，均通过 `codesign --verify --deep --strict` |
+| Windows 交叉构建与包校验 | Zig 0.14.1 + LLD 构建 `x86_64-pc-windows-gnu` Release 通过（LLD 提示忽略两项链接选项）；测试 ZIP 中 `Rplayer.exe` 与 NSIS 安装器图标组各 10 帧均与 ICO 一致。待 Windows 实机验证 |
+| iOS / Android 构建检查 | `aarch64-apple-ios` 与 `aarch64-apple-ios-sim` 未签名 Release 包及 plist 检查通过；`aarch64-linux-android` `cargo check` 通过。缺签名证书、模拟器运行时及 `adb`，未运行 |
+| Web 与 B09 回归 | `scripts/test_p2_web.mjs` **2/2 通过**（离线首播、拖动、切歌、缓存恢复、返回 Vue 版，以及 4 种尺寸 × 3 组主题/强调色/语言共 24 张截图）。Safari 可显示歌词，指针拖动被自动化工具拦在窗口定位（`noWindowsAvailable`） |
+| 全屏播放采样 | [p4-full-playback.jsonl](p4-full-playback.jsonl) 记录 122 个采样点（前台 61 个仅 4 个可见，受窗口遮挡影响，计 2,246 个呈现间隔、P95 8.4 ms；隐藏 60 个，音频从 307,007 播至 602,009 ms 且 0 呈现间隔；恢复 1 个可见，位于 607,011 ms、523 个间隔）。前台能耗与帧间隔结论继续暂缓 |
+
+**仍待外部环境或人工确认**：T15 网易云 App 实扫登录与重启保留、macOS 菜单栏图标实际点击恢复、
+独占可见 5 分钟前台性能复测、Safari 指针拖动、Windows / Linux / iOS / Android 真机验收，以及推送与分端发布授权。
