@@ -139,8 +139,14 @@ pub fn page_content(
         PageId::Onboarding => onboarding_view(s, strings, palette, w),
     };
 
+    let dock = if layout.is_mobile() {
+        crate::views_shell::MOBILE_DOCK_OVERLAP
+    } else {
+        0.0
+    };
     col()
         .key("page-scroll")
+        .scroll_margin(dock)
         .grow(1.0)
         .min_h(0.0)
         .w_full()
@@ -153,7 +159,11 @@ pub fn page_content(
                 .justify_center()
                 .px(pad_x)
                 .pt(if layout.is_mobile() { 8.0 } else { 12.0 })
-                .pb(if layout.is_mobile() { 24.0 } else { 44.0 })
+                .pb(if layout.is_mobile() {
+                    dock + 12.0
+                } else {
+                    44.0
+                })
                 .child(
                     inner
                         .key(format!("page-{:?}", s.pages.page))

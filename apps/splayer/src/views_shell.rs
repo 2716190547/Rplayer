@@ -21,8 +21,14 @@ pub const SIDEBAR_COLLAPSED_W: f32 = 80.0;
 pub const HEADER_H: f32 = 50.0;
 pub const MOBILE_HEADER_H: f32 = 50.0;
 pub const PLAYER_BAR_H: f32 = 76.0;
-pub const MOBILE_PLAYER_BAR_H: f32 = 60.0;
-pub const MOBILE_TAB_BAR_H: f32 = 56.0;
+const MOBILE_PLAYER_BAR_H: f32 = 60.0;
+const MOBILE_TAB_BAR_H: f32 = 56.0;
+// Rune 的 scroll_margin 同时作用于上下两端。只让内容伸入播放条顶部，短视口也能定位到完整行。
+pub const MOBILE_DOCK_OVERLAP: f32 = 24.0;
+pub const MOBILE_DOCK_INSET: f32 = 12.0;
+pub const MOBILE_DOCK_GAP: f32 = 8.0;
+// 包括两栏之间和导航下方的间距，系统安全区由外壳单独扣除。
+pub const MOBILE_DOCK_H: f32 = MOBILE_PLAYER_BAR_H + MOBILE_TAB_BAR_H + 2.0 * MOBILE_DOCK_GAP;
 pub const QUEUE_DRAWER_W: f32 = 304.0;
 
 pub fn sidebar(
@@ -734,105 +740,99 @@ pub fn top_header(
         .child(right_group)
 }
 
-/// 移动端底部四栏导航（首页 / 喜欢 / 曲库 / 更多），点击「更多」唤起完整侧滑菜单。
-pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, usable_w: f32) -> El {
-    let zh = strings.zh;
-    let page = s.pages.page;
-    let is_home = page == PageId::Home && !s.mobile_drawer_open;
-    let is_liked = page == PageId::Liked && !s.mobile_drawer_open;
-    let is_library = !s.mobile_drawer_open
-        && matches!(
-            page,
-            PageId::Library | PageId::Artists | PageId::Albums | PageId::Folders
-        );
-    let is_more = s.mobile_drawer_open || (!is_home && !is_liked && !is_library);
-    let tab_w = (usable_w / 4.0).max(64.0);
+fn dock_card(key: &'static str, width: f32, height: f32, palette: Palette) -> El {
+    col()
+        .key(key)
+        .size(width, height)
+        .radius(20.0)
+        .continuous_corners()
+        .fill(Color::srgb(palette.surface))
+        .border(1.0, Color::srgb(palette.border_subtle))
+        .shadow(
+            6.0,
+            18.0,
+            Color::srgba_u8(0, 0, 0, if palette.is_dark { 96 } else { 26 }),
+        )
+}
 
-    let tab_item = |key: &'static str,
-                    ic: &'static rune::Icon,
-                    title: &'static str,
-                    active: bool,
-                    on_press: fn(&mut State)| {
+/// 移动端底部四栏导航，点击「更多」唤起完整侧滑菜单。
+pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, width: f32) -> El {
+    let selected = match s.pages.page {
+        _ if s.mobile_drawer_open => 3,
+        PageId::Home => 0,
+        PageId::Liked => 1,
+        PageId::Library | PageId::Artists | PageId::Albums | PageId::Folders => 2,
+        _ => 3,
+    };
+    let items = [
+        (
+            "tab-home",
+            &icons::HOUSE,
+            strings.nav_home,
+            Some(PageId::Home),
+        ),
+        (
+            "tab-liked",
+            &icons::HEART,
+            strings.tr("喜欢", "Liked"),
+            Some(PageId::Liked),
+        ),
+        (
+            "tab-library",
+            &icons::LIBRARY,
+            strings.tr("曲库", "Library"),
+            Some(PageId::Library),
+        ),
+        ("tab-more", &icons::MENU, strings.tr("更多", "More"), None),
+    ];
+    let tab_w = ((width - 8.0) / items.len() as f32).max(1.0);
+    let mut tabs = row().px(4.0);
+    for (index, (key, ic, title, page)) in items.into_iter().enumerate() {
+        let active = selected == index;
         let fg = if active {
             palette.accent_fg
         } else {
             palette.muted
         };
-        col()
-            .key(key)
-            .role("tab")
-            .label(title.to_owned())
-            .focusable(true)
-            .w(tab_w)
-            .h(MOBILE_TAB_BAR_H)
-            .gap(3.0)
-            .items_center()
-            .justify_center()
-            .press_scale(0.94)
-            .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-            .child(icon_el(ic, 20.0, fg))
-            .child(label(title, 10.5, if active { 650.0 } else { 500.0 }, fg))
-            .on_press(on_press)
-    };
+        tabs = tabs.child(
+            col()
+                .key(key)
+                .role("tab")
+                .checked(active)
+                .label(title)
+                .focusable(true)
+                .size(tab_w, MOBILE_TAB_BAR_H)
+                .gap(3.0)
+                .items_center()
+                .justify_center()
+                .press_scale(0.94)
+                .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .child(icon_el(ic, 20.0, fg))
+                .child(label(title, 10.5, if active { 650.0 } else { 500.0 }, fg))
+                .on_press(move |state: &mut State| {
+                    let Some(s) = state else { return };
+                    if let Some(page) = page {
+                        s.pages.navigate(page);
+                        s.fullscreen = false;
+                        s.mobile_drawer_open = false;
+                    } else {
+                        s.mobile_drawer_open = !s.mobile_drawer_open;
+                    }
+                }),
+        );
+    }
 
-    row()
-        .key("mobile-tab-bar")
-        .w(usable_w)
-        .h(MOBILE_TAB_BAR_H)
-        .items_center()
-        .justify_between()
-        .fill(Color::srgb(palette.panel))
-        .border_sides([1.0, 0.0, 0.0, 0.0], Color::srgb(palette.border_subtle))
-        .child(tab_item(
-            "tab-home",
-            &icons::HOUSE,
-            if zh { "首页" } else { "Home" },
-            is_home,
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(PageId::Home);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            },
-        ))
-        .child(tab_item(
-            "tab-liked",
-            &icons::HEART,
-            if zh { "喜欢" } else { "Liked" },
-            is_liked,
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(PageId::Liked);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            },
-        ))
-        .child(tab_item(
-            "tab-library",
-            &icons::LIBRARY,
-            if zh { "曲库" } else { "Library" },
-            is_library,
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(PageId::Library);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            },
-        ))
-        .child(tab_item(
-            "tab-more",
-            &icons::MENU,
-            if zh { "更多" } else { "More" },
-            is_more,
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.mobile_drawer_open = !s.mobile_drawer_open;
-                }
-            },
-        ))
+    dock_card("mobile-tab-bar", width, MOBILE_TAB_BAR_H, palette)
+        .child(
+            el().key("mobile-tab-pill")
+                .absolute(4.0, 5.0)
+                .offset(selected as f32 * tab_w, 0.0)
+                .offset_motion(motion::SNAP)
+                .size(tab_w, MOBILE_TAB_BAR_H - 10.0)
+                .radius((MOBILE_TAB_BAR_H - 10.0) / 2.0)
+                .fill(palette.active_tint_bg()),
+        )
+        .child(tabs)
 }
 
 // 所有布局都按实际轨道宽度换算预览和提交位置，切换布局时保持已播放比例。
@@ -881,9 +881,8 @@ fn bar_lyric(s: &Session) -> Option<String> {
 }
 
 /// 移动端悬浮迷你播放条（对齐旧版 `PlayerBar.vue` `isMobile` 布局：顶部细进度条 + 封面/歌名 + 喜欢/播放/下一曲/队列）。
-pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usable_w: f32) -> El {
-    let card_w = (usable_w - 16.0).max(240.0);
-    let progress_w = (usable_w - 32.0).max(160.0);
+pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width: f32) -> El {
+    let progress_w = (width - 16.0).max(1.0);
     let progress_el = timeline(s, strings, palette, progress_w, 12.0, 3.0);
 
     let title = s.current_title();
@@ -892,20 +891,8 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
     let artist = lyric.as_deref().unwrap_or_else(|| s.current_artist());
     let is_liked = s.current_track_liked();
 
-    let card = col()
-        .key("mobile-player-bar")
-        .w(card_w)
-        .h(MOBILE_PLAYER_BAR_H)
+    dock_card("mobile-player-bar", width, MOBILE_PLAYER_BAR_H, palette)
         .px(8.0)
-        .radius(16.0)
-        .continuous_corners()
-        .fill(alpha(palette.panel, 0.96))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .shadow(
-            10.0,
-            26.0,
-            Color::srgba_u8(0, 0, 0, if palette.is_dark { 86 } else { 28 }),
-        )
         .child(el().w_full().mt(-2.0).child(progress_el))
         .child(
             row()
@@ -1050,14 +1037,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, usabl
                             },
                         )),
                 ),
-        );
-
-    row()
-        .key("mobile-player-wrap")
-        .w(usable_w)
-        .px(8.0)
-        .justify_center()
-        .child(card)
+        )
 }
 
 /// 底部播放条（完整支持 default / sidebar-full / floating 三种布局）。

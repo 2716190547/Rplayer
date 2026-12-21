@@ -38,9 +38,9 @@ use tray::{TrayCommand, TrayController, TraySnapshot};
 use ui::{LayoutClass, Locale, Palette, Strings, ThemeMode};
 use views_pages::{page_content, render_modal};
 use views_shell::{
-    MOBILE_HEADER_H, MOBILE_PLAYER_BAR_H, MOBILE_TAB_BAR_H, PLAYER_BAR_H, QUEUE_DRAWER_W,
-    SIDEBAR_COLLAPSED_W, SIDEBAR_EXPANDED_W, full_player, mobile_player_bar, mobile_tab_bar,
-    player_bar, queue_drawer, sidebar, top_header,
+    MOBILE_DOCK_GAP, MOBILE_DOCK_H, MOBILE_DOCK_INSET, MOBILE_DOCK_OVERLAP, MOBILE_HEADER_H,
+    PLAYER_BAR_H, QUEUE_DRAWER_W, SIDEBAR_COLLAPSED_W, SIDEBAR_EXPANDED_W, full_player,
+    mobile_player_bar, mobile_tab_bar, player_bar, queue_drawer, sidebar, top_header,
 };
 
 const WIDTH: f32 = 532.0;
@@ -1022,8 +1022,13 @@ fn mobile_shell(
 ) -> El {
     let layout = LayoutClass::Compact;
     let [top, right, bottom, left] = safe;
-    let body_h =
-        (usable_h - MOBILE_HEADER_H - MOBILE_PLAYER_BAR_H - MOBILE_TAB_BAR_H - 12.0).max(1.0);
+    // 横屏键盘弹出后若连一行都放不下，先给搜索结果让出空间。
+    let show_dock = usable_h >= MOBILE_HEADER_H + MOBILE_DOCK_H + 56.0;
+    let reserved = if show_dock {
+        MOBILE_DOCK_H - MOBILE_DOCK_OVERLAP
+    } else {
+        0.0
+    };
     let mut root = el()
         .key("shell-mobile")
         .w_full()
@@ -1035,22 +1040,31 @@ fn mobile_shell(
                 .h_full()
                 .pt(top)
                 .pr(right)
-                .pb(bottom)
+                .pb(bottom + reserved)
                 .pl(left)
                 .child(top_header(s, strings, palette, usable_w, layout, chrome))
-                .child(
-                    el().w(usable_w)
-                        .h(body_h)
-                        .child(page_content(s, strings, palette, usable_w, layout)),
-                )
-                .child(
-                    el().w(usable_w)
-                        .pb(8.0)
-                        .pt(4.0)
-                        .child(mobile_player_bar(s, strings, palette, usable_w)),
-                )
-                .child(mobile_tab_bar(s, strings, palette, usable_w)),
+                .child(page_content(s, strings, palette, usable_w, layout)),
         );
+    if show_dock {
+        let dock_w = (usable_w - 2.0 * MOBILE_DOCK_INSET).max(1.0);
+        let dock_y = top + usable_h - MOBILE_DOCK_H;
+        root = root
+            .child(
+                el().absolute(left, dock_y)
+                    .size(usable_w, MOBILE_DOCK_OVERLAP)
+                    .gradient(color::alpha(palette.bg, 0.0), Color::srgb(palette.bg))
+                    .no_window_drag(),
+            )
+            .child(
+                col()
+                    .key("mobile-dock")
+                    .absolute(left + MOBILE_DOCK_INSET, dock_y)
+                    .w(dock_w)
+                    .gap(MOBILE_DOCK_GAP)
+                    .child(mobile_player_bar(s, strings, palette, dock_w))
+                    .child(mobile_tab_bar(s, strings, palette, dock_w)),
+            );
+    }
 
     if s.mobile_drawer_open {
         let drawer_w = (usable_w * 0.80).clamp(240.0, 288.0);
@@ -1183,7 +1197,13 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     let hover_enter = Curve::tween(0.14, Easing::EASE_OUT);
     let hover_exit = Curve::tween(0.18, Easing::EASE_OUT);
 
-    // 保留两个稳定的图层。上滑时底页只保留退出画面，避免播放期间持续重建隐藏的列表。
+    if !s.motion_enabled {
+        cx.reduced_motion(true);
+    }
+    let animate = !cx.is_reduced_motion();
+    let open = Curve::tween(0.36, Easing::EASE_OUT);
+    let close = Curve::tween(0.26, Easing::EASE_IN);
+    // 底页退出时只保留画面，播放期间无需重建隐藏列表。收起时整页随外层缩放恢复。
     let mut base = el().key("base-layer").w_full().h_full();
     if !s.fullscreen {
         let shell = if layout.is_mobile() {
@@ -1195,15 +1215,15 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
                     s, &strings, palette, usable_w, usable_h, layout, chrome,
                 ))
         };
-        base = base.child(
-            el().key("shell-content")
-                .w_full()
-                .h_full()
-                .transition(Transition::identity().fade_last(0.01))
-                .transition_motion(rune::Anim::INSTANT, Curve::tween(0.39, Easing::EASE_IN))
-                .mount_whole()
-                .child(shell),
-        );
+        let content = el().key("shell-content").w_full().h_full();
+        let content = if animate {
+            let mut zoom = Transition::scale(0.96).fade_last(0.01);
+            zoom.insertion.opacity = 1.0;
+            content.transition(zoom).transition_motion(close, open)
+        } else {
+            content.transition(Transition::none())
+        };
+        base = base.child(content.child(shell.mount_whole()));
     }
     let mut root = el()
         .key("app-root")
@@ -1213,16 +1233,24 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .hover_motion_within(hover_enter, hover_exit)
         .child(base);
     if s.fullscreen {
-        root = root.child(
-            el().key("fullscreen-overlay")
-                .absolute(0.0, 0.0)
-                .size(w, h)
+        let overlay = el().key("fullscreen-overlay").absolute(0.0, 0.0).size(w, h);
+        let overlay = if animate {
+            root = root.child(
+                el().key("player-scrim")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .fill(Color::srgba_u8(0, 0, 0, 60))
+                    .transition(Transition::opacity())
+                    .transition_motion(open, close),
+            );
+            overlay
                 .transition(Transition::move_edge(rune::Edge::Bottom).fade_last(0.02))
-                .transition_motion(
-                    Curve::tween(0.36, Easing::EASE_OUT),
-                    Curve::tween(0.26, Easing::EASE_IN),
-                )
-                .child(full_player(s, &strings, palette, w, h, safe, chrome)),
+                .transition_motion(open, close)
+        } else {
+            overlay.transition(Transition::none())
+        };
+        root = root.child(
+            overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
         );
     }
     if let Some(modal) = render_modal(s, &strings, palette, usable_w) {
@@ -1783,32 +1811,106 @@ mod tests {
         }
     }
 
+    fn advance_frames(rt: &mut Runtime<State>, count: usize) {
+        for _ in 0..count {
+            rt.frame(0.016);
+        }
+    }
+
     #[test]
     fn desktop_cover_reveals_player_over_visible_shell_then_releases_it() {
         let s = Session::open("missing.wav".into(), Arc::new(|| {}));
         let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
         rt.frame(0.0);
         rt.click("bar-open-full");
-        for _ in 0..7 {
-            rt.frame(0.016);
-        }
+        advance_frames(&mut rt, 7);
         let ([_, y, _, _], alpha) = rt.presented("fullscreen-overlay").unwrap();
         assert!(
             y > 0.0 && y < 820.0 && alpha > 0.99,
             "y={y}, opacity={alpha}"
         );
-        assert!(rt.presented("shell-content").unwrap().1 > 0.99);
-        for _ in 0..25 {
-            rt.frame(0.016);
-        }
+        let ([x, _, width, _], opacity) = rt.presented("shell-content").unwrap();
+        assert!(
+            opacity > 0.99 && x > 0.0 && width < 1240.0,
+            "{x} {width} {opacity}"
+        );
+        let dim = rt.presented("player-scrim").unwrap().1;
+        assert!(dim > 0.0 && dim < 1.0);
+        advance_frames(&mut rt, 25);
         assert!(rt.presented("shell-content").is_none());
         assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
         rt.click("exit-fullscreen");
-        for _ in 0..20 {
-            rt.frame(0.016);
-        }
+        advance_frames(&mut rt, 10);
+        let y = rt.presented("fullscreen-overlay").unwrap().0[1];
+        let width = rt.presented("shell-content").unwrap().0[2];
+        let dim = rt.presented("player-scrim").unwrap().1;
+        assert!(y > 0.0 && y < 820.0 && dim > 0.0 && dim < 1.0);
+        assert!(width > 1240.0 * 0.96 && width < 1240.0, "{width}");
+        advance_frames(&mut rt, 10);
         assert!(rt.find("bar-open-full").is_some());
         assert!(rt.presented("fullscreen-overlay").is_none());
+        assert!(rt.presented("player-scrim").is_none());
+        assert_eq!(rt.presented("shell-content").unwrap().0[2], 1240.0);
+    }
+
+    #[test]
+    fn player_reverses_in_place_without_seeking_or_activating_hidden_tabs() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+        rt.on_key = app().on_key;
+        rt.frame(0.0);
+        let (x, y) = rt.find("tab-library").unwrap();
+        rt.state.as_mut().unwrap().refresh(7500);
+        rt.click("mobile-bar-open-full");
+        advance_frames(&mut rt, 6);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Home);
+        for key in [rune::Key::Escape, rune::Key::Text("f".into())] {
+            let before = rt.presented("fullscreen-overlay").unwrap().0[1];
+            rt.key(key.into());
+            rt.frame(0.016);
+            let after = rt.presented("fullscreen-overlay").unwrap().0[1];
+            assert!((after - before).abs() < 80.0, "{before} -> {after}");
+            for _ in 0..10 {
+                rt.frame(0.016);
+                let travel = rt.presented("fullscreen-overlay").unwrap().0[1] / 844.0;
+                let dim = rt.presented("player-scrim").unwrap().1;
+                assert!((travel + dim - 1.0).abs() < 0.01);
+            }
+            let moved = rt.presented("fullscreen-overlay").unwrap().0[1];
+            let s = rt.state.as_ref().unwrap();
+            assert_eq!(moved < before, s.fullscreen, "{before} -> {moved}");
+            assert!(!s.audio.seeking());
+            assert!((s.progress.get() / s.bar_width.get() - 0.375).abs() < 0.001);
+        }
+        advance_frames(&mut rt, 26);
+        assert!(rt.presented("shell-content").is_none());
+        assert!(rt.presented("page-scroll").is_none());
+        assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
+    }
+
+    #[test]
+    fn player_skips_travel_for_app_and_system_motion_preferences() {
+        for system in [false, true] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.motion_enabled = system;
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.set_system_reduced_motion(system);
+            rt.frame(0.0);
+            rt.click("mobile-bar-open-full");
+            rt.frame(0.016);
+            assert_eq!(rt.presented("fullscreen-overlay").unwrap().0[1], 0.0);
+            assert!(rt.presented("player-scrim").is_none());
+            rt.click("exit-fullscreen");
+            rt.frame(0.016);
+            assert_eq!(rt.presented("shell-content").unwrap().0[2], 390.0);
+            assert!(
+                rt.presented("fullscreen-overlay")
+                    .is_none_or(|(_, a)| a == 0.0)
+            );
+        }
     }
 
     #[test]
@@ -1892,7 +1994,7 @@ mod tests {
         let (x, y) = rt.find("timeline").unwrap();
         let (_, play_y) = rt.find("play").unwrap();
         assert!(y > 59.0 && play_y + 21.0 <= 852.0 - 34.0);
-        let target = x + (393.0 - 32.0) * 0.25;
+        let target = x + rt.presented("timeline").unwrap().0[2] * 0.25;
         rt.touch(1, TouchPhase::Started, x, y, 0.0);
         rt.touch(1, TouchPhase::Moved, target, y, 0.03);
         rt.frame(0.04);
@@ -2113,10 +2215,7 @@ mod tests {
             let mut rt = Runtime::new(Some(s), view, (390.0, 580.0), Env::new(false, 2.0));
             rt.frame(0.0);
             let (x, y) = rt.find("ob-next").unwrap();
-            assert!(
-                x < 390.0 && y + 18.0 <= 580.0 - MOBILE_PLAYER_BAR_H - MOBILE_TAB_BAR_H,
-                "{x} {y}"
-            );
+            assert!(x < 390.0 && y + 18.0 <= 580.0 - MOBILE_DOCK_H, "{x} {y}");
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.016);
@@ -2423,6 +2522,118 @@ mod tests {
         assert_eq!(ui::grid_cols(362.0, 160.0, 14.0, 2, 5), 2);
         assert_eq!(ui::grid_cols(960.0, 168.0, 14.0, 2, 5), 5);
         assert_eq!(ui::clamp_modal_width(390.0, 500.0), 358.0);
+    }
+
+    #[test]
+    fn landscape_keyboard_hides_dock_until_room_returns() {
+        let s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.click("tab-liked");
+        rt.frame(0.016);
+        rt.set_viewport((720.0, 375.0), 2.0);
+        rt.set_safe_area([0.0, 24.0, 20.0, 24.0]);
+        rt.set_keyboard_inset(210.0);
+        advance_frames(&mut rt, 60);
+        assert!(rt.presented("mobile-dock").is_none());
+        let ([_, y, _, height], _) = rt.presented("page-scroll").unwrap();
+        assert_eq!(y + height, 375.0 - 210.0);
+        rt.set_keyboard_inset(0.0);
+        advance_frames(&mut rt, 60);
+        assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Liked);
+        assert!(
+            (rt.find("mobile-tab-pill").unwrap().0 - rt.find("tab-liked").unwrap().0).abs() < 0.1
+        );
+        let ([_, y, _, height], _) = rt.presented("mobile-tab-bar").unwrap();
+        assert_eq!(y + height, 375.0 - 20.0 - MOBILE_DOCK_GAP);
+    }
+
+    #[test]
+    fn dock_follows_tabs_drawer_and_back_gesture() {
+        use rune::BackGestureEvent::Committed;
+        let s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        for (key, page) in [
+            ("tab-liked", PageId::Liked),
+            ("tab-library", PageId::Library),
+            ("tab-home", PageId::Home),
+            ("tab-more", PageId::Home),
+        ] {
+            let start = rt.find("mobile-tab-pill").unwrap().0;
+            let target = rt.find(key).unwrap().0;
+            rt.click(key);
+            advance_frames(&mut rt, 4);
+            let x = rt.find("mobile-tab-pill").unwrap().0;
+            assert!(
+                (start.min(target)..start.max(target)).contains(&x) && x != start,
+                "{key}: {start} -> {x} -> {target}"
+            );
+            advance_frames(&mut rt, 25);
+            assert!((rt.find("mobile-tab-pill").unwrap().0 - target).abs() < 0.1);
+            assert_eq!(rt.state.as_ref().unwrap().pages.page, page);
+        }
+        assert!(rt.state.as_ref().unwrap().mobile_drawer_open);
+        assert!(rt.back_gesture(Committed));
+        advance_frames(&mut rt, 30);
+        assert!(!rt.state.as_ref().unwrap().mobile_drawer_open);
+        assert!(
+            (rt.find("mobile-tab-pill").unwrap().0 - rt.find("tab-home").unwrap().0).abs() < 0.1
+        );
+        rt.click("bar-queue-toggle");
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().queue_open);
+        assert!(rt.back_gesture(Committed));
+        assert!(!rt.state.as_ref().unwrap().queue_open);
+    }
+
+    #[test]
+    fn floating_dock_clears_last_virtual_row_and_keyboard() {
+        use rune::TouchPhase;
+        for (w, h, keyboard) in [
+            (390.0, 844.0, 0.0),
+            (720.0, 375.0, 0.0),
+            (360.0, 640.0, 320.0),
+        ] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.pages.page = PageId::Library;
+            load_demo_library(&mut s, 10_000);
+            let mut rt = Runtime::new(Some(s), view, (w, h), Env::new(false, 2.0));
+            rt.set_safe_area([24.0, 10.0, 34.0, 18.0]);
+            rt.set_keyboard_inset(keyboard);
+            rt.frame(0.0);
+            rt.update(|_, tx| tx.scroll_into_view("lib-row-t-09999"));
+            advance_frames(&mut rt, 24);
+            let ([left, top, width, height], _) = rt.presented("mobile-player-bar").unwrap();
+            let ([x, y, tw, th], _) = rt.presented("mobile-tab-bar").unwrap();
+            assert_eq!((left, width), (x, tw));
+            assert_eq!(left, 18.0 + MOBILE_DOCK_INSET);
+            assert_eq!(left + width, w - 10.0 - MOBILE_DOCK_INSET);
+            assert_eq!(top + height + MOBILE_DOCK_GAP, y);
+            assert_eq!(y + th + MOBILE_DOCK_GAP, h - keyboard.max(34.0));
+            let ([_, row_y, _, row_h], _) = rt.presented("lib-row-t-09999").unwrap();
+            let start = rt.presented("page-scroll").unwrap().0[1];
+            assert!(
+                row_y >= start && row_y + row_h <= top,
+                "{w}: {row_y} + {row_h} outside {start}..{top}"
+            );
+            rt.update(|_, tx| tx.scroll_to_bottom_instant("page-scroll"));
+            rt.frame(0.016);
+            let ([_, row_y, _, row_h], _) = rt.presented("lib-row-t-09999").unwrap();
+            assert!(row_y >= start && row_y + row_h <= top);
+            let (x, y) = rt.find("lib-row-t-09999-like").unwrap();
+            rt.touch(1, TouchPhase::Started, x, y, 0.1);
+            rt.touch(1, TouchPhase::Ended, x, y, 0.15);
+            rt.frame(0.06);
+            assert!(
+                rt.state
+                    .as_ref()
+                    .unwrap()
+                    .pages
+                    .liked_ids
+                    .contains("t-09999")
+            );
+        }
     }
 
     #[test]
