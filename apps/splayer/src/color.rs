@@ -187,9 +187,50 @@ pub fn background_color(palette: CoverPalette, elapsed_ms: u64, motion_enabled: 
     lerp_rgb(palette.bg_primary, palette.bg_secondary, phase as f32)
 }
 
+/// 按渐变最亮端校验半透明译文，浅色封面只压暗背景，保留原始取色。
+pub fn player_colors(palette: CoverPalette, elapsed_ms: u64, motion: bool) -> (u32, u32, u32) {
+    let base = background_color(palette, elapsed_ms, motion);
+    let glow = if motion { 0.24 } else { 0.14 };
+    // 动效期间沿用两个端点所需的同一遮罩，防止跨越阈值时闪烁。
+    let needs_shade = |bg| {
+        let peak = lerp_rgb(bg, palette.accent, glow);
+        contrast(lerp_rgb(peak, 0xd4d4dc, 0.66), peak) < 4.5
+    };
+    let shade = if needs_shade(palette.bg_primary) || (motion && needs_shade(palette.bg_secondary))
+    {
+        0.55
+    } else {
+        0.0
+    };
+    let peak = lerp_rgb(lerp_rgb(base, palette.accent, glow), 0, shade);
+    let fg = readable_accent(palette.accent, peak, true);
+    (lerp_rgb(base, 0, shade), peak, fg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitles_remain_legible_over_bright_covers() {
+        for rgb in [
+            [255, 255, 255, 255],
+            [0, 0, 0, 255],
+            [255, 255, 0, 255],
+            [20, 240, 220, 255],
+        ] {
+            let palette = extract_palette_rgba(&rgb);
+            for motion in [true, false] {
+                for time in [0, 1500, 3000, 4500] {
+                    let (base, peak, fg) = player_colors(palette, time, motion);
+                    for bg in [base, peak] {
+                        assert!(contrast(fg, bg) >= 4.5);
+                        assert!(contrast(lerp_rgb(bg, 0xd4d4dc, 0.66), bg) >= 4.5);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn extracts_dominant_color_and_respects_motion_toggle() {

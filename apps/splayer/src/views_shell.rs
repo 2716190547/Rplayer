@@ -1559,7 +1559,7 @@ pub fn queue_drawer(
                         el().absolute(0.0, 14.0)
                             .size(3.0, 28.0)
                             .radius(1.5)
-                            .fill(Color::srgb(palette.accent))
+                            .fill(Color::srgb(palette.accent_fg))
                     } else {
                         el()
                     })
@@ -1845,14 +1845,8 @@ pub fn full_player(
     let artist = s.current_artist();
     let album = s.current_album();
     let is_liked = s.current_track_liked();
-    let bg_base = crate::color::background_color(s.cover_palette, s.elapsed_ms, s.motion_enabled);
-    let glow = if s.motion_enabled { 0.24 } else { 0.14 };
-    let bg_glow = alpha(s.cover_palette.accent, glow);
-    let cover_fg = crate::color::readable_accent(
-        s.cover_palette.accent,
-        crate::color::lerp_rgb(bg_base, s.cover_palette.accent, glow),
-        true,
-    );
+    let (bg_base, bg_glow, cover_fg) =
+        crate::color::player_colors(s.cover_palette, s.elapsed_ms, s.motion_enabled);
     // 沉浸页始终使用深色背景，队列也需要对应的文字和选中态。
     let palette = Palette::for_mode(crate::ui::ThemeMode::Dark, true, Some(palette.accent));
     let portrait = w - safe_left - safe_right < 820.0 || h - safe_top - safe_bottom < 500.0;
@@ -2189,7 +2183,7 @@ pub fn full_player(
                 [0.5, 0.28],
                 usable_w.max(300.0),
                 [
-                    (0.0, bg_glow),
+                    (0.0, Color::srgb(bg_glow)),
                     (0.55, alpha(bg_base, 0.38)),
                     (1.0, alpha(0x09090d, 0.94)),
                 ],
@@ -2394,15 +2388,28 @@ pub fn full_player(
                 .gap(6.0)
                 .items_center()
                 .child(badge(
-                    "LOCAL",
+                    if s.active_online_track.is_some() {
+                        "NETEASE"
+                    } else {
+                        "LOCAL"
+                    },
                     Color::srgba_u8(255, 255, 255, 28),
                     0xf4f4f6,
                     None,
                 ))
                 .child(badge(
-                    "WAV · PCM",
-                    alpha(s.cover_palette.accent, 0.3),
-                    0xffffff,
+                    &s.active_online_track
+                        .as_ref()
+                        .map(|t| t.format.clone())
+                        .unwrap_or_else(|| {
+                            s.path
+                                .extension()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_uppercase()
+                        }),
+                    Color::srgba_u8(255, 255, 255, 28),
+                    0xf4f4f6,
                     None,
                 ))
                 .child(if s.lyric_offset_ms != 0 {
@@ -2602,7 +2609,7 @@ pub fn full_player(
             [0.28, 0.36],
             (w * 0.65).max(300.0),
             [
-                (0.0, bg_glow),
+                (0.0, Color::srgb(bg_glow)),
                 (0.55, alpha(bg_base, 0.35)),
                 (1.0, alpha(0x09090d, 0.92)),
             ],

@@ -2513,7 +2513,7 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         )
                         .h(6.0)
                         .radius(3.0)
-                        .fill(Color::srgb(palette.accent)),
+                        .fill(Color::srgb(palette.accent_fg)),
                 ),
         );
 
@@ -3469,7 +3469,7 @@ fn onboarding_view(s: &Session, _strings: &Strings, palette: Palette, w: f32) ->
                                     .animated_width(bar_full_w * pct, motion::REFLOW)
                                     .h(4.0)
                                     .radius(2.0)
-                                    .fill(Color::srgb(palette.accent)),
+                                    .fill(Color::srgb(palette.accent_fg)),
                             ),
                     )
                     .child(row().w_full().justify_end().child(tabular_label(
@@ -3631,9 +3631,9 @@ pub fn render_modal(
                         .border(
                             1.0,
                             Color::srgb(if s.close_remember {
-                                palette.accent
+                                palette.accent_fg
                             } else {
-                                palette.border
+                                palette.muted
                             }),
                         )
                         .center()
@@ -3969,7 +3969,7 @@ pub fn render_modal(
                         .items_center()
                         .justify_end()
                         .child(el().size(10.0, bh).radius(5.0).fill(if s.eq_enabled {
-                            Color::srgb(palette.accent)
+                            Color::srgb(palette.accent_fg)
                         } else {
                             Color::srgb(palette.border)
                         }))

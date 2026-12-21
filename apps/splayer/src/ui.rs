@@ -145,8 +145,8 @@ impl Palette {
                 surface: 0xffffff,
                 surface_alt,
                 text: 0x232321,
-                muted: 0x6d6a62,
-                subtle: 0x625f58,
+                muted: 0x5d5a53,
+                subtle: 0x64615a,
                 accent,
                 accent_ink,
                 accent_fg,
@@ -1288,11 +1288,7 @@ pub fn switch_btn<S: 'static>(
         .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
         .size(44.0, 24.0)
         .radius(12.0)
-        .fill(Color::srgb(if on {
-            palette.accent
-        } else {
-            palette.border
-        }))
+        .fill(Color::srgb(if on { palette.accent } else { palette.muted }))
         .child(
             el().key(thumb_id.clone())
                 .matched(thumb_id)

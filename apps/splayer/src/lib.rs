@@ -2341,6 +2341,30 @@ mod tests {
     }
 
     #[test]
+    fn secondary_labels_and_controls_keep_contrast_on_composited_rows() {
+        for dark in [true, false] {
+            let p = Palette::for_mode(ThemeMode::System, dark, None);
+            let overlay = if dark { 0xffffff } else { 0 };
+            for bg in [p.bg, p.surface, p.panel, p.surface_alt] {
+                for fg in [p.muted, p.subtle, p.danger] {
+                    assert!(color::contrast(fg, bg) >= 4.5, "{fg:x} on {bg:x}");
+                }
+            }
+            for bg in [p.bg, p.panel, p.surface] {
+                for opacity in if dark { [14, 20] } else { [10, 14] } {
+                    let row = color::lerp_rgb(bg, overlay, opacity as f32 / 255.0);
+                    for fg in [p.muted, p.subtle, p.accent_fg] {
+                        assert!(color::contrast(fg, row) >= 4.5, "{fg:x} on {row:x}");
+                    }
+                }
+                let rail = color::lerp_rgb(bg, overlay, if dark { 36.0 } else { 26.0 } / 255.0);
+                assert!(color::contrast(p.accent_fg, rail) >= 3.0);
+            }
+            assert!(color::contrast(p.surface, p.muted) >= 3.0);
+        }
+    }
+
+    #[test]
     fn brand_navigation_and_short_onboarding() {
         for size in [(1440.0, 900.0), (840.0, 900.0), (393.0, 852.0)] {
             let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
