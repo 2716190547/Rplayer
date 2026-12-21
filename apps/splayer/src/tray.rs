@@ -3,7 +3,6 @@
 //! 或通过 `AppHandle` 安全恢复/退出主窗口，避免直接触碰 UI 状态。
 
 use rune::Waker;
-use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -27,51 +26,30 @@ pub struct TraySnapshot {
     pub zh: bool,
 }
 
-#[derive(Default)]
-struct WindowHooks {
-    open_main: Option<Box<dyn Fn() + Send + Sync>>,
-    quit_now: Option<Box<dyn Fn() + Send + Sync>>,
-}
-
-static WINDOW_HOOKS: OnceLock<Mutex<WindowHooks>> = OnceLock::new();
-
-/// 注册由 `main.rs` 注入的跨线程主窗口恢复与直接退出回调。
-pub fn register_window_hooks(
-    open_main: impl Fn() + Send + Sync + 'static,
-    quit_now: impl Fn() + Send + Sync + 'static,
-) {
-    let slot = WINDOW_HOOKS.get_or_init(|| Mutex::new(WindowHooks::default()));
-    if let Ok(mut guard) = slot.lock() {
-        guard.open_main = Some(Box::new(open_main));
-        guard.quit_now = Some(Box::new(quit_now));
-    }
-}
-
-/// 唤醒并显示主窗口（关闭态会重建 GPU 表面并恢复同一 `Session`）。
-pub fn request_open_main() {
-    if let Some(slot) = WINDOW_HOOKS.get()
-        && let Ok(guard) = slot.lock()
-        && let Some(f) = &guard.open_main
-    {
-        f();
-    }
-}
-
-/// 绕过关闭确认弹窗直接退出进程（供托盘菜单“彻底退出”使用）。
-pub fn request_quit_now() {
-    if let Some(slot) = WINDOW_HOOKS.get()
-        && let Ok(guard) = slot.lock()
-        && let Some(f) = &guard.quit_now
-    {
-        f();
-    }
-}
-
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod imp {
     use super::*;
     use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+    use std::sync::OnceLock;
     use std::sync::mpsc::{self, Receiver, Sender};
+
+    static APP: OnceLock<rune::AppHandle<crate::State>> = OnceLock::new();
+
+    pub(crate) fn register_app(handle: rune::AppHandle<crate::State>) {
+        let _ = APP.set(handle);
+    }
+
+    pub fn request_open_main() {
+        if let Some(app) = APP.get() {
+            app.open();
+        }
+    }
+
+    pub fn request_quit_now() {
+        if let Some(app) = APP.get() {
+            app.quit();
+        }
+    }
 
     pub struct TrayController {
         tray: Tray,
@@ -122,6 +100,13 @@ mod imp {
         pub fn sync(&mut self, snap: TraySnapshot) {
             if self.last.as_ref() == Some(&snap) {
                 return;
+            }
+            // 仅在托盘可用且进出后台时切换 Dock，最小化或遮挡窗口仍保留 Dock 入口。
+            #[cfg(target_os = "macos")]
+            if self.last.as_ref().is_some_and(|last| last.background_mode) != snap.background_mode
+                && let Some(app) = APP.get()
+            {
+                app.set_dock_icon(!snap.background_mode);
             }
             let tooltip = if snap.artist.is_empty() {
                 if snap.background_mode {
@@ -412,6 +397,10 @@ mod imp {
 mod imp {
     use super::*;
 
+    pub fn request_open_main() {}
+
+    pub fn request_quit_now() {}
+
     pub struct TrayController;
 
     impl TrayController {
@@ -427,4 +416,6 @@ mod imp {
     }
 }
 
-pub use imp::TrayController;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub(crate) use imp::register_app;
+pub use imp::{TrayController, request_open_main, request_quit_now};

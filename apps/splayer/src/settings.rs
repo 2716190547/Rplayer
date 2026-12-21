@@ -67,6 +67,9 @@ impl Session {
 
     /// 切换是否接收 Beta 测试版更新；开启后立即触发一次手动检测。
     pub fn set_include_beta_updates(&mut self, enabled: bool) {
+        if self.include_beta_updates == enabled {
+            return;
+        }
         self.include_beta_updates = enabled;
         save_preference("include_beta_updates", enabled.into());
         self.updater.on_channel_changed(enabled);
@@ -1295,35 +1298,57 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
         )
     };
 
+    let mut update_rows = vec![setting_row(
+        &format!("{} v{}", tr("版本", "Version"), env!("CARGO_PKG_VERSION")),
+        &update_desc,
+        check_btn,
+        palette,
+    )];
+    // 参照 Rclash：自动检测失败时提供对应通道的 GitHub Releases 兜底入口。
+    if matches!(s.updater.status, UpdateStatus::Error(_)) {
+        let fallback_url = if s.include_beta_updates {
+            updater::RELEASES_URL
+        } else {
+            updater::LATEST_RELEASE_URL
+        };
+        update_rows.push(setting_row(
+            "GitHub Releases",
+            tr(
+                "网络受限时可直接前往发布页下载",
+                "Open the releases page to download manually",
+            ),
+            about_url_btn(
+                "about-update-fallback",
+                Some(&icons::DOWNLOAD),
+                tr("前往下载", "Download"),
+                fallback_url,
+                palette.secondary_pill(),
+            ),
+            palette,
+        ));
+    }
+    update_rows.push(setting_row(
+        tr("接收 Beta 测试版更新", "Receive Beta Updates"),
+        tr(
+            "提前体验新功能，包含预发布测试版本",
+            "Get early access to prerelease builds before stable release",
+        ),
+        switch_btn(
+            "include_beta_updates",
+            s.include_beta_updates,
+            tr("接收 Beta 测试版更新", "Receive Beta Updates"),
+            palette,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.set_include_beta_updates(!s.include_beta_updates);
+                }
+            },
+        ),
+        palette,
+    ));
     let updates_card = setting_card(
         tr("软件更新", "Software Updates"),
-        vec![
-            setting_row(
-                &format!("{} v{}", tr("版本", "Version"), env!("CARGO_PKG_VERSION")),
-                &update_desc,
-                check_btn,
-                palette,
-            ),
-            setting_row(
-                tr("接收 Beta 测试版更新", "Receive Beta Updates"),
-                tr(
-                    "提前体验新功能，包含预发布测试版本",
-                    "Get early access to prerelease builds before stable release",
-                ),
-                switch_btn(
-                    "include_beta_updates",
-                    s.include_beta_updates,
-                    tr("接收 Beta 测试版更新", "Receive Beta Updates"),
-                    palette,
-                    |state: &mut State| {
-                        if let Some(s) = state {
-                            s.set_include_beta_updates(!s.include_beta_updates);
-                        }
-                    },
-                ),
-                palette,
-            ),
-        ],
+        update_rows,
         palette,
     );
 
@@ -1536,6 +1561,19 @@ mod tests {
         let s = rt.state.as_ref().unwrap();
         assert!(!s.include_beta_updates);
         assert_eq!(s.updater.status, UpdateStatus::Idle);
+
+        // 检测失败时兜底链接按 Beta 开关区分 /releases 与 /releases/latest。
+        rt.update(|state, _| {
+            state.as_mut().unwrap().updater.status = UpdateStatus::Error("timeout".into());
+        });
+        rt.click("about-update-fallback");
+        assert_eq!(rt.take_url_requests(), vec![updater::LATEST_RELEASE_URL]);
+        rt.click("include_beta_updates");
+        rt.update(|state, _| {
+            state.as_mut().unwrap().updater.status = UpdateStatus::Error("timeout".into());
+        });
+        rt.click("about-update-fallback");
+        assert_eq!(rt.take_url_requests(), vec![updater::RELEASES_URL]);
 
         // 窄屏 360px 下关键入口仍在视口宽度内。
         let mut narrow = Session::open("missing.wav".into(), Arc::new(|| {}));

@@ -3,8 +3,12 @@
 
 use rune::Waker;
 pub use splayer_core::update::{
-    LICENSE_URL, RELEASES_URL, REPO_URL, ReleaseInfo, is_newer_for_channel, website_url,
+    LATEST_RELEASE_URL, LICENSE_URL, RELEASES_URL, REPO_URL, ReleaseInfo, is_newer_for_channel,
+    website_url,
 };
+
+const INITIAL_CHECK_DELAY_MS: u64 = 30_000;
+const CHECK_INTERVAL_MS: u64 = 6 * 3600 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -26,6 +30,7 @@ pub struct UpdateState {
     pub status: UpdateStatus,
     pub checking: bool,
     serial: u64,
+    next_check_ms: Option<u64>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
     rx: Option<std::sync::mpsc::Receiver<UpdateEvent>>,
     #[cfg(all(
@@ -41,6 +46,7 @@ impl Default for UpdateState {
             status: UpdateStatus::Idle,
             checking: false,
             serial: 0,
+            next_check_ms: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
             rx: None,
             #[cfg(all(
@@ -60,6 +66,30 @@ impl UpdateState {
             target_os = "ios",
             target_os = "android"
         ))
+    }
+
+    /// 参照 Rclash：启动 30 秒后首次静默检查，此后每 6 小时自动复查。
+    pub fn schedule_startup_check(&mut self) {
+        if Self::supported() {
+            self.next_check_ms = Some(INITIAL_CHECK_DELAY_MS);
+        }
+    }
+
+    /// 在 `poll` 中触发到期的后台静默检测，并返回下一次需要唤醒的毫秒延迟。
+    pub fn poll_scheduled(&mut self, now_ms: u64, include_beta: bool, wake: &Waker) -> Option<u64> {
+        let due = self.next_check_ms?;
+        if !Self::supported() {
+            self.next_check_ms = None;
+            return None;
+        }
+        if now_ms < due {
+            return Some(due - now_ms);
+        }
+        self.next_check_ms = Some(now_ms.saturating_add(CHECK_INTERVAL_MS));
+        if !self.checking && !matches!(self.status, UpdateStatus::Available(_)) {
+            self.start_check(include_beta, false, wake.clone());
+        }
+        Some(CHECK_INTERVAL_MS)
     }
 
     pub fn start_check(&mut self, include_beta: bool, manual: bool, wake: Waker) {
@@ -142,48 +172,7 @@ impl UpdateState {
         }
     }
 
-    pub fn drain(&mut self, current_include_beta: bool) -> bool {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-        {
-            let Some(rx) = self.rx.as_ref() else {
-                return false;
-            };
-            let mut changed = false;
-            while let Ok(evt) = rx.try_recv() {
-                if evt.serial != self.serial || evt.include_beta != current_include_beta {
-                    continue;
-                }
-                self.checking = false;
-                changed = true;
-                self.status = match evt.result {
-                    Ok(Some(info)) => UpdateStatus::Available(info),
-                    Ok(None) => {
-                        if evt.manual {
-                            UpdateStatus::Latest
-                        } else {
-                            UpdateStatus::Idle
-                        }
-                    }
-                    Err(err) => {
-                        if evt.manual {
-                            UpdateStatus::Error(err)
-                        } else {
-                            UpdateStatus::Idle
-                        }
-                    }
-                };
-            }
-            changed
-        }
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-        {
-            let _ = current_include_beta;
-            false
-        }
-    }
-
-    #[cfg(test)]
-    pub fn apply_event_for_test(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
+    fn apply_event(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
         if evt.serial != self.serial || evt.include_beta != current_include_beta {
             return false;
         }
@@ -207,11 +196,58 @@ impl UpdateState {
         };
         true
     }
+
+    pub fn drain(&mut self, current_include_beta: bool) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+        {
+            let mut events = Vec::new();
+            if let Some(rx) = self.rx.as_ref() {
+                while let Ok(evt) = rx.try_recv() {
+                    events.push(evt);
+                }
+            }
+            let mut changed = false;
+            for evt in events {
+                changed |= self.apply_event(evt, current_include_beta);
+            }
+            changed
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        {
+            let _ = current_include_beta;
+            false
+        }
+    }
+
+    #[cfg(test)]
+    pub fn apply_event_for_test(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
+        self.apply_event(evt, current_include_beta)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_check_waits_30s_then_repeats_every_six_hours() {
+        let mut st = UpdateState::default();
+        let wake: Waker = std::sync::Arc::new(|| {});
+        st.schedule_startup_check();
+        assert_eq!(st.poll_scheduled(0, false, &wake), Some(30_000));
+        assert!(!st.checking);
+        assert_eq!(
+            st.poll_scheduled(30_000, false, &wake),
+            Some(6 * 3600 * 1000)
+        );
+        assert!(st.checking);
+        st.checking = false;
+        assert_eq!(
+            st.poll_scheduled(30_000 + 60_000, false, &wake),
+            Some(6 * 3600 * 1000 - 60_000)
+        );
+        assert!(!st.checking);
+    }
 
     #[test]
     fn switching_channel_clears_ineligible_prerelease_and_stale_responses() {

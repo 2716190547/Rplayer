@@ -159,6 +159,7 @@ pub struct Session {
     pub hub: DesktopHub,
     pub account: Option<AccountHandle>,
     pub active_online_track: Option<CatalogRow>,
+    saved_queue_account_id: Option<i64>,
     pending_likes: VecDeque<LikeChange>,
     online_source: Option<account_sync::AudioSource>,
     playback: playback::Playback,
@@ -212,7 +213,7 @@ fn setup(state: &mut State, wake: Waker) {
         session.restore_playback_state(saved);
     }
     session.start_tray();
-    session.start_update_check();
+    session.updater.schedule_startup_check();
     #[cfg(not(target_arch = "wasm32"))]
     session.start_account_sync();
     *state = Some(session);
@@ -408,6 +409,7 @@ impl Session {
             hub,
             account: None,
             active_online_track: None,
+            saved_queue_account_id: None,
             pending_likes: VecDeque::new(),
             online_source: None,
             playback: playback::Playback::new(),
@@ -518,13 +520,6 @@ impl Session {
         let handle = AccountHandle::start(self.wake.clone());
         handle.send(AccountCmd::Startup);
         self.account = Some(handle);
-    }
-
-    pub fn start_update_check(&mut self) {
-        if updater::UpdateState::supported() {
-            self.updater
-                .start_check(self.include_beta_updates, false, self.wake.clone());
-        }
     }
 
     pub fn send_account_cmd(&mut self, cmd: AccountCmd) {
@@ -840,6 +835,11 @@ impl Session {
             AccountEvent::AccountHydrated(payload) => {
                 let was_logged_in = self.pages.is_logged_in();
                 if let Some(profile) = payload.profile {
+                    if let Some(saved_uid) = self.saved_queue_account_id.take()
+                        && saved_uid != profile.user_id
+                    {
+                        self.strip_online_queue_items();
+                    }
                     self.cancel_qr();
                     self.cookie_input = TextEdit::new("");
                     self.pages.session = SessionState::Active { profile };
@@ -1011,7 +1011,9 @@ impl Session {
                 self.pages.sync_status = "已退出登录".to_string();
                 self.pages.sync_error = None;
                 self.pages.last_synced_at = None;
+                self.saved_queue_account_id = None;
                 self.stop_online();
+                self.strip_online_queue_items();
                 self.playlist_loads.clear();
             }
         }
@@ -1187,7 +1189,11 @@ impl Session {
     }
 
     pub fn save_playback_snapshot(&self) {
-        let account_id = self.pages.user_profile().map(|p| p.user_id);
+        let account_id = self
+            .pages
+            .user_profile()
+            .map(|p| p.user_id)
+            .or(self.saved_queue_account_id);
         let state = local_state::SavedPlaybackState {
             account_id,
             items: self
@@ -1206,10 +1212,46 @@ impl Session {
         local_state::save_playback_state(&state);
     }
 
+    fn strip_online_queue_items(&mut self) {
+        let has_online = self
+            .hub
+            .queue
+            .items()
+            .iter()
+            .any(|item| item.path.is_none() && item.source != "local");
+        if !has_online {
+            return;
+        }
+        let repeat = self.hub.queue.repeat_one;
+        let old_current = self.hub.queue.current_slot();
+        let mut next_current = None;
+        let mut kept = Vec::new();
+        for (idx, item) in self.hub.queue.items().iter().cloned().enumerate() {
+            if item.path.is_some() || item.source == "local" {
+                if old_current == Some(idx) {
+                    next_current = Some(kept.len());
+                }
+                kept.push(item);
+            }
+        }
+        let idx = next_current.unwrap_or(0);
+        let mut q = splayer_core::queue::Queue::new(kept, idx);
+        q.repeat_one = repeat;
+        self.hub.queue = q;
+        self.active_online_track = None;
+    }
+
     /// 重启恢复轻量播放现场，默认保持暂停态，不持久化临时在线 URL。
+    /// 启动时账号状态尚未同步完成，先保留原账号归属并延后到账号水合/登出时剥离。
     pub fn restore_playback_state(&mut self, saved: local_state::SavedPlaybackState) {
-        let account_id = self.pages.user_profile().map(|p| p.user_id);
-        let saved = saved.filter_for_account(account_id);
+        let current_account = self.pages.user_profile().map(|p| p.user_id);
+        let saved = if current_account.is_some() {
+            self.saved_queue_account_id = None;
+            saved.filter_for_account(current_account)
+        } else {
+            self.saved_queue_account_id = saved.account_id;
+            saved
+        };
         self.volume = saved.volume.clamp(0.0, 1.0);
         self.muted = saved.muted;
         self.audio
@@ -1571,7 +1613,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
                 local_state::LocalLibraryEvent::Done { dirs, rows, error } => {
                     s.pages.local_scanning = false;
                     s.pages.local_scan_dirs = dirs;
-                    if !rows.is_empty() || s.pages.local_scan_dirs.is_empty() {
+                    if error.is_none() || !rows.is_empty() {
                         s.pages.replace_library(rows, false);
                     }
                     s.pages.local_scan_progress = error.unwrap_or_else(|| "扫描完成".into());
@@ -1583,6 +1625,9 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     let file_changed = lyrics::poll_files(s);
     let had_update_events = s.updater.drain(s.include_beta_updates);
+    if let Some(delay_ms) = s.updater.poll_scheduled(now, s.include_beta_updates, &s.wake) {
+        tx.wake_after(Duration::from_millis(delay_ms));
+    }
     let account_events = s
         .account
         .as_ref()
@@ -2232,9 +2277,7 @@ pub fn set_app_handle(handle: rune::AppHandle<State>) {
             }
         });
     }
-    let open_handle = handle.clone();
-    let quit_handle = handle;
-    tray::register_window_hooks(move || open_handle.open(), move || quit_handle.quit());
+    tray::register_app(handle);
 }
 
 /// 拦截用户主动关闭窗口（红叉 / Cmd+W），按偏好直接动作或弹出确认框。
@@ -3476,6 +3519,86 @@ mod tests {
         assert_eq!(s.pages.liked_tab, LikedTab::Local);
         assert_eq!(s.pages.playlists.len(), local_pl_count);
         assert!(s.pages.online_liked_ids.is_empty());
+    }
+
+    #[test]
+    fn restore_playback_keeps_online_queue_until_account_mismatch_or_logout() {
+        let saved = local_state::SavedPlaybackState {
+            account_id: Some(100),
+            items: vec![
+                local_state::SavedQueueItem {
+                    id: "local-1".into(),
+                    source: "local".into(),
+                    title: "L".into(),
+                    artist: "".into(),
+                    album: "".into(),
+                    folder: "".into(),
+                    format: "WAV".into(),
+                    duration_ms: 1000,
+                    path: Some(PathBuf::from("missing.wav")),
+                    cover_url: None,
+                    cloud: false,
+                    fee: None,
+                },
+                local_state::SavedQueueItem {
+                    id: "42".into(),
+                    source: "netease".into(),
+                    title: "O".into(),
+                    artist: "".into(),
+                    album: "".into(),
+                    folder: "".into(),
+                    format: "".into(),
+                    duration_ms: 2000,
+                    path: None,
+                    cover_url: None,
+                    cloud: false,
+                    fee: None,
+                },
+            ],
+            current_index: Some(1),
+            repeat_one: false,
+            position_ms: 3000,
+            volume: 0.5,
+            muted: false,
+        };
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.restore_playback_state(saved);
+        assert_eq!(s.hub.queue.len(), 2);
+        assert_eq!(s.saved_queue_account_id, Some(100));
+
+        // 账号同步返回另一账号时剥离原账号在线曲目，仅保留本地项。
+        let payload = account_sync::AccountHydratePayload {
+            profile: Some(splayer_core::netease::UserProfile {
+                user_id: 200,
+                nickname: "other".into(),
+                avatar_url: None,
+                background_url: None,
+                signature: None,
+                vip_type: None,
+                gender: None,
+                province: None,
+                city: None,
+            }),
+            level: None,
+            playlists: Vec::new(),
+            liked_ids: Vec::new(),
+            liked_tracks: Vec::new(),
+            daily_songs: Vec::new(),
+            cloud_tracks: Vec::new(),
+            cloud_count: 0,
+            cloud_size: 0,
+            cloud_max_size: 0,
+            sub_albums: Vec::new(),
+            sub_artists: Vec::new(),
+            history: Vec::new(),
+            history_total: 0,
+            search_history: Vec::new(),
+            last_synced_at: None,
+        };
+        s.apply_account_event(AccountEvent::AccountHydrated(Box::new(payload)));
+        assert_eq!(s.hub.queue.len(), 1);
+        assert_eq!(s.hub.queue.items()[0].id, "local-1");
+        assert_eq!(s.saved_queue_account_id, None);
     }
 
     #[test]

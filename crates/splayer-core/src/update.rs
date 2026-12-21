@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub const REPO_URL: &str = "https://github.com/2716190547/Rplayer";
 pub const RELEASES_URL: &str = "https://github.com/2716190547/Rplayer/releases";
+pub const LATEST_RELEASE_URL: &str =
+    "https://github.com/2716190547/Rplayer/releases/latest";
 pub const LICENSE_URL: &str = "https://github.com/2716190547/Rplayer/blob/main/LICENSE";
 pub const WEBSITE_EN: &str = "https://2716190547.github.io/Rplayer/";
 pub const WEBSITE_ZH_CN: &str = "https://2716190547.github.io/Rplayer/zh-cn/";

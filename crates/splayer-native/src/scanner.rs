@@ -315,6 +315,7 @@ where
     }
 
     // 仅在完整扫描未取消时清理本次目录内已被删除的物理文件记录，避免取消扫描误删。
+    // 跳过当前不存在或未挂载的扫描目录，避免拔出外置盘后误清空曲库。
     if !cancelled {
         let found: HashSet<String> = audio_files
             .iter()
@@ -322,26 +323,26 @@ where
             .collect();
         let norm_dirs: Vec<String> = dirs
             .iter()
+            .filter(|d| Path::new(d.as_str()).is_dir())
             .map(|d| {
                 let s = d.trim_end_matches(['/', '\\']).to_lowercase();
                 if s.is_empty() { d.to_lowercase() } else { s }
             })
             .collect();
-        let mut guard = conn.lock().map_err(|e| e.to_string())?;
-        let stale: Vec<String> = db::get_file_records(&guard)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|r| {
-                let lower = r.path.to_lowercase();
-                let in_scope = norm_dirs.iter().any(|d| {
-                    lower.starts_with(d)
-                        && matches!(lower.as_bytes().get(d.len()), Some(b'/' | b'\\'))
-                });
-                (in_scope && !found.contains(&lower)).then_some(r.path)
-            })
-            .collect();
-        if !stale.is_empty() {
-            let _ = db::delete_tracks_by_paths(&mut guard, &stale)?;
+        if !norm_dirs.is_empty() {
+            let mut guard = conn.lock().map_err(|e| e.to_string())?;
+            let stale: Vec<String> = db::get_file_records(&guard)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|r| {
+                    let lower = r.path.to_lowercase();
+                    let in_scope = norm_dirs.iter().any(|d| path_in_dir(&lower, d));
+                    (in_scope && !found.contains(&lower)).then_some(r.path)
+                })
+                .collect();
+            if !stale.is_empty() {
+                let _ = db::delete_tracks_by_paths(&mut guard, &stale)?;
+            }
         }
     }
 
@@ -481,4 +482,59 @@ pub fn parse_audio_file(
         quality,
         cover_path,
     )
+}
+
+fn path_in_dir(lower_path: &str, lower_dir: &str) -> bool {
+    if matches!(lower_dir, "/" | "\\") {
+        lower_path.starts_with(lower_dir)
+    } else {
+        lower_path.starts_with(lower_dir)
+            && matches!(lower_path.as_bytes().get(lower_dir.len()), Some(b'/' | b'\\'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_dir_keeps_tracks_and_root_dir_matches_boundary() {
+        assert!(path_in_dir("/music/a.flac", "/"));
+        assert!(path_in_dir("/music/a.flac", "/music"));
+        assert!(!path_in_dir("/music2/a.flac", "/music"));
+
+        let base = tempfile::tempdir().unwrap();
+        let real_dir = base.path().join("present");
+        let missing_dir = base.path().join("unmounted");
+        fs::create_dir_all(&real_dir).unwrap();
+        let track = Track {
+            id: "offline-1".into(),
+            source: "local".into(),
+            path: Some(missing_dir.join("song.flac").to_string_lossy().into_owned()),
+            cue_path: None,
+            cue_audio_path: None,
+            cue_start_ms: None,
+            cue_end_ms: None,
+            title: "Song".into(),
+            track: None,
+            artists: vec![],
+            album: None,
+            duration: 1000,
+            cover: None,
+            file_size: Some(10),
+            mtime: Some(1),
+            ctime: Some(1),
+            quality: None,
+        };
+        let mut conn = db::init_database(&base.path().join("library.db")).unwrap();
+        db::upsert_tracks(&mut conn, &[track]).unwrap();
+        let mutex = Mutex::new(conn);
+        let dirs = vec![
+            real_dir.to_string_lossy().into_owned(),
+            missing_dir.to_string_lossy().into_owned(),
+        ];
+        let cancel = AtomicBool::new(false);
+        scan_directories(&mutex, &dirs, true, &base.path().join("covers"), &cancel, |_| {}).unwrap();
+        assert_eq!(db::get_tracks(&mutex.lock().unwrap()).unwrap().len(), 1);
+    }
 }
