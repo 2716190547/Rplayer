@@ -6,8 +6,8 @@ use crate::{
     icons, lyrics,
     pages::{CloseBehavior, LayoutMode, ModalKind, PageId, SettingsTab},
     ui::{
-        Palette, Strings, ThemeMode, action_button, badge, label, motion, pill_btn, section_header,
-        seg_tab, segmented_tabs, setting_card, setting_row, switch_btn,
+        Palette, PillStyle, Strings, ThemeMode, action_button, badge, label, motion, pill_btn,
+        section_header, seg_tab, segmented_tabs, setting_card, setting_row, switch_btn,
     },
 };
 use rune::{Color, Curve, Easing, El, Transition, Tx, col, el, row};
@@ -250,9 +250,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                             if zh { "均衡器" } else { "Equalizer" },
                             32.0,
                             14.0,
-                            Color::srgb(palette.surface_alt),
-                            palette.text,
-                            None,
+                            palette.secondary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state { s.modal_kind = Some(ModalKind::Equalizer); }
                             },
@@ -268,9 +266,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                             if zh { "调节" } else { "Adjust" },
                             32.0,
                             14.0,
-                            Color::srgb(palette.surface_alt),
-                            palette.text,
-                            None,
+                            palette.secondary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state { s.modal_kind = Some(ModalKind::Speed); }
                             },
@@ -292,9 +288,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                             if s.sleep_timer_min.is_some() { "管理" } else { "设置" },
                             32.0,
                             14.0,
-                            Color::srgb(palette.surface_alt),
-                            palette.text,
-                            None,
+                            palette.secondary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state { s.modal_kind = Some(ModalKind::SleepTimer); }
                             },
@@ -373,7 +367,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                 ("offset-zero", format!("{:+.1} s", s.lyric_offset_ms as f32 / 1000.0), 0),
                 ("offset-plus", "+0.5 s".into(), 500),
             ] {
-                offsets = offsets.child(pill_btn(key, None, &label, 32.0, 9.0, palette.active_tint_bg(), palette.accent_fg, None, move |state: &mut State| {
+                offsets = offsets.child(pill_btn(key, None, &label, 32.0, 9.0, PillStyle {bg:palette.active_tint_bg(),fg:palette.accent_fg,border:None}, move |state: &mut State| {
                     if let Some(s) = state { s.set_lyric_offset(if delta == 0 { 0 } else { s.lyric_offset_ms + delta }); }
                 }));
             }
@@ -828,9 +822,7 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             if zh { "旧版导入" } else { "Import Legacy" },
             32.0,
             12.0,
-            Color::srgb(palette.accent),
-            palette.accent_ink,
-            None,
+            palette.primary_pill(),
             |state: &mut State| {
                 if let Some(s) = state {
                     s.send_account_cmd(AccountCmd::ImportLegacy);
@@ -849,9 +841,7 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             },
             32.0,
             12.0,
-            Color::srgb(palette.surface_alt),
-            palette.text,
-            None,
+            palette.secondary_pill(),
             |state: &mut State| {
                 if let Some(s) = state {
                     s.modal_kind = Some(ModalKind::Login);
@@ -883,9 +873,7 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                     if zh { "立即同步" } else { "Sync" },
                     32.0,
                     12.0,
-                    Color::srgb(palette.surface_alt),
-                    palette.text,
-                    None,
+                    palette.secondary_pill(),
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.send_account_cmd(AccountCmd::SyncAll);
@@ -921,9 +909,11 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                 if zh { "退出" } else { "Logout" },
                 32.0,
                 12.0,
-                Color::srgb(palette.surface_alt),
-                palette.danger,
-                None,
+                PillStyle {
+                    bg: Color::srgb(palette.surface_alt),
+                    fg: palette.danger,
+                    border: None,
+                },
                 |state: &mut State| {
                     if let Some(s) = state {
                         s.send_account_cmd(AccountCmd::Logout);

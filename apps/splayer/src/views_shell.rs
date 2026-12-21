@@ -6,9 +6,9 @@ use crate::{
     icons, lyrics,
     pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
     ui::{
-        LayoutClass, Palette, Strings, ThemeMode, badge, cover_art, icon_btn, icon_button_base,
-        icon_el, label, label_color, like_action, motion, pill_btn, seek_bar, sidebar_item,
-        swap_icon, tabular_label, timestamp, volume_bar,
+        LayoutClass, Palette, PillStyle, Strings, ThemeMode, badge, cover_art, icon_btn,
+        icon_button_base, icon_el, label, label_color, like_action, motion, pill_btn, seek_bar,
+        sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
     },
 };
 use rune::{
@@ -37,11 +37,11 @@ pub fn sidebar(
     palette: Palette,
     height: f32,
     collapsed: bool,
-    drawer_mode: bool,
-    drawer_width: f32,
+    drawer_width: Option<f32>,
     is_tablet: bool,
 ) -> El {
-    let width = if drawer_mode {
+    let drawer_mode = drawer_width.is_some();
+    let width = if let Some(drawer_width) = drawer_width {
         drawer_width
     } else if collapsed {
         SIDEBAR_COLLAPSED_W
@@ -127,12 +127,12 @@ pub fn sidebar(
                         16.0,
                         palette.muted,
                         palette.hover_bg(),
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.mobile_drawer_open = false;
-                            }
-                        },
                     )
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.mobile_drawer_open = false;
+                        }
+                    })
                 } else if collapsed {
                     el()
                 } else {
@@ -148,12 +148,12 @@ pub fn sidebar(
                         15.0,
                         palette.subtle,
                         palette.hover_bg(),
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.sidebar_collapsed = !s.sidebar_collapsed;
-                            }
-                        },
                     )
+                    .on_press(|state: &mut State| {
+                        if let Some(s) = state {
+                            s.sidebar_collapsed = !s.sidebar_collapsed;
+                        }
+                    })
                 }),
         );
 
@@ -205,22 +205,17 @@ pub fn sidebar(
         ),
     ];
     for (key, ic, title, target) in discover_items {
-        menu = menu.child(sidebar_item(
-            key,
-            ic,
-            title,
-            page == target,
-            collapsed,
-            palette,
-            None,
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(target);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            },
-        ));
+        menu = menu.child(
+            sidebar_item(key, ic, title, page == target, collapsed, palette, None).on_press(
+                move |state: &mut State| {
+                    if let Some(s) = state {
+                        s.pages.navigate(target);
+                        s.fullscreen = false;
+                        s.mobile_drawer_open = false;
+                    }
+                },
+            ),
+        );
     }
 
     menu = menu.child(
@@ -251,22 +246,24 @@ pub fn sidebar(
     } else {
         None
     };
-    menu = menu.child(sidebar_item(
-        "nav-liked",
-        &icons::HEART,
-        strings.nav_liked,
-        page == PageId::Liked,
-        collapsed,
-        palette,
-        liked_badge,
-        |state: &mut State| {
+    menu = menu.child(
+        sidebar_item(
+            "nav-liked",
+            &icons::HEART,
+            strings.nav_liked,
+            page == PageId::Liked,
+            collapsed,
+            palette,
+            liked_badge,
+        )
+        .on_press(|state: &mut State| {
             if let Some(s) = state {
                 s.pages.navigate(PageId::Liked);
                 s.fullscreen = false;
                 s.mobile_drawer_open = false;
             }
-        },
-    ));
+        }),
+    );
     let personal_items: [(&'static str, &'static rune::Icon, &'static str, PageId); 6] = [
         (
             "nav-favorites",
@@ -311,22 +308,17 @@ pub fn sidebar(
         } else {
             None
         };
-        menu = menu.child(sidebar_item(
-            key,
-            ic,
-            title,
-            page == target,
-            collapsed,
-            palette,
-            trailing,
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(target);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            },
-        ));
+        menu = menu.child(
+            sidebar_item(key, ic, title, page == target, collapsed, palette, trailing).on_press(
+                move |state: &mut State| {
+                    if let Some(s) = state {
+                        s.pages.navigate(target);
+                        s.fullscreen = false;
+                        s.mobile_drawer_open = false;
+                    }
+                },
+            ),
+        );
     }
 
     // 第 3 组：我的歌单（含 + 新建按钮）
@@ -347,21 +339,23 @@ pub fn sidebar(
                     .items_center()
                     .justify_between()
                     .child(label(strings.group_playlists, 10.5, 600.0, palette.subtle))
-                    .child(icon_btn(
-                        "sidebar-create-playlist",
-                        &icons::PLUS,
-                        strings.tr("新建歌单", "Create playlist"),
-                        22.0,
-                        14.0,
-                        palette.muted,
-                        palette.hover_bg(),
-                        |state: &mut State| {
+                    .child(
+                        icon_btn(
+                            "sidebar-create-playlist",
+                            &icons::PLUS,
+                            strings.tr("新建歌单", "Create playlist"),
+                            22.0,
+                            14.0,
+                            palette.muted,
+                            palette.hover_bg(),
+                        )
+                        .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.new_playlist_input.replace_text("");
                                 s.modal_kind = Some(ModalKind::CreatePlaylist);
                             }
-                        },
-                    )),
+                        }),
+                    ),
             );
         for pl in s.pages.playlists.iter().take(24) {
             let pl_id = pl.id.clone();
@@ -372,21 +366,23 @@ pub fn sidebar(
             } else {
                 pl.track_ids.len()
             };
-            menu = menu.child(sidebar_item(
-                format!("nav-pl-{}", pl.id),
-                &icons::LIST_MUSIC,
-                &pl.name,
-                active,
-                false,
-                palette,
-                Some(label(&count.to_string(), 11.0, 500.0, palette.subtle)),
-                move |state: &mut State| {
+            menu = menu.child(
+                sidebar_item(
+                    format!("nav-pl-{}", pl.id),
+                    &icons::LIST_MUSIC,
+                    &pl.name,
+                    active,
+                    false,
+                    palette,
+                    Some(label(&count.to_string(), 11.0, 500.0, palette.subtle)),
+                )
+                .on_press(move |state: &mut State| {
                     if let Some(s) = state {
                         s.open_playlist(&pl_id);
                         s.mobile_drawer_open = false;
                     }
-                },
-            ));
+                }),
+            );
         }
     }
 
@@ -398,39 +394,43 @@ pub fn sidebar(
         .py(6.0)
         .gap(1.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], Color::srgb(palette.border_subtle))
-        .child(sidebar_item(
-            "nav-settings",
-            &icons::SETTINGS,
-            strings.nav_settings,
-            page == PageId::Settings,
-            collapsed,
-            palette,
-            None,
-            |state: &mut State| {
+        .child(
+            sidebar_item(
+                "nav-settings",
+                &icons::SETTINGS,
+                strings.nav_settings,
+                page == PageId::Settings,
+                collapsed,
+                palette,
+                None,
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.pages.navigate(PageId::Settings);
                     s.fullscreen = false;
                     s.mobile_drawer_open = false;
                 }
-            },
-        ));
+            }),
+        );
     if show_onboarding {
-        footer = footer.child(sidebar_item(
-            "nav-onboarding",
-            &icons::SPARKLES,
-            strings.nav_onboarding,
-            page == PageId::Onboarding,
-            collapsed,
-            palette,
-            None,
-            |state: &mut State| {
+        footer = footer.child(
+            sidebar_item(
+                "nav-onboarding",
+                &icons::SPARKLES,
+                strings.nav_onboarding,
+                page == PageId::Onboarding,
+                collapsed,
+                palette,
+                None,
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.pages.navigate(PageId::Onboarding);
                     s.fullscreen = false;
                     s.mobile_drawer_open = false;
                 }
-            },
-        ));
+            }),
+        );
     }
 
     let mut aside = col()
@@ -542,63 +542,69 @@ pub fn top_header(
         .child(search_field);
 
     if !s.search_input.text.is_empty() {
-        search_box = search_box.child(icon_btn(
-            "clear-header-search",
-            &icons::CLOSE,
-            strings.tr("清空搜索", "Clear search"),
-            22.0,
-            13.0,
-            palette.muted,
-            palette.hover_bg(),
-            |state: &mut State| {
+        search_box = search_box.child(
+            icon_btn(
+                "clear-header-search",
+                &icons::CLOSE,
+                strings.tr("清空搜索", "Clear search"),
+                22.0,
+                13.0,
+                palette.muted,
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.search_input.replace_text("");
                     s.pages.search_query.clear();
                 }
-            },
-        ));
+            }),
+        );
     }
 
     let mut left_group = row().gap(if mobile { 4.0 } else { 8.0 }).items_center();
     if !mobile || can_back {
-        left_group = left_group.child(icon_btn(
-            "nav-back",
-            &icons::CHEVRON_LEFT,
-            strings.tr("后退", "Back"),
-            if mobile { 30.0 } else { 32.0 },
-            16.0,
-            if can_back {
-                palette.text
-            } else {
-                palette.subtle
-            },
-            palette.hover_bg(),
-            |state: &mut State| {
+        left_group = left_group.child(
+            icon_btn(
+                "nav-back",
+                &icons::CHEVRON_LEFT,
+                strings.tr("后退", "Back"),
+                if mobile { 30.0 } else { 32.0 },
+                16.0,
+                if can_back {
+                    palette.text
+                } else {
+                    palette.subtle
+                },
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.pages.go_back();
                 }
-            },
-        ));
+            }),
+        );
     }
     if show_forward {
-        left_group = left_group.child(icon_btn(
-            "nav-forward",
-            &icons::CHEVRON_RIGHT,
-            strings.tr("前进", "Forward"),
-            32.0,
-            16.0,
-            if can_fwd {
-                palette.text
-            } else {
-                palette.subtle
-            },
-            palette.hover_bg(),
-            |state: &mut State| {
+        left_group = left_group.child(
+            icon_btn(
+                "nav-forward",
+                &icons::CHEVRON_RIGHT,
+                strings.tr("前进", "Forward"),
+                32.0,
+                16.0,
+                if can_fwd {
+                    palette.text
+                } else {
+                    palette.subtle
+                },
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.pages.go_forward();
                 }
-            },
-        ));
+            }),
+        );
     }
     left_group = left_group.child(search_box);
 
@@ -615,9 +621,11 @@ pub fn top_header(
             },
             30.0,
             9.0,
-            Color::srgb(palette.surface_alt),
-            palette.accent_fg,
-            None,
+            PillStyle {
+                bg: Color::srgb(palette.surface_alt),
+                fg: palette.accent_fg,
+                border: None,
+            },
             |_: &mut State| crate::web::return_to_vue(),
         ));
     }
@@ -719,12 +727,12 @@ pub fn top_header(
                 16.0,
                 palette.muted,
                 palette.hover_bg(),
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.modal_kind = Some(ModalKind::Login);
-                    }
-                },
             )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.modal_kind = Some(ModalKind::Login);
+                }
+            })
         });
 
     row()
@@ -1003,39 +1011,43 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
                                 }
                             }),
                         )
-                        .child(icon_btn(
-                            "bar-next",
-                            &icons::SKIP_FORWARD,
-                            strings.tr("下一曲", "Next track"),
-                            32.0,
-                            16.0,
-                            palette.text,
-                            palette.hover_bg(),
-                            |state: &mut State| {
+                        .child(
+                            icon_btn(
+                                "bar-next",
+                                &icons::SKIP_FORWARD,
+                                strings.tr("下一曲", "Next track"),
+                                32.0,
+                                16.0,
+                                palette.text,
+                                palette.hover_bg(),
+                            )
+                            .on_press(|state: &mut State| {
                                 if let Some(s) = state {
                                     s.next_track();
                                 }
-                            },
-                        ))
-                        .child(icon_btn(
-                            "bar-queue-toggle",
-                            &icons::LIST_MUSIC,
-                            strings.nav_queue,
-                            32.0,
-                            16.0,
-                            if s.queue_open {
-                                palette.accent_fg
-                            } else {
-                                palette.muted
-                            },
-                            palette.hover_bg(),
-                            |state: &mut State| {
+                            }),
+                        )
+                        .child(
+                            icon_btn(
+                                "bar-queue-toggle",
+                                &icons::LIST_MUSIC,
+                                strings.nav_queue,
+                                32.0,
+                                16.0,
+                                if s.queue_open {
+                                    palette.accent_fg
+                                } else {
+                                    palette.muted
+                                },
+                                palette.hover_bg(),
+                            )
+                            .on_press(|state: &mut State| {
                                 if let Some(s) = state {
                                     s.queue_open = !s.queue_open;
                                     s.mobile_drawer_open = false;
                                 }
-                            },
-                        )),
+                            }),
+                        ),
                 ),
         )
 }
@@ -1156,21 +1168,23 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 }),
         );
     if show_add_pl {
-        left = left.child(icon_btn(
-            "bar-add-pl",
-            &icons::PLUS,
-            strings.tr("加入歌单", "Add to playlist"),
-            28.0,
-            15.0,
-            palette.muted,
-            palette.hover_bg(),
-            |state: &mut State| {
+        left = left.child(
+            icon_btn(
+                "bar-add-pl",
+                &icons::PLUS,
+                strings.tr("加入歌单", "Add to playlist"),
+                28.0,
+                15.0,
+                palette.muted,
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     let id = s.current_track_id().to_string();
                     s.modal_kind = Some(ModalKind::AddToPlaylist { track_id: id });
                 }
-            },
-        ));
+            }),
+        );
     }
 
     // 中间：5 键播放控制
@@ -1214,20 +1228,22 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                     }
                 }),
         )
-        .child(icon_btn(
-            "bar-prev",
-            &icons::SKIP_BACK,
-            strings.tr("上一曲", "Previous track"),
-            34.0,
-            17.0,
-            palette.text,
-            palette.hover_bg(),
-            |state: &mut State| {
+        .child(
+            icon_btn(
+                "bar-prev",
+                &icons::SKIP_BACK,
+                strings.tr("上一曲", "Previous track"),
+                34.0,
+                17.0,
+                palette.text,
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.prev_track();
                 }
-            },
-        ))
+            }),
+        )
         .child(
             icon_button_base("play", if playing { strings.pause } else { strings.play })
                 .size(40.0, 40.0)
@@ -1259,20 +1275,22 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                     }
                 }),
         )
-        .child(icon_btn(
-            "bar-next",
-            &icons::SKIP_FORWARD,
-            strings.tr("下一曲", "Next track"),
-            34.0,
-            17.0,
-            palette.text,
-            palette.hover_bg(),
-            |state: &mut State| {
+        .child(
+            icon_btn(
+                "bar-next",
+                &icons::SKIP_FORWARD,
+                strings.tr("下一曲", "Next track"),
+                34.0,
+                17.0,
+                palette.text,
+                palette.hover_bg(),
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.next_track();
                 }
-            },
-        ))
+            }),
+        )
         .child(if show_eq {
             icon_btn(
                 "bar-eq",
@@ -1286,12 +1304,12 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                     palette.muted
                 },
                 palette.hover_bg(),
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.modal_kind = Some(ModalKind::Equalizer);
-                    }
-                },
             )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.modal_kind = Some(ModalKind::Equalizer);
+                }
+            })
         } else {
             el()
         });
@@ -1417,28 +1435,30 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         } else {
             el()
         })
-        .child(icon_btn(
-            "bar-queue-toggle",
-            &icons::LIST_MUSIC,
-            strings.nav_queue,
-            32.0,
-            16.0,
-            if s.queue_open {
-                palette.accent_fg
-            } else {
-                palette.muted
-            },
-            if s.queue_open {
-                palette.accent_soft(0.14)
-            } else {
-                palette.hover_bg()
-            },
-            |state: &mut State| {
+        .child(
+            icon_btn(
+                "bar-queue-toggle",
+                &icons::LIST_MUSIC,
+                strings.nav_queue,
+                32.0,
+                16.0,
+                if s.queue_open {
+                    palette.accent_fg
+                } else {
+                    palette.muted
+                },
+                if s.queue_open {
+                    palette.accent_soft(0.14)
+                } else {
+                    palette.hover_bg()
+                },
+            )
+            .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.queue_open = !s.queue_open;
                 }
-            },
-        ));
+            }),
+        );
 
     let inner = row()
         .w_full()
@@ -1609,20 +1629,22 @@ pub fn queue_drawer(
                             el()
                         }),
                 )
-                .child(icon_btn(
-                    "close-queue-drawer",
-                    &icons::CLOSE,
-                    strings.tr("关闭队列", "Close queue"),
-                    28.0,
-                    15.0,
-                    palette.muted,
-                    palette.hover_bg(),
-                    |state: &mut State| {
+                .child(
+                    icon_btn(
+                        "close-queue-drawer",
+                        &icons::CLOSE,
+                        strings.tr("关闭队列", "Close queue"),
+                        28.0,
+                        15.0,
+                        palette.muted,
+                        palette.hover_bg(),
+                    )
+                    .on_press(|state: &mut State| {
                         if let Some(s) = state {
                             s.queue_open = false;
                         }
-                    },
-                )),
+                    }),
+                ),
         )
         .child(
             col()
@@ -1744,9 +1766,11 @@ fn comments_panel(
             },
             34.0,
             16.0,
-            Color::srgba_u8(255, 255, 255, 28),
-            0xffffff,
-            None,
+            PillStyle {
+                bg: Color::srgba_u8(255, 255, 255, 28),
+                fg: 0xffffff,
+                border: None,
+            },
             |state: &mut State| {
                 if let Some(s) = state {
                     s.load_comments();
@@ -1774,20 +1798,22 @@ fn comments_panel(
                 .justify_between()
                 .items_center()
                 .child(label(&heading, 16.0, 650.0, 0xffffff))
-                .child(icon_btn(
-                    "comments-close",
-                    &icons::CLOSE,
-                    strings.close,
-                    28.0,
-                    16.0,
-                    muted,
-                    palette.hover_bg(),
-                    |state: &mut State| {
+                .child(
+                    icon_btn(
+                        "comments-close",
+                        &icons::CLOSE,
+                        strings.close,
+                        28.0,
+                        16.0,
+                        muted,
+                        palette.hover_bg(),
+                    )
+                    .on_press(|state: &mut State| {
                         if let Some(s) = state {
                             s.close_comments();
                         }
-                    },
-                )),
+                    }),
+                ),
         )
         .child(
             col()
@@ -1857,22 +1883,24 @@ pub fn full_player(
             .window_drag()
             .items_center()
             .justify_between()
-            .child(icon_btn(
-                "exit-fullscreen",
-                &icons::CHEVRON_DOWN,
-                strings.fullscreen_exit,
-                38.0,
-                22.0,
-                0xf4f4f6,
-                Color::srgba_u8(255, 255, 255, 22),
-                |state: &mut State| {
+            .child(
+                icon_btn(
+                    "exit-fullscreen",
+                    &icons::CHEVRON_DOWN,
+                    strings.fullscreen_exit,
+                    38.0,
+                    22.0,
+                    0xf4f4f6,
+                    Color::srgba_u8(255, 255, 255, 22),
+                )
+                .on_press(|state: &mut State| {
                     if let Some(s) = state {
                         s.close_comments();
                         s.fullscreen = false;
                         s.queue_open = false;
                     }
-                },
-            ))
+                }),
+            )
             .child(
                 col()
                     .grow(1.0)
@@ -1886,58 +1914,64 @@ pub fn full_player(
                 row()
                     .gap(2.0)
                     .items_center()
-                    .child(icon_btn(
-                        "full-mobile-toggle",
-                        if showing_lyrics {
-                            &icons::DISC_3
-                        } else {
-                            &icons::LIST
-                        },
-                        if showing_lyrics {
-                            strings.tr("显示封面", "Show cover")
-                        } else {
-                            strings.tr("显示歌词", "Show lyrics")
-                        },
-                        36.0,
-                        18.0,
-                        0xf4f4f6,
-                        Color::srgba_u8(255, 255, 255, 22),
-                        move |state: &mut State| {
+                    .child(
+                        icon_btn(
+                            "full-mobile-toggle",
+                            if showing_lyrics {
+                                &icons::DISC_3
+                            } else {
+                                &icons::LIST
+                            },
+                            if showing_lyrics {
+                                strings.tr("显示封面", "Show cover")
+                            } else {
+                                strings.tr("显示歌词", "Show lyrics")
+                            },
+                            36.0,
+                            18.0,
+                            0xf4f4f6,
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(move |state: &mut State| {
                             if let Some(s) = state {
                                 s.full_mobile_lyrics = !showing_lyrics;
                                 s.queue_open = false;
                                 s.close_comments();
                             }
-                        },
-                    ))
-                    .child(icon_btn(
-                        "full-comments-btn",
-                        &icons::MESSAGE_CIRCLE,
-                        comments_title,
-                        36.0,
-                        18.0,
-                        if s.comments.is_some() {
-                            cover_fg
-                        } else {
-                            0xf4f4f6
-                        },
-                        Color::srgba_u8(255, 255, 255, 22),
-                        toggle_comments,
-                    ))
-                    .child(icon_btn(
-                        "full-queue-btn",
-                        &icons::LIST_MUSIC,
-                        strings.nav_queue,
-                        36.0,
-                        18.0,
-                        if s.queue_open { cover_fg } else { 0xf4f4f6 },
-                        Color::srgba_u8(255, 255, 255, 22),
-                        |state: &mut State| {
+                        }),
+                    )
+                    .child(
+                        icon_btn(
+                            "full-comments-btn",
+                            &icons::MESSAGE_CIRCLE,
+                            comments_title,
+                            36.0,
+                            18.0,
+                            if s.comments.is_some() {
+                                cover_fg
+                            } else {
+                                0xf4f4f6
+                            },
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(toggle_comments),
+                    )
+                    .child(
+                        icon_btn(
+                            "full-queue-btn",
+                            &icons::LIST_MUSIC,
+                            strings.nav_queue,
+                            36.0,
+                            18.0,
+                            if s.queue_open { cover_fg } else { 0xf4f4f6 },
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.toggle_queue();
                             }
-                        },
-                    )),
+                        }),
+                    ),
             );
 
         let body_h = (usable_h - 216.0).max(1.0);
@@ -2056,20 +2090,22 @@ pub fn full_player(
                                 }
                             }),
                     )
-                    .child(icon_btn(
-                        "full-prev",
-                        &icons::SKIP_BACK,
-                        strings.tr("上一曲", "Previous track"),
-                        42.0,
-                        22.0,
-                        0xf4f4f6,
-                        Color::srgba_u8(255, 255, 255, 22),
-                        |state: &mut State| {
+                    .child(
+                        icon_btn(
+                            "full-prev",
+                            &icons::SKIP_BACK,
+                            strings.tr("上一曲", "Previous track"),
+                            42.0,
+                            22.0,
+                            0xf4f4f6,
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.prev_track();
                             }
-                        },
-                    ))
+                        }),
+                    )
                     .child(
                         icon_button_base(
                             "play",
@@ -2103,38 +2139,42 @@ pub fn full_player(
                             }
                         }),
                     )
-                    .child(icon_btn(
-                        "full-next",
-                        &icons::SKIP_FORWARD,
-                        strings.tr("下一曲", "Next track"),
-                        42.0,
-                        22.0,
-                        0xf4f4f6,
-                        Color::srgba_u8(255, 255, 255, 22),
-                        |state: &mut State| {
+                    .child(
+                        icon_btn(
+                            "full-next",
+                            &icons::SKIP_FORWARD,
+                            strings.tr("下一曲", "Next track"),
+                            42.0,
+                            22.0,
+                            0xf4f4f6,
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.next_track();
                             }
-                        },
-                    ))
-                    .child(icon_btn(
-                        "toggle-motion",
-                        &icons::ACTIVITY,
-                        if s.motion_enabled {
-                            strings.motion_on
-                        } else {
-                            strings.motion_off
-                        },
-                        38.0,
-                        18.0,
-                        if s.motion_enabled { cover_fg } else { 0xd4d4dc },
-                        Color::srgba_u8(255, 255, 255, 22),
-                        |state: &mut State| {
+                        }),
+                    )
+                    .child(
+                        icon_btn(
+                            "toggle-motion",
+                            &icons::ACTIVITY,
+                            if s.motion_enabled {
+                                strings.motion_on
+                            } else {
+                                strings.motion_off
+                            },
+                            38.0,
+                            18.0,
+                            if s.motion_enabled { cover_fg } else { 0xd4d4dc },
+                            Color::srgba_u8(255, 255, 255, 22),
+                        )
+                        .on_press(|state: &mut State| {
                             if let Some(s) = state {
                                 s.motion_enabled = !s.motion_enabled;
                             }
-                        },
-                    )),
+                        }),
+                    ),
             );
 
         return col()
@@ -2216,9 +2256,11 @@ pub fn full_player(
                         },
                         30.0,
                         12.0,
-                        Color::srgba_u8(255, 255, 255, 22),
-                        0xf4f4f6,
-                        Some(Color::srgba_u8(255, 255, 255, 36)),
+                        PillStyle {
+                            bg: Color::srgba_u8(255, 255, 255, 22),
+                            fg: 0xf4f4f6,
+                            border: Some(Color::srgba_u8(255, 255, 255, 36)),
+                        },
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.motion_enabled = !s.motion_enabled;
@@ -2242,9 +2284,11 @@ pub fn full_player(
                         },
                         30.0,
                         12.0,
-                        Color::srgba_u8(255, 255, 255, 20),
-                        0xf4f4f6,
-                        Some(Color::srgba_u8(255, 255, 255, 30)),
+                        PillStyle {
+                            bg: Color::srgba_u8(255, 255, 255, 20),
+                            fg: 0xf4f4f6,
+                            border: Some(Color::srgba_u8(255, 255, 255, 30)),
+                        },
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.cover_layout = s.cover_layout.toggle();
@@ -2265,9 +2309,16 @@ pub fn full_player(
                         comments_title,
                         30.0,
                         12.0,
-                        Color::srgba_u8(255, 255, 255, if s.comments.is_some() { 45 } else { 20 }),
-                        0xf4f4f6,
-                        None,
+                        PillStyle {
+                            bg: Color::srgba_u8(
+                                255,
+                                255,
+                                255,
+                                if s.comments.is_some() { 45 } else { 20 },
+                            ),
+                            fg: 0xf4f4f6,
+                            border: None,
+                        },
                         toggle_comments,
                     )
                     .help(comments_title),
@@ -2279,9 +2330,11 @@ pub fn full_player(
                         strings.nav_queue,
                         30.0,
                         12.0,
-                        Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
-                        0xf4f4f6,
-                        None,
+                        PillStyle {
+                            bg: Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
+                            fg: 0xf4f4f6,
+                            border: None,
+                        },
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.toggle_queue();
@@ -2297,9 +2350,11 @@ pub fn full_player(
                         strings.fullscreen_exit,
                         30.0,
                         12.0,
-                        Color::srgba_u8(255, 255, 255, 26),
-                        0xf4f4f6,
-                        None,
+                        PillStyle {
+                            bg: Color::srgba_u8(255, 255, 255, 26),
+                            fg: 0xf4f4f6,
+                            border: None,
+                        },
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.close_comments();
@@ -2458,20 +2513,22 @@ pub fn full_player(
                             }
                         }),
                 )
-                .child(icon_btn(
-                    "full-prev",
-                    &icons::SKIP_BACK,
-                    strings.tr("上一曲", "Previous track"),
-                    40.0,
-                    20.0,
-                    0xf4f4f6,
-                    Color::srgba_u8(255, 255, 255, 26),
-                    |state: &mut State| {
+                .child(
+                    icon_btn(
+                        "full-prev",
+                        &icons::SKIP_BACK,
+                        strings.tr("上一曲", "Previous track"),
+                        40.0,
+                        20.0,
+                        0xf4f4f6,
+                        Color::srgba_u8(255, 255, 255, 26),
+                    )
+                    .on_press(|state: &mut State| {
                         if let Some(s) = state {
                             s.prev_track();
                         }
-                    },
-                ))
+                    }),
+                )
                 .child(
                     icon_button_base("play", if playing { strings.pause } else { strings.play })
                         .size(54.0, 54.0)
@@ -2503,34 +2560,38 @@ pub fn full_player(
                             }
                         }),
                 )
-                .child(icon_btn(
-                    "full-next",
-                    &icons::SKIP_FORWARD,
-                    strings.tr("下一曲", "Next track"),
-                    40.0,
-                    20.0,
-                    0xf4f4f6,
-                    Color::srgba_u8(255, 255, 255, 26),
-                    |state: &mut State| {
+                .child(
+                    icon_btn(
+                        "full-next",
+                        &icons::SKIP_FORWARD,
+                        strings.tr("下一曲", "Next track"),
+                        40.0,
+                        20.0,
+                        0xf4f4f6,
+                        Color::srgba_u8(255, 255, 255, 26),
+                    )
+                    .on_press(|state: &mut State| {
                         if let Some(s) = state {
                             s.next_track();
                         }
-                    },
-                ))
-                .child(icon_btn(
-                    "full-info",
-                    &icons::INFO,
-                    strings.tr("曲目详情", "Track details"),
-                    38.0,
-                    18.0,
-                    0xe4e4e7,
-                    Color::srgba_u8(255, 255, 255, 26),
-                    |state: &mut State| {
+                    }),
+                )
+                .child(
+                    icon_btn(
+                        "full-info",
+                        &icons::INFO,
+                        strings.tr("曲目详情", "Track details"),
+                        38.0,
+                        18.0,
+                        0xe4e4e7,
+                        Color::srgba_u8(255, 255, 255, 26),
+                    )
+                    .on_press(|state: &mut State| {
                         if let Some(s) = state {
                             s.modal_kind = Some(ModalKind::TrackInfo);
                         }
-                    },
-                )),
+                    }),
+                ),
         );
 
     col()
@@ -2577,9 +2638,11 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             "-0.5s",
             26.0,
             10.0,
-            Color::srgba_u8(255, 255, 255, 18),
-            0xe4e4e7,
-            None,
+            PillStyle {
+                bg: Color::srgba_u8(255, 255, 255, 18),
+                fg: 0xe4e4e7,
+                border: None,
+            },
             |state: &mut State| {
                 if let Some(s) = state {
                     s.set_lyric_offset(s.lyric_offset_ms - 500);
@@ -2592,9 +2655,11 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             &format!("{:+.1}s", s.lyric_offset_ms as f32 / 1000.0),
             26.0,
             10.0,
-            Color::srgba_u8(255, 255, 255, 14),
-            0xc4c4ce,
-            None,
+            PillStyle {
+                bg: Color::srgba_u8(255, 255, 255, 14),
+                fg: 0xc4c4ce,
+                border: None,
+            },
             |state: &mut State| {
                 if let Some(s) = state {
                     s.set_lyric_offset(0);
@@ -2607,9 +2672,11 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             "+0.5s",
             26.0,
             10.0,
-            Color::srgba_u8(255, 255, 255, 18),
-            0xe4e4e7,
-            None,
+            PillStyle {
+                bg: Color::srgba_u8(255, 255, 255, 18),
+                fg: 0xe4e4e7,
+                border: None,
+            },
             |state: &mut State| {
                 if let Some(s) = state {
                     s.set_lyric_offset(s.lyric_offset_ms + 500);

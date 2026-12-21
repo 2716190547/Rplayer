@@ -452,23 +452,21 @@ mod imp {
         }
 
         // 5. 订阅专辑与歌手：为空或超过 12 小时时增量检查。
-        if cache.sub_albums.is_empty() || stale_subs {
-            if let Ok((albums, _)) = client.album_sublist(0, 100).await
-                && albums != cache.sub_albums
-            {
-                cache.sub_albums = albums;
-                changed = true;
-                updated_parts.push("专辑");
-            }
+        if (cache.sub_albums.is_empty() || stale_subs)
+            && let Ok((albums, _)) = client.album_sublist(0, 100).await
+            && albums != cache.sub_albums
+        {
+            cache.sub_albums = albums;
+            changed = true;
+            updated_parts.push("专辑");
         }
-        if cache.sub_artists.is_empty() || stale_subs {
-            if let Ok((artists, _)) = client.artist_sublist(0, 100).await
-                && artists != cache.sub_artists
-            {
-                cache.sub_artists = artists;
-                changed = true;
-                updated_parts.push("歌手");
-            }
+        if (cache.sub_artists.is_empty() || stale_subs)
+            && let Ok((artists, _)) = client.artist_sublist(0, 100).await
+            && artists != cache.sub_artists
+        {
+            cache.sub_artists = artists;
+            changed = true;
+            updated_parts.push("歌手");
         }
 
         if let Some(dir) = data_dir {

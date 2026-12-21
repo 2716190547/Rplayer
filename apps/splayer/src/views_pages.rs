@@ -11,10 +11,10 @@ use crate::{
         summarize_albums, summarize_artists, summarize_folders,
     },
     ui::{
-        LayoutClass, Palette, SongRowProps, Strings, badge, clamp_modal_width, cover_art,
-        cover_card, cover_card_img, empty_state, format_duration_ms, grid_card_w, grid_cols,
-        icon_el, label, modal_card, modal_shell, motion, pill_btn, section_header, seg_tab,
-        segmented_tabs, song_row, switch_btn, tabular_label, timestamp,
+        LayoutClass, Palette, PillStyle, SongRowProps, Strings, badge, clamp_modal_width,
+        cover_art, cover_card, cover_card_img, empty_state, format_duration_ms, grid_card_w,
+        grid_cols, icon_el, label, modal_card, modal_shell, motion, pill_btn, section_header,
+        seg_tab, segmented_tabs, song_row, switch_btn, tabular_label, timestamp,
     },
 };
 use rune::{
@@ -220,9 +220,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             if zh { "导入账号" } else { "Import" },
             30.0,
             14.0,
-            Color::srgb(palette.accent),
-            palette.accent_ink,
-            None,
+            palette.primary_pill(),
             |state: &mut State| {
                 if let Some(s) = state {
                     s.modal_kind = Some(ModalKind::Login);
@@ -433,9 +431,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                     if zh { "播放" } else { "Play" },
                                     34.0,
                                     if w < 500.0 { 14.0 } else { 18.0 },
-                                    Color::srgb(palette.accent),
-                                    palette.accent_ink,
-                                    None,
+                                    palette.primary_pill(),
                                     move |state: &mut State| {
                                         if let Some(s) = state {
                                             if let Some(item) = hero_play_item.clone() {
@@ -452,9 +448,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                     if zh { "全屏歌词" } else { "Lyrics" },
                                     34.0,
                                     if w < 500.0 { 11.0 } else { 14.0 },
-                                    Color::srgb(palette.surface_alt),
-                                    palette.text,
-                                    None,
+                                    palette.secondary_pill(),
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.fullscreen = true;
@@ -653,20 +647,22 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         } else {
             pl.track_ids.len()
         };
-        pl_cards.push(cover_card_img(
-            format!("home-pl-{}", pl.id),
-            &pl.name,
-            &format!("{count} 首"),
-            pl_img.as_ref(),
-            false,
-            pl_card_w,
-            palette,
-            move |state: &mut State| {
+        pl_cards.push(
+            cover_card_img(
+                format!("home-pl-{}", pl.id),
+                &pl.name,
+                &format!("{count} 首"),
+                pl_img.as_ref(),
+                false,
+                pl_card_w,
+                palette,
+            )
+            .on_press(move |state: &mut State| {
                 if let Some(s) = state {
                     s.open_playlist(&pl_id);
                 }
-            },
-        ));
+            }),
+        );
     }
     let mut pl_row = col().w_full().gap(pl_gap);
     for chunk in pl_cards.chunks(pl_cols) {
@@ -682,39 +678,43 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     if !s.pages.sub_artists.is_empty() || !s.pages.sub_albums.is_empty() {
         for artist in s.pages.sub_artists.iter().take(2) {
             let img = s.image_for(artist.cover_url.as_deref(), 256.0);
-            discover_cards.push(cover_card_img(
-                format!("home-sub-artist-{}", artist.id),
-                &artist.name,
-                &format!("{} 张专辑", artist.album_count),
-                img.as_ref(),
-                true,
-                pl_card_w,
-                palette,
-                |state: &mut State| {
+            discover_cards.push(
+                cover_card_img(
+                    format!("home-sub-artist-{}", artist.id),
+                    &artist.name,
+                    &format!("{} 张专辑", artist.album_count),
+                    img.as_ref(),
+                    true,
+                    pl_card_w,
+                    palette,
+                )
+                .on_press(|state: &mut State| {
                     if let Some(s) = state {
                         s.pages.favorite_tab = FavoriteTab::Artists;
                         s.pages.navigate(PageId::Favorites);
                     }
-                },
-            ));
+                }),
+            );
         }
         for album in s.pages.sub_albums.iter().take(2) {
             let img = s.image_for(album.cover_url.as_deref(), 256.0);
-            discover_cards.push(cover_card_img(
-                format!("home-sub-album-{}", album.id),
-                &album.name,
-                if zh { "已收藏专辑" } else { "Saved Album" },
-                img.as_ref(),
-                false,
-                pl_card_w,
-                palette,
-                |state: &mut State| {
+            discover_cards.push(
+                cover_card_img(
+                    format!("home-sub-album-{}", album.id),
+                    &album.name,
+                    if zh { "已收藏专辑" } else { "Saved Album" },
+                    img.as_ref(),
+                    false,
+                    pl_card_w,
+                    palette,
+                )
+                .on_press(|state: &mut State| {
                     if let Some(s) = state {
                         s.pages.favorite_tab = FavoriteTab::Albums;
                         s.pages.navigate(PageId::Favorites);
                     }
-                },
-            ));
+                }),
+            );
         }
     } else {
         let artists = summarize_artists(&s.pages.library);
@@ -791,9 +791,11 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         if zh { "曲库" } else { "Library" },
                         28.0,
                         12.0,
-                        Color::srgb(palette.surface_alt),
-                        palette.muted,
-                        None,
+                        PillStyle {
+                            bg: Color::srgb(palette.surface_alt),
+                            fg: palette.muted,
+                            border: None,
+                        },
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.pages.navigate(PageId::Library);
@@ -817,9 +819,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                         if zh { "新建" } else { "New" },
                         28.0,
                         12.0,
-                        Color::srgb(palette.surface_alt),
-                        palette.text,
-                        None,
+                        palette.secondary_pill(),
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.new_playlist_input.replace_text("");
@@ -882,9 +882,7 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 strings.play_all,
                 34.0,
                 16.0,
-                Color::srgb(palette.accent),
-                palette.accent_ink,
-                None,
+                palette.primary_pill(),
                 |state: &mut State| {
                     if let Some(s) = state
                         && !s.pages.library.is_empty()
@@ -899,9 +897,11 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 s.pages.sort_order.label(zh),
                 34.0,
                 12.0,
-                Color::srgb(palette.surface),
-                palette.text,
-                Some(Color::srgb(palette.border_subtle)),
+                PillStyle {
+                    bg: Color::srgb(palette.surface),
+                    fg: palette.text,
+                    border: Some(Color::srgb(palette.border_subtle)),
+                },
                 |state: &mut State| {
                     if let Some(s) = state {
                         s.pages.cycle_library_sort();
@@ -918,9 +918,11 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 },
                 34.0,
                 12.0,
-                Color::srgb(palette.surface),
-                palette.muted,
-                Some(Color::srgb(palette.border_subtle)),
+                PillStyle {
+                    bg: Color::srgb(palette.surface),
+                    fg: palette.muted,
+                    border: Some(Color::srgb(palette.border_subtle)),
+                },
                 |state: &mut State| {
                     if let Some(s) = state {
                         if s.pages.demo_loaded {
@@ -1284,9 +1286,11 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                     if zh { "存为歌单" } else { "Save playlist" },
                     30.0,
                     12.0,
-                    palette.accent_soft(0.14),
-                    palette.accent_fg,
-                    None,
+                    PillStyle {
+                        bg: palette.accent_soft(0.14),
+                        fg: palette.accent_fg,
+                        border: None,
+                    },
                     move |state: &mut State| {
                         if let Some(s) = state {
                             let ids: Vec<String> = s
@@ -1930,9 +1934,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     },
                     34.0,
                     16.0,
-                    Color::srgb(palette.accent),
-                    palette.accent_ink,
-                    None,
+                    palette.primary_pill(),
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.send_account_cmd(AccountCmd::ImportLegacy);
@@ -1945,9 +1947,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     if zh { "扫码登录" } else { "Sign in" },
                     34.0,
                     16.0,
-                    Color::srgb(palette.surface_alt),
-                    palette.text,
-                    None,
+                    palette.secondary_pill(),
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.modal_kind = Some(ModalKind::Login);
@@ -1995,9 +1995,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     if zh { "立即同步" } else { "Sync Now" },
                     34.0,
                     16.0,
-                    Color::srgb(palette.accent),
-                    palette.accent_ink,
-                    None,
+                    palette.primary_pill(),
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.send_account_cmd(AccountCmd::SyncAll);
@@ -2182,12 +2180,12 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                                 false,
                                 card_w,
                                 palette,
-                                move |state: &mut State| {
-                                    if let Some(s) = state {
-                                        s.open_playlist(&id);
-                                    }
-                                },
                             )
+                            .on_press(move |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.open_playlist(&id);
+                                }
+                            })
                         },
                     ));
                 }
@@ -2214,8 +2212,8 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                                     false,
                                     card_w,
                                     palette,
-                                    |_: &mut State| {},
                                 )
+                                .on_press(|_: &mut State| {})
                             },
                         ));
                     }
@@ -2261,8 +2259,8 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                                     true,
                                     card_w,
                                     palette,
-                                    |_: &mut State| {},
                                 )
+                                .on_press(|_: &mut State| {})
                             },
                         ));
                     }
@@ -2399,9 +2397,7 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                             strings.play_all,
                             34.0,
                             16.0,
-                            Color::srgb(palette.accent),
-                            palette.accent_ink,
-                            None,
+                            palette.primary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     if let Some(first) = s.pages.daily_songs.first().cloned() {
@@ -2421,9 +2417,7 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                 if zh { "刷新日推" } else { "Refresh" },
                                 34.0,
                                 14.0,
-                                Color::srgb(palette.surface_alt),
-                                palette.text,
-                                None,
+                                palette.secondary_pill(),
                                 |state: &mut State| {
                                     if let Some(s) = state {
                                         s.send_account_cmd(AccountCmd::SyncAll);
@@ -2546,9 +2540,7 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 },
                 34.0,
                 16.0,
-                Color::srgb(palette.accent),
-                palette.accent_ink,
-                None,
+                palette.primary_pill(),
                 |state: &mut State| {
                     if let Some(s) = state {
                         s.modal_kind = Some(ModalKind::Login);
@@ -2621,9 +2613,11 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     if zh { "刷新" } else { "Refresh" },
                     30.0,
                     12.0,
-                    Color::srgb(palette.surface),
-                    palette.muted,
-                    Some(Color::srgb(palette.border_subtle)),
+                    PillStyle {
+                        bg: Color::srgb(palette.surface),
+                        fg: palette.muted,
+                        border: Some(Color::srgb(palette.border_subtle)),
+                    },
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.send_account_cmd(AccountCmd::SyncAll);
@@ -2804,9 +2798,7 @@ fn streaming_view(s: &Session, strings: &Strings, palette: Palette, _w: f32) -> 
                 },
                 34.0,
                 16.0,
-                Color::srgb(palette.accent),
-                palette.accent_ink,
-                None,
+                palette.primary_pill(),
                 |state: &mut State| {
                     if let Some(s) = state {
                         s.pages.settings_tab = SettingsTab::MediaSource;
@@ -2870,9 +2862,11 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 if zh { "清空历史" } else { "Clear" },
                 30.0,
                 12.0,
-                Color::srgb(palette.surface),
-                palette.muted,
-                Some(Color::srgb(palette.border_subtle)),
+                PillStyle {
+                    bg: Color::srgb(palette.surface),
+                    fg: palette.muted,
+                    border: Some(Color::srgb(palette.border_subtle)),
+                },
                 |state: &mut State| {
                     if let Some(s) = state {
                         s.pages.history.clear();
@@ -2967,9 +2961,7 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                             strings.play_all,
                             34.0,
                             16.0,
-                            Color::srgb(palette.accent),
-                            palette.accent_ink,
-                            None,
+                            palette.primary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     let selected = s
@@ -2999,9 +2991,7 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                                 if zh { "刷新曲目" } else { "Refresh" },
                                 34.0,
                                 12.0,
-                                Color::srgb(palette.surface_alt),
-                                palette.text,
-                                None,
+                                palette.secondary_pill(),
                                 move |state: &mut State| {
                                     if let Some(s) = state {
                                         s.send_account_cmd(AccountCmd::LoadPlaylistDetail(
@@ -3017,9 +3007,11 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                                 if zh { "删除歌单" } else { "Delete" },
                                 34.0,
                                 12.0,
-                                Color::srgb(palette.surface_alt),
-                                palette.danger,
-                                None,
+                                PillStyle {
+                                    bg: Color::srgb(palette.surface_alt),
+                                    fg: palette.danger,
+                                    border: None,
+                                },
                                 move |state: &mut State| {
                                     if let Some(s) = state {
                                         s.pages.playlists.retain(|p| p.id != pl_id_del);
@@ -3196,9 +3188,11 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             h,
             26.0,
             10.0,
-            Color::srgb(palette.surface),
-            palette.muted,
-            Some(Color::srgb(palette.border_subtle)),
+            PillStyle {
+                bg: Color::srgb(palette.surface),
+                fg: palette.muted,
+                border: Some(Color::srgb(palette.border_subtle)),
+            },
             move |state: &mut State| {
                 if let Some(s) = state {
                     s.pages.search_query = q.clone();
@@ -3270,9 +3264,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             },
             30.0,
             12.0,
-            Color::srgb(palette.accent),
-            palette.accent_ink,
-            None,
+            palette.primary_pill(),
             move |state: &mut State| {
                 if let Some(s) = state {
                     s.send_account_cmd(AccountCmd::SearchOnline(q.clone()));
@@ -3516,13 +3508,15 @@ fn onboarding_view(s: &Session, _strings: &Strings, palette: Palette, w: f32) ->
                         if zh { "上一步" } else { "Back" },
                         36.0,
                         18.0,
-                        Color::srgb(palette.surface_alt),
-                        if idx == 0 {
-                            palette.subtle
-                        } else {
-                            palette.text
+                        PillStyle {
+                            bg: Color::srgb(palette.surface_alt),
+                            fg: if idx == 0 {
+                                palette.subtle
+                            } else {
+                                palette.text
+                            },
+                            border: None,
                         },
-                        None,
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.pages.onboarding_step = s.pages.onboarding_step.saturating_sub(1);
@@ -3540,9 +3534,7 @@ fn onboarding_view(s: &Session, _strings: &Strings, palette: Palette, w: f32) ->
                         },
                         36.0,
                         20.0,
-                        Color::srgb(palette.accent),
-                        palette.accent_ink,
-                        None,
+                        palette.primary_pill(),
                         move |state: &mut State| {
                             if let Some(s) = state {
                                 if s.pages.onboarding_step + 1 < 6 {
@@ -3835,9 +3827,7 @@ pub fn render_modal(
                                 "取消",
                                 34.0,
                                 16.0,
-                                Color::srgb(palette.surface_alt),
-                                palette.text,
-                                None,
+                                palette.secondary_pill(),
                                 |state: &mut State| {
                                     if let Some(s) = state {
                                         s.modal_kind = None;
@@ -3850,9 +3840,7 @@ pub fn render_modal(
                                 "创建",
                                 34.0,
                                 18.0,
-                                Color::srgb(palette.accent),
-                                palette.accent_ink,
-                                None,
+                                palette.primary_pill(),
                                 move |state: &mut State| {
                                     if let Some(s) = state {
                                         let name = s.new_playlist_input.text.trim().to_string();
@@ -3998,16 +3986,10 @@ pub fn render_modal(
                     28.0,
                     10.0,
                     if active {
-                        Color::srgb(palette.accent)
+                        palette.primary_pill()
                     } else {
-                        Color::srgb(palette.surface_alt)
+                        palette.secondary_pill()
                     },
-                    if active {
-                        palette.accent_ink
-                    } else {
-                        palette.text
-                    },
-                    None,
                     move |state: &mut State| {
                         if let Some(s) = state {
                             s.eq_preset = p;
@@ -4066,16 +4048,10 @@ pub fn render_modal(
                     34.0,
                     12.0,
                     if active {
-                        Color::srgb(palette.accent)
+                        palette.primary_pill()
                     } else {
-                        Color::srgb(palette.surface_alt)
+                        palette.secondary_pill()
                     },
-                    if active {
-                        palette.accent_ink
-                    } else {
-                        palette.text
-                    },
-                    None,
                     move |state: &mut State| {
                         if let Some(s) = state {
                             s.playback_rate = rate;
@@ -4116,16 +4092,10 @@ pub fn render_modal(
                     34.0,
                     12.0,
                     if active {
-                        Color::srgb(palette.accent)
+                        palette.primary_pill()
                     } else {
-                        Color::srgb(palette.surface_alt)
+                        palette.secondary_pill()
                     },
-                    if active {
-                        palette.accent_ink
-                    } else {
-                        palette.text
-                    },
-                    None,
                     move |state: &mut State| {
                         if let Some(s) = state {
                             s.sleep_timer_min = Some(m);
@@ -4146,9 +4116,7 @@ pub fn render_modal(
                         "关闭定时",
                         32.0,
                         14.0,
-                        Color::srgb(palette.surface_alt),
-                        palette.text,
-                        None,
+                        palette.secondary_pill(),
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.sleep_timer_min = None;
@@ -4330,9 +4298,7 @@ pub fn render_modal(
                                     },
                                     34.0,
                                     14.0,
-                                    Color::srgb(palette.accent),
-                                    palette.accent_ink,
-                                    None,
+                                    palette.primary_pill(),
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.send_account_cmd(AccountCmd::SyncAll);
@@ -4345,9 +4311,7 @@ pub fn render_modal(
                                     "从旧版导入",
                                     34.0,
                                     12.0,
-                                    Color::srgb(palette.surface_alt),
-                                    palette.text,
-                                    None,
+                                    palette.secondary_pill(),
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.send_account_cmd(AccountCmd::ImportLegacy);
@@ -4360,9 +4324,11 @@ pub fn render_modal(
                                     "退出",
                                     34.0,
                                     12.0,
-                                    Color::srgb(palette.surface_alt),
-                                    palette.danger,
-                                    None,
+                                    PillStyle {
+                                        bg: Color::srgb(palette.surface_alt),
+                                        fg: palette.danger,
+                                        border: None,
+                                    },
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.send_account_cmd(AccountCmd::Logout);
@@ -4428,9 +4394,7 @@ pub fn render_modal(
                                     strings.tr("其他方式", "Other methods"),
                                     34.0,
                                     14.0,
-                                    Color::srgb(palette.surface_alt),
-                                    palette.text,
-                                    None,
+                                    palette.secondary_pill(),
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.cancel_qr();
@@ -4447,9 +4411,7 @@ pub fn render_modal(
                                     },
                                     34.0,
                                     14.0,
-                                    Color::srgb(palette.accent),
-                                    palette.accent_ink,
-                                    None,
+                                    palette.primary_pill(),
                                     |state: &mut State| {
                                         if let Some(s) = state {
                                             s.start_qr();
@@ -4512,9 +4474,7 @@ pub fn render_modal(
                             strings.tr("使用网易云音乐 App 扫码登录", "Scan with NetEase Music"),
                             38.0,
                             16.0,
-                            Color::srgb(palette.accent),
-                            palette.accent_ink,
-                            None,
+                            palette.primary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     s.start_qr();
@@ -4527,9 +4487,7 @@ pub fn render_modal(
                             "一键从旧版 SPlayer 导入",
                             38.0,
                             18.0,
-                            Color::srgb(palette.surface_alt),
-                            palette.text,
-                            None,
+                            palette.secondary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     s.send_account_cmd(AccountCmd::ImportLegacy);
@@ -4551,9 +4509,7 @@ pub fn render_modal(
                             "使用 Cookie 登录",
                             34.0,
                             16.0,
-                            Color::srgb(palette.surface_alt),
-                            palette.text,
-                            None,
+                            palette.secondary_pill(),
                             |state: &mut State| {
                                 if let Some(s) = state {
                                     let raw = s.cookie_input.text.trim().to_string();

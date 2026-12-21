@@ -138,15 +138,14 @@ fn setup(state: &mut State, wake: Waker) {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             // macOS .app 安装包把默认样本放在 Contents/Resources/ 下，优先读取包内资源。
-            if let Ok(exe) = std::env::current_exe() {
-                if let Some(bundled) = exe
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(bundled) = exe
                     .parent()
                     .and_then(|dir| dir.parent())
                     .map(|contents| contents.join("Resources/low.wav"))
                     .filter(|p| p.is_file())
-                {
-                    return bundled;
-                }
+            {
+                return bundled;
             }
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/p0-01/low.wav")
         });
@@ -802,7 +801,8 @@ impl Session {
             };
             self.toggle_online_like(track);
         } else {
-            self.toggle_local_like(&self.current_track_id().to_owned());
+            let id = self.current_track_id().to_owned();
+            self.toggle_local_like(&id);
         }
     }
 
@@ -1258,7 +1258,13 @@ fn mobile_shell(
                         Color::srgba_u8(0, 0, 0, if palette.is_dark { 110 } else { 36 }),
                     )
                     .child(sidebar(
-                        s, strings, palette, drawer_h, false, true, drawer_w, false,
+                        s,
+                        strings,
+                        palette,
+                        drawer_h,
+                        false,
+                        Some(drawer_w),
+                        false,
                     )),
             );
     }
@@ -1476,8 +1482,7 @@ fn desktop_shell(
                     palette,
                     body_h,
                     effective_collapsed,
-                    false,
-                    side_w,
+                    None,
                     layout.is_tablet(),
                 ))
                 .child(
@@ -1523,8 +1528,7 @@ fn desktop_shell(
                     palette,
                     usable_h,
                     effective_collapsed,
-                    false,
-                    side_w,
+                    None,
                     layout.is_tablet(),
                 ))
                 .child(
@@ -1581,8 +1585,7 @@ fn desktop_shell(
                     palette,
                     side_h,
                     effective_collapsed,
-                    false,
-                    side_w,
+                    None,
                     layout.is_tablet(),
                 ))
                 .child(

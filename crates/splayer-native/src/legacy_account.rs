@@ -70,7 +70,10 @@ pub fn rplayer_data_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     #[cfg(target_os = "macos")]
     {
-        Some(home.join("Library/Application Support").join(RPLAYER_APP_ID))
+        Some(
+            home.join("Library/Application Support")
+                .join(RPLAYER_APP_ID),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -115,18 +118,16 @@ pub fn find_legacy_tauri_localstorage() -> Option<PathBuf> {
             candidates.push((mtime, p.to_path_buf()));
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|c| std::cmp::Reverse(c.0));
     candidates.into_iter().next().map(|(_, p)| p)
 }
 
 fn decode_webkit_value(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && bytes.len() % 2 == 0 {
-        let has_zero = bytes.iter().skip(1).step_by(2).any(|&b| b == 0);
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !pairs.is_empty() && remainder.is_empty() {
+        let has_zero = pairs.iter().any(|pair| pair[1] == 0);
         if has_zero || std::str::from_utf8(bytes).is_err() {
-            let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
             return String::from_utf16_lossy(&units);
         }
     }
@@ -147,7 +148,10 @@ fn parse_profile_value(v: &Value) -> Option<UserProfile> {
             .to_string(),
         avatar_url: with_pic_size(v.get("avatarUrl").and_then(Value::as_str), 240),
         background_url: with_pic_size(v.get("backgroundUrl").and_then(Value::as_str), 1024),
-        signature: v.get("signature").and_then(Value::as_str).map(str::to_string),
+        signature: v
+            .get("signature")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         vip_type: v.get("vipType").and_then(Value::as_i64),
         gender: v.get("gender").and_then(Value::as_i64),
         province: v.get("province").and_then(Value::as_i64),
@@ -270,13 +274,19 @@ fn parse_history_track(v: &Value) -> Option<OnlineTrack> {
 /// 避免与运行中的 SPlayer.app 发生文件锁冲突。
 pub fn read_legacy_localstorage(db_path: &Path) -> Result<LegacyImportData, String> {
     if !db_path.is_file() {
-        return Err(format!("legacy localStorage not found: {}", db_path.display()));
+        return Err(format!(
+            "legacy localStorage not found: {}",
+            db_path.display()
+        ));
     }
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_dir = std::env::temp_dir().join(format!("rplayer-legacy-import-{}-{stamp}", std::process::id()));
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "rplayer-legacy-import-{}-{stamp}",
+        std::process::id()
+    ));
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("create temp dir failed: {e}"))?;
     let tmp_db = tmp_dir.join("localstorage.sqlite3");
 
@@ -414,7 +424,10 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
-            rusqlite::params!["netease_cookie", utf16le_bytes("MUSIC_U=secret_token; __csrf=xyz")],
+            rusqlite::params![
+                "netease_cookie",
+                utf16le_bytes("MUSIC_U=secret_token; __csrf=xyz")
+            ],
         )
         .unwrap();
         conn.execute(

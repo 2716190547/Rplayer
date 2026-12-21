@@ -550,7 +550,7 @@ pub fn icon_button_base(key: impl Into<String>, action: impl Into<String>) -> El
 }
 
 /// 圆形/方圆角图标按钮，带柔和悬停与轻快按压回弹反馈。
-pub fn icon_btn<S: 'static>(
+pub fn icon_btn(
     key: impl Into<String>,
     ic: &'static Icon,
     aria: impl Into<String>,
@@ -558,7 +558,6 @@ pub fn icon_btn<S: 'static>(
     icon_size: f32,
     fg: u32,
     hover_bg: Color,
-    on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     apply_press_feel(
         icon_button_base(key, aria)
@@ -568,7 +567,30 @@ pub fn icon_btn<S: 'static>(
             .hover_fill(hover_bg)
             .child(icon_el(ic, icon_size, fg)),
     )
-    .on_press(on_press)
+}
+
+pub struct PillStyle {
+    pub bg: Color,
+    pub fg: u32,
+    pub border: Option<Color>,
+}
+
+impl Palette {
+    pub fn primary_pill(self) -> PillStyle {
+        PillStyle {
+            bg: Color::srgb(self.accent),
+            fg: self.accent_ink,
+            border: None,
+        }
+    }
+
+    pub fn secondary_pill(self) -> PillStyle {
+        PillStyle {
+            bg: Color::srgb(self.surface_alt),
+            fg: self.text,
+            border: None,
+        }
+    }
 }
 
 /// 胶囊动作按钮（带可选左侧图标）。
@@ -578,9 +600,7 @@ pub fn pill_btn<S: 'static>(
     title: &str,
     height: f32,
     px: f32,
-    bg: Color,
-    fg: u32,
-    border: Option<Color>,
+    PillStyle { bg, fg, border }: PillStyle,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let mut r = row()
@@ -672,7 +692,7 @@ pub fn badge(text_val: &str, bg: Color, fg: u32, border: Option<Color>) -> El {
 }
 
 /// 侧边栏菜单项：使用共享元素滑动底色胶囊代替单侧竖条，切换页面时自然平滑过渡。
-pub fn sidebar_item<S: 'static>(
+pub fn sidebar_item(
     key: impl Into<String>,
     ic: &'static Icon,
     title: &str,
@@ -680,7 +700,6 @@ pub fn sidebar_item<S: 'static>(
     collapsed: bool,
     palette: Palette,
     trailing: Option<El>,
-    on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let fg = if active {
         palette.accent_fg
@@ -723,9 +742,7 @@ pub fn sidebar_item<S: 'static>(
         );
     }
     if collapsed {
-        item.justify_center()
-            .child(icon_el(ic, 17.0, fg))
-            .on_press(on_press)
+        item.justify_center().child(icon_el(ic, 17.0, fg))
     } else {
         let left = row()
             .gap(9.0)
@@ -739,7 +756,7 @@ pub fn sidebar_item<S: 'static>(
         } else {
             item = item.child(left);
         }
-        item.on_press(on_press)
+        item
     }
 }
 
@@ -812,12 +829,10 @@ pub fn cover_card<S: 'static>(
     palette: Palette,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    cover_card_img(
-        key, title, subtitle, None, circular, width, palette, on_press,
-    )
+    cover_card_img(key, title, subtitle, None, circular, width, palette).on_press(on_press)
 }
 
-pub fn cover_card_img<S: 'static>(
+pub fn cover_card_img(
     key: impl Into<String>,
     title: &str,
     subtitle: &str,
@@ -825,7 +840,6 @@ pub fn cover_card_img<S: 'static>(
     circular: bool,
     width: f32,
     palette: Palette,
-    on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let radius = if circular { width * 0.5 } else { 10.0 };
     let art = el()
@@ -876,7 +890,6 @@ pub fn cover_card_img<S: 'static>(
                         .max_lines(1),
                 ),
         )
-        .on_press(on_press)
 }
 
 pub fn like_action(zh: bool, liked: bool) -> &'static str {
@@ -1012,8 +1025,8 @@ pub fn song_row<S: 'static>(
             palette.muted
         },
         palette.accent_soft(0.12),
-        on_like,
-    );
+    )
+    .on_press(on_like);
     let play = r
         .child(el().w(if compact_row { 38.0 } else { 44.0 }).child(
             row().w_full().justify_end().child(tabular_label(
@@ -1384,16 +1397,18 @@ pub fn modal_shell<S: 'static>(
                         .items_center()
                         .justify_between()
                         .child(label(title, 16.5, 600.0, palette.text))
-                        .child(icon_btn(
-                            "modal-close",
-                            &crate::icons::CLOSE,
-                            "关闭",
-                            30.0,
-                            16.0,
-                            palette.muted,
-                            palette.hover_bg(),
-                            on_close,
-                        )),
+                        .child(
+                            icon_btn(
+                                "modal-close",
+                                &crate::icons::CLOSE,
+                                "关闭",
+                                30.0,
+                                16.0,
+                                palette.muted,
+                                palette.hover_bg(),
+                            )
+                            .on_press(on_close),
+                        ),
                 )
                 .child(body),
         )

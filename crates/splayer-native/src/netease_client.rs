@@ -29,7 +29,10 @@ where
 {
     let val = Value::deserialize(deserializer)?;
     match val {
-        Value::Number(n) => Ok(n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)).unwrap_or(0)),
+        Value::Number(n) => Ok(n
+            .as_u64()
+            .or_else(|| n.as_f64().map(|f| f.max(0.0) as u64))
+            .unwrap_or(0)),
         Value::String(s) => Ok(s.trim().parse::<u64>().unwrap_or(0)),
         _ => Ok(0),
     }
@@ -38,7 +41,7 @@ where
 /// 解析 Cookie 字符串，过滤 `Set-Cookie` 属性字段。
 pub fn parse_cookie_map(raw: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    for part in raw.split(|c| c == ';' || c == ',') {
+    for part in raw.split([';', ',']) {
         let trimmed = part.trim();
         if trimmed.is_empty() {
             continue;
@@ -105,7 +108,7 @@ pub fn eapi_encrypt(uri: &str, payload: &Value) -> String {
     bytes.resize(bytes.len() + pad_len, pad_len as u8);
 
     let cipher = Aes128::new(GenericArray::from_slice(EAPI_KEY));
-    for chunk in bytes.chunks_exact_mut(16) {
+    for chunk in bytes.as_chunks_mut::<16>().0 {
         cipher.encrypt_block(GenericArray::from_mut_slice(chunk));
     }
     hex::encode_upper(bytes)
@@ -166,10 +169,7 @@ impl NeteaseClient {
     }
 
     pub fn has_session(&self) -> bool {
-        self.cookie
-            .lock()
-            .map(|c| has_music_u(&c))
-            .unwrap_or(false)
+        self.cookie.lock().map(|c| has_music_u(&c)).unwrap_or(false)
     }
 
     pub fn cookie_snapshot(&self) -> String {
@@ -306,7 +306,11 @@ impl NeteaseClient {
             .map(|v| v as u32))
     }
 
-    pub async fn user_playlists(&self, uid: i64, limit: u64) -> Result<Vec<PlaylistSummary>, String> {
+    pub async fn user_playlists(
+        &self,
+        uid: i64,
+        limit: u64,
+    ) -> Result<Vec<PlaylistSummary>, String> {
         let mut params = Map::new();
         params.insert("uid".into(), json!(uid));
         params.insert("limit".into(), json!(limit));
@@ -333,7 +337,10 @@ impl NeteaseClient {
                 continue;
             }
             let mut params = Map::new();
-            params.insert("c".into(), json!(serde_json::to_string(&c_items).unwrap_or_default()));
+            params.insert(
+                "c".into(),
+                json!(serde_json::to_string(&c_items).unwrap_or_default()),
+            );
             let body = self.request_eapi("/api/v3/song/detail", params).await?;
             ensure_ok_code(
                 body.get("code").and_then(Value::as_i64),
@@ -358,7 +365,10 @@ impl NeteaseClient {
         max_missing_fetch: usize,
     ) -> Result<Option<PlaylistDetail>, String> {
         let mut params = Map::new();
-        let pid: Value = id.parse::<i64>().map(Value::from).unwrap_or_else(|_| json!(id));
+        let pid: Value = id
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or_else(|_| json!(id));
         params.insert("id".into(), pid);
         params.insert("n".into(), json!(100_000));
         params.insert("s".into(), json!(8));
@@ -378,7 +388,9 @@ impl NeteaseClient {
                 detail.tracks.extend(extra);
                 let have: std::collections::HashSet<&str> =
                     detail.tracks.iter().map(|t| t.id.as_str()).collect();
-                detail.missing_track_ids.retain(|id| !have.contains(id.as_str()));
+                detail
+                    .missing_track_ids
+                    .retain(|id| !have.contains(id.as_str()));
             }
         }
         Ok(Some(detail))
@@ -512,8 +524,7 @@ impl NeteaseClient {
                         let id = v.get("id")?.as_i64()?.to_string();
                         let name = v.get("name")?.as_str()?.to_string();
                         let cover = with_pic_size(v.get("picUrl").and_then(Value::as_str), 240);
-                        let album_count =
-                            v.get("albumSize").and_then(Value::as_u64).unwrap_or(0);
+                        let album_count = v.get("albumSize").and_then(Value::as_u64).unwrap_or(0);
                         Some(SubArtistItem {
                             id,
                             name,
@@ -757,7 +768,11 @@ pub fn parse_song_value(v: &Value) -> Option<OnlineTrack> {
         .get("alia")
         .or_else(|| v.get("alias"))
         .and_then(Value::as_array)
-        .and_then(|arr| arr.iter().filter_map(Value::as_str).find(|s| !s.trim().is_empty()))
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .find(|s| !s.trim().is_empty())
+        })
         .map(str::to_string);
     let quality = if let Some(hr) = v.get("hr").filter(|x| !x.is_null()) {
         Some(splayer_core::netease::OnlineQuality {
