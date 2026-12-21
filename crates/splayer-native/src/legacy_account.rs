@@ -67,7 +67,11 @@ pub struct AccountCache {
 
 /// 获取 Rplayer 数据目录（macOS 下为 `~/Library/Application Support/local.rplayer.desktop`）。
 pub fn rplayer_data_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    // Windows 从资源管理器启动时可能没有 HOME，优先沿用旧目录以保留已有登录态。
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)?;
     #[cfg(target_os = "macos")]
     {
         Some(
