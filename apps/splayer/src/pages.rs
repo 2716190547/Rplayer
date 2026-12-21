@@ -295,6 +295,7 @@ pub enum ModalKind {
     Trial,
     Alert { title: String, body: String },
     CloseConfirm { from_quit: bool },
+    ClearQueueConfirm,
     CreatePlaylist,
     AddToPlaylist { track_id: String },
     Equalizer,

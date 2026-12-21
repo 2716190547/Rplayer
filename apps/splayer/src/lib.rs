@@ -51,11 +51,19 @@ use views_shell::{
 
 const WIDTH: f32 = 532.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CommentTab {
+    #[default]
+    Hot,
+    Latest,
+}
+
 #[derive(Default)]
 struct CommentPanel {
     page: Option<CommentPage>,
     pending: Option<CommentRequest>,
     failed: bool,
+    tab: CommentTab,
 }
 
 struct OnlineDetail {
@@ -95,7 +103,15 @@ pub struct Session {
     pub sidebar_collapsed: bool,
     pub mobile_drawer_open: bool,
     pub full_mobile_lyrics: bool,
+    pub full_show_lyrics: bool,
+    full_lyrics_forced: bool,
+    pub full_more_open: bool,
     pub queue_open: bool,
+    queue_scroll_pending: bool,
+    lyric_scroll_pending: bool,
+    pub lyric_manual_scroll: bool,
+    lyric_step_h: Cell<f32>,
+    lyric_pad_top: Cell<f32>,
     comments: Option<CommentPanel>,
     comment_serial: u64,
     pub volume: f32,
@@ -321,7 +337,15 @@ impl Session {
             sidebar_collapsed: false,
             mobile_drawer_open: false,
             full_mobile_lyrics: false,
+            full_show_lyrics: true,
+            full_lyrics_forced: false,
+            full_more_open: false,
             queue_open: false,
+            queue_scroll_pending: false,
+            lyric_scroll_pending: false,
+            lyric_manual_scroll: false,
+            lyric_step_h: Cell::new(76.0),
+            lyric_pad_top: Cell::new(120.0),
             comments: None,
             comment_serial: 0,
             volume: 0.25,
@@ -549,10 +573,23 @@ impl Session {
         if self.comments.is_some() {
             self.close_comments();
         } else {
-            self.queue_open = false;
+            self.full_more_open = false;
             self.comments = Some(CommentPanel::default());
             self.load_comments();
         }
+    }
+
+    fn refresh_comments(&mut self) {
+        let Some(panel) = &mut self.comments else {
+            return;
+        };
+        let had_pending = panel.pending.take().is_some();
+        panel.page = None;
+        panel.failed = false;
+        if had_pending && let Some(account) = &self.account {
+            account.request_comments(None);
+        }
+        self.load_comments();
     }
 
     fn load_comments(&mut self) {
@@ -588,8 +625,45 @@ impl Session {
     }
 
     fn toggle_queue(&mut self) {
-        self.close_comments();
+        self.full_more_open = false;
         self.queue_open = !self.queue_open;
+        if self.queue_open {
+            self.queue_scroll_pending = true;
+        }
+    }
+
+    /// 队列展开时暂回双栏，关闭后恢复用户选择；加载中不随空歌词来回跳动。
+    pub(crate) fn effective_cover_centered(&self) -> bool {
+        if self.queue_open {
+            return false;
+        }
+        if !self.full_show_lyrics {
+            return true;
+        }
+        !self.full_lyrics_forced
+            && !self.playback.resolving
+            && self.audio.state != PlayerState::Loading
+            && self.lines.is_empty()
+            && self.hub.queue.current().is_some()
+    }
+
+    fn toggle_full_lyrics(&mut self) {
+        self.full_more_open = false;
+        if self.queue_open {
+            self.queue_open = false;
+            self.full_show_lyrics = true;
+            self.full_lyrics_forced = true;
+            self.lyric_manual_scroll = false;
+            self.lyric_scroll_pending = true;
+        } else if self.effective_cover_centered() {
+            self.full_show_lyrics = true;
+            self.full_lyrics_forced = true;
+            self.lyric_manual_scroll = false;
+            self.lyric_scroll_pending = true;
+        } else {
+            self.full_show_lyrics = false;
+            self.full_lyrics_forced = false;
+        }
     }
 
     fn start_qr(&mut self) {
@@ -625,6 +699,21 @@ impl Session {
     fn current_cover(&self) -> Option<Image> {
         match &self.active_online_track {
             Some(track) => self.image_for(track.cover_url.as_deref(), 256.0),
+            None => self.cover.clone(),
+        }
+    }
+
+    /// 全屏主封面按需请求更高分辨率原图；列表与模糊背景继续使用小图缓存。
+    fn current_cover_full(&self) -> Option<Image> {
+        match &self.active_online_track {
+            Some(track) => {
+                let url = track
+                    .online_track
+                    .as_ref()
+                    .and_then(|t| t.cover_original.as_deref())
+                    .or(track.cover_url.as_deref());
+                self.image_for(url, 512.0)
+            }
             None => self.cover.clone(),
         }
     }
@@ -905,6 +994,7 @@ impl Session {
         match self.online_source {
             Some(AudioSource::Trial) => Some(strings.tr("试听", "Preview")),
             Some(AudioSource::Cloud) => Some(strings.tr("云盘", "Cloud")),
+            Some(AudioSource::Fallback) => Some(strings.tr("替代音源", "Alt")),
             Some(AudioSource::Original)
                 if self.active_online_track.as_ref().is_some_and(|t| t.cloud) =>
             {
@@ -1138,6 +1228,8 @@ impl Session {
             self.modal = None;
             self.modal_kind = None;
             self.close_remember = false;
+        } else if self.full_more_open {
+            self.full_more_open = false;
         } else if self.comments.is_some() {
             self.close_comments();
         } else if self.queue_open {
@@ -1168,12 +1260,31 @@ impl Session {
         }
         let second = ms / 1000;
         let changed = self.line != line || self.second != second;
+        let line_moved = self.line != line;
         self.line = line;
         self.second = second;
         if self.fullscreen {
             let shifted = ms.saturating_add_signed(self.lyric_offset_ms);
             let chars = line.map_or(0.0, |i| lyrics::filled_chars(&self.lines[i], shifted));
             self.lyric_progress = chars;
+            if line_moved && !self.lyric_manual_scroll && self.preview.is_none() {
+                self.lyric_scroll_pending = true;
+            }
+            if !self.queue_open
+                && !self.effective_cover_centered()
+                && !self.lyric_manual_scroll
+                && self.lyric_scroll_pending
+                && !self.lines.is_empty()
+            {
+                self.lyric_scroll_pending = false;
+                let target = self.line.unwrap_or(0) as f32 * self.lyric_step_h.get();
+                let scroll_key = format!("lyrics-scroll-{}", self.current_track_id());
+                if self.motion_enabled {
+                    tx.scroll_to(scroll_key, 0.0, target);
+                } else {
+                    tx.scroll_to_y(scroll_key, target);
+                }
+            }
         }
         self.progress
             .set(self.bar_width.get() * ms as f32 / self.audio.duration_ms.max(1) as f32);
@@ -1548,6 +1659,11 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         root = root.child(
             overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
         );
+    }
+    if let Some(panel) = &s.comments {
+        root = root.child(views_shell::comments_overlay(
+            s, panel, &strings, palette, w, h, safe,
+        ));
     }
     if let Some(message) = &s.playback.notice {
         let width = usable_w.min(400.0) - 32.0;
@@ -2344,14 +2460,19 @@ mod tests {
         rt.update(|s, tx| {
             s.as_mut().unwrap().refresh(1250, tx);
         });
-        advance_frames(&mut rt, 8);
+        advance_frames(&mut rt, 4);
         let during = y(&rt, "lyric-line-1");
         assert!(
             anchor < during && during < before,
             "{anchor} {during} {before}"
         );
-        advance_frames(&mut rt, 26);
-        assert!((y(&rt, "lyric-line-1") - anchor).abs() < 0.5);
+        advance_frames(&mut rt, 50);
+        let after = y(&rt, "lyric-line-1");
+        assert!(
+            (after - anchor).abs() < 0.5,
+            "anchor={anchor} during={during} before={before} after={after} step={}",
+            rt.state.as_ref().unwrap().lyric_step_h.get()
+        );
     }
 
     #[test]
@@ -2642,6 +2763,7 @@ mod tests {
         s.audio.duration_ms = 20000;
         let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(true, 2.0));
         rt.frame(0.0);
+        assert!(!rt.state.as_ref().unwrap().fullscreen);
         assert!(rt.find("toggle-fullscreen").is_none());
         let (fx, fy) = rt.find("hero-open-full").unwrap();
         rt.pointer_down(fx, fy);
@@ -2652,15 +2774,117 @@ mod tests {
         assert!(rt.find("play").is_some());
         advance_frames(&mut rt, 32);
         let (mx, my) = rt.find("toggle-motion").unwrap();
-        assert!(my > 650.0 && my < 760.0);
-        for key in ["toggle-cover-layout", "full-comments-btn", "full-queue-btn"] {
-            assert!((rt.find(key).unwrap().1 - my).abs() < 1.0);
+        assert!(my < 64.0, "motion toggle should be in top bar, got y={my}");
+        let (ex, ey) = rt.find("exit-fullscreen").unwrap();
+        assert!(ey > 650.0 && ex < 120.0, "collapse should live on bottom-left bar");
+        assert!(rt.find("toggle-cover-layout").is_none());
+        assert!(rt.find("toggle-cover-center").is_some());
+        for key in ["full-comments-btn", "full-queue-btn", "full-shuffle", "full-repeat"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
         }
         assert!((rt.presented("full-spectrum").unwrap().0[2] - 1180.0).abs() < 1.0);
         rt.pointer_down(mx, my);
         rt.pointer_up(mx, my);
         rt.frame(0.016);
         assert!(!rt.state.as_ref().unwrap().motion_enabled);
+    }
+
+    #[test]
+    fn batch2_centered_cover_queue_bottom_bar_and_lyric_seek() {
+        // M09: 1120x820 对称安全区下，居中封面 x 中心为 560 ± 2，队列暂回双栏，关闭恢复原选择。
+        let make_lines = || -> Vec<lyrics::Line> {
+            serde_json::from_str(
+                r#"[
+                {"startTime":0,"words":[{"word":"第一句","startTime":0,"endTime":5000}]},
+                {"startTime":5000,"words":[{"word":"第二句","startTime":5000,"endTime":10000}]},
+                {"startTime":10000,"words":[{"word":"第三句","startTime":10000,"endTime":15000}]}
+            ]"#,
+            )
+            .unwrap()
+        };
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.duration_ms = 20000;
+        s.audio.state = PlayerState::Playing;
+        s.lines = make_lines();
+        s.fullscreen = true;
+        s.motion_enabled = false;
+        s.hub.queue = splayer_core::queue::Queue::new(sample_catalog(3), 1);
+        let mut rt = Runtime::new(Some(s), view, (1120.0, 820.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        // 有歌词时默认双栏，播放键严格对齐窗口中线 560。
+        let ([px, _, pw, _], _) = rt.presented("play").unwrap();
+        assert!(((px + pw * 0.5) - 560.0).abs() <= 2.0, "play center={}", px + pw * 0.5);
+        assert!(rt.find("lyric-line-0").is_some());
+        // M12: 正偏移 +500ms 时点击 10000ms 歌词行，目标位置扣除偏移为 9500ms。
+        rt.state.as_mut().unwrap().lyric_offset_ms = 500;
+        rt.click("lyric-line-2");
+        rt.frame(0.016);
+        assert_eq!(rt.state.as_ref().unwrap().second, 9);
+        // 拖动进度条期间忽略歌词点击。
+        rt.state.as_mut().unwrap().preview = Some(3000);
+        rt.click("lyric-line-0");
+        assert_eq!(rt.state.as_ref().unwrap().second, 9);
+        rt.state.as_mut().unwrap().preview = None;
+        // M09: 点左上角切换到居中封面。
+        rt.click("toggle-cover-center");
+        rt.frame(0.016);
+        assert!(rt.find("full-centered-stage").is_some());
+        let ([cx, _, cw, _], _) = rt.presented("full-cover-wrap").unwrap();
+        assert!(
+            ((cx + cw * 0.5) - 560.0).abs() <= 2.0,
+            "cover center={} w={cw}",
+            cx + cw * 0.5
+        );
+        // 打开队列暂回双栏，关闭后恢复居中。
+        rt.click("full-queue-btn");
+        rt.frame(0.016);
+        assert!(rt.find("full-queue-panel").is_some());
+        assert!(rt.find("full-centered-stage").is_none());
+        // M08: 移除当前项并确认清空停止播放。
+        rt.click("full-q-remove-1");
+        rt.frame(0.016);
+        assert_eq!(rt.state.as_ref().unwrap().hub.queue.len(), 2);
+        rt.click("queue-clear-btn");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.as_ref().unwrap().modal_kind,
+            Some(ModalKind::ClearQueueConfirm)
+        );
+        rt.click("clear-queue-confirm");
+        rt.frame(0.016);
+        assert!(rt.state.as_ref().unwrap().hub.queue.is_empty());
+        assert!(rt.find("queue-empty").is_some());
+        rt.click("close-queue-drawer");
+        rt.frame(0.016);
+        assert!(rt.find("full-centered-stage").is_some());
+        // M11: 检查宽屏和窄桌面下播放键始终居中，更多菜单可打开详情。
+        for width in [1440.0, 900.0] {
+            let mut s2 = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+            s2.fullscreen = true;
+            s2.motion_enabled = false;
+            let mut rt2 = Runtime::new(Some(s2), view, (width, 820.0), Env::new(true, 2.0));
+            rt2.frame(0.0);
+            let ([px, _, pw, _], _) = rt2.presented("play").unwrap();
+            assert!(
+                ((px + pw * 0.5) - width * 0.5).abs() <= 2.0,
+                "width={width} play center={}",
+                px + pw * 0.5
+            );
+        }
+        rt.click("full-more-btn");
+        rt.frame(0.016);
+        assert!(rt.find("full-more-menu").is_some());
+        rt.click("full-more-info");
+        rt.frame(0.016);
+        assert_eq!(rt.state.as_ref().unwrap().modal_kind, Some(ModalKind::TrackInfo));
+        // 无歌词且加载完成自动居中，加载中不跳动。
+        let mut s = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));
+        s.audio.state = PlayerState::Loading;
+        assert!(!s.effective_cover_centered());
+        s.audio.state = PlayerState::Ready;
+        assert!(s.effective_cover_centered());
+        s.toggle_full_lyrics();
+        assert!(!s.effective_cover_centered());
     }
 
     #[test]

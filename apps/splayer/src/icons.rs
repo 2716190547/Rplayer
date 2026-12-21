@@ -481,3 +481,15 @@ pub const MESSAGE_CIRCLE: Icon = Icon {
     view: 24.0,
     body: r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092a10 10 0 1 0-4.777-4.719"/>"#,
 };
+
+pub const LOCATE: Icon = Icon {
+    name: "locate",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M2 12h3m14 0h3M12 2v3m0 14v3"/><circle cx="12" cy="12" r="7"/></g>"#,
+};
+
+pub const TEXT_QUOTE: Icon = Icon {
+    name: "text-quote",
+    view: 24.0,
+    body: r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 5H3m18 7H8m13 7H8M3 12v7"/>"#,
+};

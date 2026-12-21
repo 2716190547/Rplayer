@@ -248,6 +248,55 @@ impl Session {
         }
     }
 
+    pub(super) fn remove_queue_item(&mut self, index: usize) {
+        let removing_current = self.hub.queue.current_index() == Some(index);
+        if self.hub.queue.remove(index).is_none() {
+            return;
+        }
+        if self.hub.queue.is_empty() {
+            self.clear_queue();
+        } else if removing_current {
+            self.start_current(false);
+        }
+    }
+
+    pub(super) fn clear_queue(&mut self) {
+        self.stop_playback();
+        self.active_online_track = None;
+        self.clear_cover_visuals();
+        let repeat = self.hub.queue.repeat_one;
+        self.hub.queue = Queue::new(vec![], 0);
+        self.hub.queue.repeat_one = repeat;
+        self.hub.origin = Origin::Single;
+        self.lines.clear();
+        self.line = None;
+        self.lyric_progress = 0.0;
+        self.second = 0;
+        self.preview = None;
+        self.progress.set(0.0);
+    }
+
+    pub(super) fn seek_to_lyric_line(&mut self, index: usize) {
+        // 拖动进度条时屏蔽歌词点击，防止松手或误触覆写用户正在定位的位置。
+        if self.preview.is_some() || self.audio.duration_ms == 0 {
+            return;
+        }
+        let Some(line) = self.lines.get(index) else {
+            return;
+        };
+        // 正偏移使歌词提前（ms + offset >= start_time），跳转音频需反向扣除偏移。
+        let target_ms = (line.start_time as i64 - self.lyric_offset_ms)
+            .max(0)
+            .min(self.audio.duration_ms as i64) as u64;
+        self.audio.seek(target_ms);
+        self.second = target_ms / 1000;
+        self.line = Some(index);
+        self.lyric_manual_scroll = false;
+        self.lyric_scroll_pending = true;
+        self.progress
+            .set(self.bar_width.get() * target_ms as f32 / self.audio.duration_ms.max(1) as f32);
+    }
+
     pub fn play_catalog_row(&mut self, item: CatalogRow) {
         self.replace_queue(vec![item], 0, Origin::Single, false);
     }
@@ -328,6 +377,9 @@ impl Session {
             self.close_comments();
             self.comments = Some(CommentPanel::default());
         }
+        self.full_lyrics_forced = false;
+        self.lyric_manual_scroll = false;
+        self.lyric_scroll_pending = true;
         self.active_online_track = item.online_track.is_some().then(|| item.clone());
         self.begin_attempt(automatic);
         if self.active_online_track.is_some() {
@@ -386,6 +438,10 @@ impl Session {
             request: self.playback.request,
             track_id: row.id.clone(),
             cloud_id: self.pages.cloud_recording(row),
+            title: row.title.clone(),
+            artist: row.artist.clone(),
+            album: (!row.album.is_empty()).then(|| row.album.clone()),
+            duration_secs: (row.duration_ms > 0).then(|| (row.duration_ms + 500) / 1000),
         };
         self.playback.resolving = true;
         if !self

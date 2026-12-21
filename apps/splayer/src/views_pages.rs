@@ -3985,6 +3985,69 @@ pub fn render_modal(
                 }
             },
         ),
+        ModalKind::ClearQueueConfirm => modal_shell(
+            strings.tr("清空播放队列", "Clear queue"),
+            clamp_modal_width(viewport_w, 380.0),
+            col()
+                .w_full()
+                .gap(16.0)
+                .child(
+                    label(
+                        strings.tr(
+                            "确定要清空当前播放队列并停止播放吗？",
+                            "Clear the current queue and stop playback?",
+                        ),
+                        13.5,
+                        400.0,
+                        palette.muted,
+                    )
+                    .w_full()
+                    .wrap(),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(10.0)
+                        .justify_end()
+                        .child(pill_btn(
+                            "clear-queue-cancel",
+                            None,
+                            strings.tr("取消", "Cancel"),
+                            34.0,
+                            16.0,
+                            palette.secondary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.modal_kind = None;
+                                }
+                            },
+                        ))
+                        .child(pill_btn(
+                            "clear-queue-confirm",
+                            None,
+                            strings.tr("清空", "Clear"),
+                            34.0,
+                            16.0,
+                            PillStyle {
+                                bg: Color::srgb(palette.danger),
+                                fg: 0xffffff,
+                                border: None,
+                            },
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.clear_queue();
+                                    s.modal_kind = None;
+                                }
+                            },
+                        )),
+                ),
+            palette,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.modal_kind = None;
+                }
+            },
+        ),
         ModalKind::CloseConfirm { from_quit } => {
             let zh = strings.zh;
             let title = if *from_quit {

@@ -93,6 +93,10 @@ pub struct PlayRequest {
     pub request: splayer_core::requests::Request,
     pub track_id: String,
     pub cloud_id: Option<String>,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_secs: Option<u64>,
 }
 
 pub struct ResolvedAudio {
@@ -127,6 +131,7 @@ pub struct CommentRequest {
 pub enum AudioSource {
     Original,
     Cloud,
+    Fallback,
     Trial,
 }
 
@@ -476,11 +481,7 @@ mod imp {
                                     }
                                     cloud_all.push(track);
                                 }
-                                if hit_existing
-                                    || !page.has_more
-                                    || fetched < 200
-                                    || cloud_all.len() >= 1000
-                                {
+                                if hit_existing || !page.has_more || fetched < 200 || cloud_all.len() >= 20_000 {
                                     break;
                                 }
                                 offset += fetched as u64;
@@ -493,9 +494,13 @@ mod imp {
                     }
                     if only_added && hit_existing && !cloud_all.is_empty() {
                         cloud_all.append(&mut cache.cloud_tracks);
-                        cloud_all.truncate(1000);
+                        let mut seen = HashSet::new();
+                        cloud_all.retain(|t| seen.insert(t.id.clone()));
+                        cloud_all.truncate(20_000);
                         cache.cloud_tracks = cloud_all;
                     } else if !cloud_all.is_empty() || cache.cloud_count == 0 {
+                        let mut seen = HashSet::new();
+                        cloud_all.retain(|t| seen.insert(t.id.clone()));
                         cache.cloud_tracks = cloud_all;
                     }
                     changed = true;
@@ -646,8 +651,9 @@ mod imp {
             Err(e) => errors.push(format!("每日推荐：{e}")),
         }
 
-        // 云盘分批拉取（最多 1000 首，防止超大云盘阻塞首屏）。
+        // 云盘分批拉取全部曲目（设 20,000 安全上限防止异常分页死循环）。
         let mut cloud_all = Vec::new();
+        let mut seen_cloud = HashSet::new();
         let mut offset = 0u64;
         loop {
             match client.user_cloud(offset, 200).await {
@@ -656,8 +662,12 @@ mod imp {
                     cache.cloud_size = page.size;
                     cache.cloud_max_size = page.max_size;
                     let fetched = page.tracks.len();
-                    cloud_all.extend(page.tracks);
-                    if !page.has_more || fetched < 200 || cloud_all.len() >= 1000 {
+                    for track in page.tracks {
+                        if seen_cloud.insert(track.id.clone()) {
+                            cloud_all.push(track);
+                        }
+                    }
+                    if !page.has_more || fetched < 200 || cloud_all.len() >= 20_000 {
                         break;
                     }
                     offset += fetched as u64;
@@ -874,7 +884,20 @@ mod imp {
                     }
 
                     rt.block_on(async move {
-                        tokio::spawn(online::playback(client.clone(), audio_requests, evt_tx.clone(), wake.clone()));
+                        // 本地流代理负责转发防盗链音频流并维持 Range 206 拖动语义，退出时优雅关闭。
+                        let proxy = splayer_native::proxy::ProxyServer::start(
+                            splayer_native::proxy::ProxyConfig::default(),
+                        )
+                        .await
+                        .ok();
+                        let proxy_port = proxy.as_ref().map_or(0, |p| p.port());
+                        tokio::spawn(online::playback(
+                            client.clone(),
+                            audio_requests,
+                            evt_tx.clone(),
+                            wake.clone(),
+                            proxy_port,
+                        ));
                         tokio::spawn(online::comments(client.clone(), requests, evt_tx.clone(), wake.clone()));
                         let (qr_tx, mut qr_rx) = unbounded_channel::<(u64, String, UserProfile)>();
                         let mut qr_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -1090,6 +1113,9 @@ mod imp {
                                     send_event(&evt_tx, &wake, AccountEvent::LoggedOut);
                                 }
                             }
+                        }
+                        if let Some(mut proxy) = proxy {
+                            proxy.shutdown().await;
                         }
                     });
                 })
@@ -1575,8 +1601,10 @@ mod imp {
             rt.click("mobile-bar-open-full");
             rt.click("full-comments-btn");
             assert_eq!(requests.borrow_and_update().as_ref().unwrap().song_id, "42");
-            rt.click("full-mobile-toggle");
+            rt.click("comments-close");
+            rt.frame(0.016);
             assert!(requests.borrow().is_none());
+            rt.click("full-mobile-toggle");
             assert!(rt.state.as_ref().unwrap().full_mobile_lyrics);
         }
 
@@ -1608,6 +1636,8 @@ mod imp {
                 rt.invalidate();
                 rt.frame(0.4);
                 assert!(rt.find("comment-hot-2").is_some());
+                rt.click("comments-tab-latest");
+                rt.frame(0.016);
                 assert!(rt.find("comment-latest-1").is_some());
                 rt.click("comments-more");
                 let req = watch.borrow_and_update().clone().unwrap();
@@ -1640,17 +1670,46 @@ mod imp {
                 rt.frame(0.4);
                 assert!(rt.find("comment-latest-3").is_some());
                 assert!(rt.find("comments-more").is_none());
+                // 刷新清空已有结果并重新发起 offset=0 请求。
+                rt.click("comments-refresh");
+                let refreshed = watch.borrow_and_update().clone().unwrap();
+                assert_eq!(refreshed.offset, 0);
+                rt.state
+                    .as_mut()
+                    .unwrap()
+                    .apply_account_event(AccountEvent::Comments(
+                        refreshed,
+                        parse_song_comments(
+                            r#"{"code":200,"comments":[{"commentId":4,"content":"刷新后"}],"hotComments":[]}"#,
+                            0,
+                        ),
+                    ));
+                rt.invalidate();
+                rt.frame(0.1);
+                assert!(rt.find("comment-latest-4").is_some());
+                // 返回先关闭独立评论层，保留原有队列状态和播放进度。
+                assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+                rt.frame(0.016);
+                assert!(rt.state.as_ref().unwrap().comments.is_none());
+                assert!(rt.find("comments-overlay").is_none());
                 rt.key(rune::Key::Text("q".into()).into());
                 rt.frame(0.016);
                 assert!(rt.state.as_ref().unwrap().queue_open);
-                assert!(rt.state.as_ref().unwrap().comments.is_none());
+                // 打开独立评论层不关闭背后的队列，关闭后回到队列。
                 rt.click("full-comments-btn");
-                assert!(!rt.state.as_ref().unwrap().queue_open);
+                assert!(rt.state.as_ref().unwrap().queue_open);
+                assert!(rt.state.as_ref().unwrap().comments.is_some());
+                let panel_w = rt.presented("comments-panel").unwrap().0[2];
+                if size.0 >= 768.0 {
+                    assert!(panel_w <= 860.0 + 0.5, "panel_w={panel_w}");
+                } else {
+                    assert!((panel_w - size.0).abs() < 1.0, "panel_w={panel_w}");
+                }
                 assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
                 rt.frame(0.016);
                 assert!(watch.borrow().is_none());
                 let s = rt.state.as_ref().unwrap();
-                assert!(s.fullscreen && s.comments.is_none());
+                assert!(s.fullscreen && s.comments.is_none() && s.queue_open);
                 assert_eq!(s.second, 12);
             }
         }
@@ -1677,6 +1736,8 @@ mod imp {
             ));
             let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(true, 2.0));
             rt.frame(0.0);
+            rt.click("comments-tab-latest");
+            rt.frame(0.016);
             assert!(rt.scroll_max_f64("comments-scroll-42").unwrap().1 > 1500.0);
             rt.update(|_, tx| tx.scroll_to_bottom_instant("comments-scroll-42"));
             rt.frame(0.1);
@@ -2172,10 +2233,15 @@ mod online {
 
     use splayer_native::netease_client::{AudioError, SongAudio};
 
-    async fn resolve_audio<'a, F: Future<Output = Result<Option<SongAudio>, AudioError>>>(
+    async fn resolve_audio<
+        'a,
+        F: Future<Output = Result<Option<SongAudio>, AudioError>>,
+        U: Future<Output = Option<String>>,
+    >(
         id: &'a str,
         cloud_id: Option<&'a str>,
         fetch: impl Fn(&'a str, &'static str) -> F,
+        fallback: impl FnOnce() -> U,
     ) -> Result<ResolvedAudio, &'static str> {
         let mut trial = None;
         let mut error = AudioError::Restricted;
@@ -2219,6 +2285,17 @@ mod online {
                 });
             }
         }
+        // 官方与云盘都仅返回试听或不可用时，尝试多音源完整版回退，不掩盖凭据失效或断网无试听错误。
+        if (trial.is_some() || error == AudioError::Restricted)
+            && let Some(url) = fallback().await
+        {
+            return Ok(ResolvedAudio {
+                url,
+                source: AudioSource::Fallback,
+                quality: None,
+                lines: vec![],
+            });
+        }
         trial.ok_or(match error {
             AudioError::Network => "音频请求失败，请检查网络",
             AudioError::Credentials => "登录凭据已失效，请重新登录",
@@ -2233,27 +2310,51 @@ mod online {
             trial,
             quality: Some("HQ"),
         };
-        let result = resolve_audio("42", Some("99"), |id, _| {
-            std::future::ready(Ok(Some(song(id == "42"))))
-        })
+        let result = resolve_audio(
+            "42",
+            Some("99"),
+            |id, _| std::future::ready(Ok(Some(song(id == "42")))),
+            || std::future::ready(Some("https://fallback.example/full".into())),
+        )
         .await
         .unwrap();
         assert_eq!(
             (result.source, result.quality),
             (AudioSource::Cloud, Some("HQ"))
         );
-        let result = resolve_audio("42", None, |_, _| std::future::ready(Ok(Some(song(true)))))
-            .await
-            .unwrap();
+        // 官方试听时优先使用完整替代音源，不误标官方音质。
+        let result = resolve_audio(
+            "42",
+            None,
+            |_, _| std::future::ready(Ok(Some(song(true)))),
+            || std::future::ready(Some("https://fallback.example/full".into())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (result.source, result.quality),
+            (AudioSource::Fallback, None)
+        );
+        let result = resolve_audio(
+            "42",
+            None,
+            |_, _| std::future::ready(Ok(Some(song(true)))),
+            || std::future::ready(None),
+        )
+        .await
+        .unwrap();
         assert_eq!((result.source, result.quality), (AudioSource::Trial, None));
         for (error, reason) in [
             (None, "权限"),
             (Some(AudioError::Network), "网络"),
             (Some(AudioError::Credentials), "登录"),
         ] {
-            let err = resolve_audio("42", None, |_, _| {
-                std::future::ready(error.map_or(Ok(None), Err))
-            })
+            let err = resolve_audio(
+                "42",
+                None,
+                |_, _| std::future::ready(error.map_or(Ok(None), Err)),
+                || std::future::ready(None),
+            )
             .await
             .err()
             .unwrap();
@@ -2261,11 +2362,40 @@ mod online {
         }
     }
 
-    async fn play(client: &NeteaseClient, req: PlayRequest) -> AccountEvent {
-        // 云盘只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn is_safe_audio_url(url: &str, proxy_port: u16) -> bool {
+        url.starts_with("https://")
+            || (proxy_port > 0 && url.starts_with(&format!("http://127.0.0.1:{proxy_port}/")))
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    async fn resolve_fallback(req: &PlayRequest, proxy_port: u16) -> Option<String> {
+        let res = splayer_native::unm::resolve_source(
+            &req.title,
+            &req.artist,
+            req.duration_secs,
+            req.album.as_deref(),
+            Some(&req.track_id),
+            proxy_port,
+        )
+        .await;
+        res.url.filter(|u| res.ok && is_safe_audio_url(u, proxy_port))
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    async fn resolve_fallback(_req: &PlayRequest, _proxy_port: u16) -> Option<String> {
+        None
+    }
+
+    async fn play(client: &NeteaseClient, req: PlayRequest, proxy_port: u16) -> AccountEvent {
+        // 云盘与替代音源只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
         let (audio, lyrics) = tokio::join!(
-            resolve_audio(&req.track_id, req.cloud_id.as_deref(), |id, level| client
-                .song_url(id, level)),
+            resolve_audio(
+                &req.track_id,
+                req.cloud_id.as_deref(),
+                |id, level| client.song_url(id, level),
+                || resolve_fallback(&req, proxy_port),
+            ),
             client.song_lyric(&req.track_id),
         );
         AccountEvent::OnlinePlay(
@@ -2282,6 +2412,7 @@ mod online {
         mut requests: tokio::sync::watch::Receiver<Option<PlayRequest>>,
         events: std::sync::mpsc::Sender<AccountEvent>,
         wake: rune::Waker,
+        proxy_port: u16,
     ) {
         while requests.changed().await.is_ok() {
             let Some(req) = requests.borrow_and_update().clone() else {
@@ -2292,7 +2423,7 @@ mod online {
                     if changed.is_err() { break; }
                     requests.mark_changed();
                 },
-                result = play(&client, req) => {
+                result = play(&client, req, proxy_port) => {
                     if events.send(result).is_err() { break; }
                     wake();
                 }
@@ -2364,6 +2495,7 @@ mod imp {
                         audio_requests,
                         events.clone(),
                         wake.clone(),
+                        0,
                     ));
                     tokio::spawn(online::comments(
                         client.clone(),
