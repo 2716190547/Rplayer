@@ -691,7 +691,7 @@ pub fn badge(text_val: &str, bg: Color, fg: u32, border: Option<Color>) -> El {
     b
 }
 
-/// 侧边栏菜单项：使用共享元素滑动底色胶囊代替单侧竖条，切换页面时自然平滑过渡。
+/// 分组之间距离较远，选中底色只在原位淡入淡出。
 pub fn sidebar_item(
     key: impl Into<String>,
     ic: &'static Icon,
@@ -707,8 +707,9 @@ pub fn sidebar_item(
         palette.muted
     };
     let text_fg = if active { palette.text } else { palette.muted };
+    let key = key.into();
     let mut item = row()
-        .key(key.into())
+        .key(key.clone())
         .role("tab")
         .label(title.to_owned())
         .focusable(true)
@@ -720,27 +721,22 @@ pub fn sidebar_item(
         .continuous_corners()
         .items_center()
         .justify_between()
-        .press_scale(0.98)
-        .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
         .hover_fill(if active {
             Color::TRANSPARENT
         } else {
             palette.hover_bg()
-        });
-    if active {
-        item = item.child(
-            el().key("sidebar-active-bg")
-                .matched("sidebar-active-pill")
-                .matched_in_place()
-                .matched_motion(motion::SNAP)
+        })
+        .child(
+            el().key(format!("{key}-active-bg"))
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .radius(8.0)
                 .continuous_corners()
-                .fill(palette.active_row_bg()),
+                .fill(palette.active_row_bg())
+                .opacity(if active { 1.0 } else { 0.0 })
+                .opacity_motion(Curve::tween(0.16, Easing::ENTER)),
         );
-    }
     if collapsed {
         item.justify_center().child(icon_el(ic, 17.0, fg))
     } else {
@@ -911,6 +907,7 @@ pub struct SongRowProps<'a> {
     pub duration_ms: u64,
     pub image: Option<&'a rune::Image>,
     pub active: bool,
+    pub playing: bool,
     pub liked: bool,
     pub zh: bool,
     pub width: f32,
@@ -950,18 +947,33 @@ pub fn song_row<S: 'static>(
 
     // 序号 / 律动等化指示
     let idx_w = if compact_row { 20.0 } else { 26.0 };
-    let idx_cell = if props.active {
-        el().w(idx_w)
-            .center()
-            .child(playing_eq_bars(palette.accent_fg, true))
+    let indicator = if props.active {
+        playing_eq_bars(palette.accent_fg, props.playing)
     } else {
-        el().w(idx_w).center().child(tabular_label(
+        tabular_label(
             &format!("{:02}", props.index + 1),
             if compact_row { 11.0 } else { 12.0 },
             500.0,
             palette.subtle,
-        ))
+        )
     };
+    let action_icon = if props.active && props.playing {
+        &crate::icons::PAUSE_FILLED
+    } else {
+        &crate::icons::PLAY_FILLED
+    };
+    let idx_cell = el()
+        .size(idx_w, 26.0)
+        .center()
+        .child(indicator.group_opacity(1.0, 0.0))
+        .child(
+            el().key(format!("{}-play-icon", props.key))
+                .absolute(0.0, 0.0)
+                .size(idx_w, 26.0)
+                .center()
+                .group_opacity(0.0, 1.0)
+                .child(icon_el(action_icon, 17.0, palette.accent_fg)),
+        );
     r = r
         .child(idx_cell)
         .child(cover_art(36.0, 7.0, props.image, palette.accent_fg, false))
@@ -1040,6 +1052,7 @@ pub fn song_row<S: 'static>(
 
     row()
         .key(props.key)
+        .hover_group()
         .w(props.width)
         .h(if compact_row { 56.0 } else { 52.0 })
         .pr(if compact_row { 4.0 } else { 8.0 })

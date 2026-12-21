@@ -37,6 +37,10 @@ impl Audio {
         self.player.set_volume(volume);
     }
 
+    pub fn pause(&self) {
+        self.player.pause();
+    }
+
     pub fn toggle(&self) {
         if self.player.is_playing() {
             self.player.pause();

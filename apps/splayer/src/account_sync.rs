@@ -98,7 +98,10 @@ pub enum AccountCmd {
     SyncAll,
     LoadPlaylistDetail(String),
     ToggleLike(LikeChange),
-    PlayOnlineTrack { track_id: String },
+    PlayOnlineTrack {
+        track_id: String,
+        cloud_id: Option<String>,
+    },
     SearchOnline(String),
     Logout,
 }
@@ -108,6 +111,13 @@ pub struct CommentRequest {
     pub song_id: String,
     pub serial: u64,
     pub offset: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioSource {
+    Original,
+    Cloud,
+    Trial,
 }
 
 #[derive(Debug)]
@@ -133,6 +143,7 @@ pub enum AccountEvent {
     OnlinePlayReady {
         track_id: String,
         url: String,
+        source: AudioSource,
         lines: Vec<lyrics::Line>,
     },
     OnlinePlayFailed {
@@ -1029,8 +1040,8 @@ mod imp {
                                     };
                                     send_event(&evt_tx, &wake, event);
                                 }
-                                AccountCmd::PlayOnlineTrack { track_id } => {
-                                    send_event(&evt_tx, &wake, online::play(&client, track_id).await);
+                                AccountCmd::PlayOnlineTrack { track_id, cloud_id } => {
+                                    send_event(&evt_tx, &wake, online::play(&client, track_id, cloud_id).await);
                                 }
                                 AccountCmd::LoadDetail(req) => {
                                     let tx = evt_tx.clone();
@@ -1324,7 +1335,7 @@ mod imp {
             rt.frame(0.1);
             rt.click("search-ol-42-0");
             assert!(
-                matches!(commands.try_recv(), Ok(AccountCmd::PlayOnlineTrack {track_id}) if track_id == "42")
+                matches!(commands.try_recv(), Ok(AccountCmd::PlayOnlineTrack {track_id, ..}) if track_id == "42")
             );
             rt.click("mobile-bar-open-full");
             rt.click("full-comments-btn");
@@ -1476,7 +1487,7 @@ mod imp {
             s.audio.state = rune::PlayerState::Failed("播放地址过期".into());
             s.press();
             s.press();
-            let AccountCmd::PlayOnlineTrack { track_id } = commands.try_recv().unwrap() else {
+            let AccountCmd::PlayOnlineTrack { track_id, .. } = commands.try_recv().unwrap() else {
                 panic!("应重新获取在线地址");
             };
             assert_eq!(track_id, "42");
@@ -1927,20 +1938,55 @@ mod online {
         }
     }
 
-    pub async fn play(client: &NeteaseClient, track_id: String) -> AccountEvent {
-        for level in ["exhigh", "standard", "lossless"] {
-            if let Ok(Some(url)) = client.song_url(&track_id, level).await {
-                let lines = client
-                    .song_lyric(&track_id)
-                    .await
-                    .map(parse_online_lyrics)
-                    .unwrap_or_default();
-                return AccountEvent::OnlinePlayReady {
-                    track_id,
-                    url,
-                    lines,
+    async fn resolve_audio(
+        client: &NeteaseClient,
+        id: &str,
+        cloud_id: Option<&str>,
+    ) -> Option<(String, AudioSource)> {
+        let mut trial = None;
+        let candidates = [
+            (Some(id), "exhigh"),
+            (cloud_id, "lossless"),
+            (Some(id), "standard"),
+            (Some(id), "lossless"),
+        ];
+        for (candidate, level) in candidates {
+            let Some(candidate) = candidate else { continue };
+            let Ok(Some(audio)) = client.song_url(candidate, level).await else {
+                continue;
+            };
+            if !audio.trial {
+                let source = if candidate == id {
+                    AudioSource::Original
+                } else {
+                    AudioSource::Cloud
                 };
+                return Some((audio.url, source));
             }
+            if candidate == id && trial.is_none() {
+                trial = Some((audio.url, AudioSource::Trial));
+            }
+        }
+        trial
+    }
+
+    pub async fn play(
+        client: &NeteaseClient,
+        track_id: String,
+        cloud_id: Option<String>,
+    ) -> AccountEvent {
+        // 云盘只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
+        let (audio, lyrics) = tokio::join!(
+            resolve_audio(client, &track_id, cloud_id.as_deref()),
+            client.song_lyric(&track_id),
+        );
+        if let Some((url, source)) = audio {
+            return AccountEvent::OnlinePlayReady {
+                track_id,
+                url,
+                source,
+                lines: lyrics.map(parse_online_lyrics).unwrap_or_default(),
+            };
         }
         AccountEvent::OnlinePlayFailed {
             track_id,
@@ -2015,8 +2061,8 @@ mod imp {
                         let event = match cmd {
                             AccountCmd::LoadDetail(req) => online::detail(&client, req).await,
                             AccountCmd::SearchOnline(query) => online::search(&client, query).await,
-                            AccountCmd::PlayOnlineTrack { track_id } => {
-                                online::play(&client, track_id).await
+                            AccountCmd::PlayOnlineTrack { track_id, cloud_id } => {
+                                online::play(&client, track_id, cloud_id).await
                             }
                             _ => continue,
                         };

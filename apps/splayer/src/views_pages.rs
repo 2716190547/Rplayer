@@ -68,7 +68,14 @@ fn catalog_song_row(
     let online = item.online_track.clone();
     let like_track = online.clone();
     let id = item.id.clone();
-    let local = online.is_none().then(|| item.clone());
+    let local = online.is_none().then(|| std::rc::Rc::new(item.clone()));
+    // 在线列表只捕获共享曲目，触发操作后再构建完整行。
+    let get_row = move || match &online {
+        Some(track) => crate::pages::catalog_row_from_online(track.clone()),
+        None => local.as_deref().unwrap().clone(),
+    };
+    let menu_row = get_row.clone();
+    let active = s.is_current_row(item);
     visible_cover(s, key, item.cover_url.as_deref(), 48.0, |key, image| {
         song_row(
             SongRowProps {
@@ -80,8 +87,8 @@ fn catalog_song_row(
                 format: &item.format,
                 duration_ms: item.duration_ms,
                 image,
-                active: item.online_track.is_some() == s.active_online_track.is_some()
-                    && item.id == s.current_track_id(),
+                active,
+                playing: s.audio.state == rune::PlayerState::Playing,
                 liked: s.pages.is_liked(item),
                 zh: s.locale == crate::ui::Locale::ZhCn,
                 width: w,
@@ -89,10 +96,10 @@ fn catalog_song_row(
             palette,
             move |state: &mut State| {
                 if let Some(s) = state {
-                    if let Some(track) = &online {
-                        s.play_catalog_row(crate::pages::catalog_row_from_online(track.clone()));
-                    } else if let Some(row) = &local {
-                        s.play_catalog_row(row.clone());
+                    if active {
+                        s.press();
+                    } else {
+                        s.play_catalog_row(get_row());
                     }
                 }
             },
@@ -106,7 +113,122 @@ fn catalog_song_row(
                 }
             },
         )
+        .on_secondary_press(move |state: &mut State, point, _| {
+            if let Some(s) = state {
+                s.song_menu = Some((menu_row(), point));
+            }
+        })
     })
+}
+
+pub(super) fn song_menu(
+    s: &Session,
+    item: &CatalogRow,
+    point: &rune::PointerPress,
+    strings: &Strings,
+    palette: Palette,
+    w: f32,
+    h: f32,
+) -> El {
+    let pause = s.is_current_row(item) && s.audio.state == rune::PlayerState::Playing;
+    let liked = s.pages.is_liked(item);
+    let mut menu = col()
+        .key("song-menu")
+        .role("menu")
+        .label(item.title.clone())
+        .absolute(
+            point.x.clamp(6.0, (w - 194.0).max(6.0)),
+            point.y.clamp(6.0, (h - 146.0).max(6.0)),
+        )
+        .w(188.0)
+        .px(6.0)
+        .py(6.0)
+        .radius(12.0)
+        .continuous_corners()
+        .fill(Color::srgb(palette.surface))
+        .border(1.0, Color::srgb(palette.border_subtle))
+        .shadow(6.0, 22.0, Color::srgba_u8(0, 0, 0, 44))
+        .modal(true, |state: &mut State| {
+            if let Some(s) = state {
+                s.song_menu = None;
+            }
+        });
+    for (key, icon, caption) in [
+        (
+            "song-play",
+            if pause {
+                &icons::PAUSE_FILLED
+            } else {
+                &icons::PLAY_FILLED
+            },
+            if pause { strings.pause } else { strings.play },
+        ),
+        (
+            "song-like",
+            if liked {
+                &icons::HEART_FILLED
+            } else {
+                &icons::HEART
+            },
+            crate::ui::like_action(strings.zh, liked),
+        ),
+        (
+            "song-copy",
+            &icons::COPY,
+            strings.tr("复制歌名和歌手", "Copy title and artist"),
+        ),
+        (
+            "song-info",
+            &icons::INFO,
+            strings.tr("曲目详情", "Track details"),
+        ),
+    ] {
+        menu = menu.child(
+            row()
+                .key(key)
+                .role("menuitem")
+                .label(caption)
+                .focusable(true)
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .radius(7.0)
+                .items_center()
+                .gap(10.0)
+                .hover_fill(palette.hover_bg())
+                .child(icon_el(icon, 15.0, palette.muted))
+                .child(label(caption, 13.0, 500.0, palette.text))
+                .on_press(move |state: &mut State, tx: &mut Tx| {
+                    let Some(s) = state else { return };
+                    let Some((track, _)) = s.song_menu.take() else {
+                        return;
+                    };
+                    match key {
+                        "song-play" if s.is_current_row(&track) => s.press(),
+                        "song-play" => s.play_catalog_row(track),
+                        "song-like" => match track.online_track {
+                            Some(t) => s.toggle_online_like(t),
+                            None => s.toggle_local_like(&track.id),
+                        },
+                        "song-copy" => tx.copy(format!("{} - {}", track.title, track.artist)),
+                        _ => {
+                            s.modal = Some((
+                                caption.into(),
+                                format!(
+                                    "{} · {}\n{}\n{} · {}",
+                                    track.title,
+                                    track.artist,
+                                    track.album,
+                                    track.format,
+                                    timestamp(track.duration_ms / 1000)
+                                ),
+                            ))
+                        }
+                    }
+                }),
+        );
+    }
+    menu
 }
 
 pub fn page_content(
@@ -3473,45 +3595,20 @@ fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
         .continuous_corners()
         .fill(Color::srgb(palette.surface))
         .border(1.0, Color::srgb(palette.border_subtle));
-    let cur = s.hub.queue.current_index();
     for idx in 0..s.hub.queue.len() {
         let Some(tid) = s.hub.queue.get(idx) else {
             continue;
         };
-        let meta = s.pages.library.iter().find(|r| r.id == *tid);
-        let title = meta.map(|m| m.title.as_str()).unwrap_or(tid.as_str());
-        let artist = meta
-            .map(|m| m.artist.as_str())
-            .unwrap_or(strings.local_file);
-        let id = tid.clone();
-        let like_id = tid.clone();
-        card = card.child(song_row(
-            SongRowProps {
-                key: format!("queue-row-{idx}"),
-                index: idx,
-                title,
-                artist,
-                album: meta.map(|m| m.album.as_str()).unwrap_or(""),
-                format: meta.map(|m| m.format.as_str()).unwrap_or("WAV"),
-                duration_ms: meta.map(|m| m.duration_ms).unwrap_or(20_000),
-                image: None,
-                active: cur == Some(idx),
-                liked: s.pages.liked_ids.contains(tid),
-                zh: strings.zh,
-                width: w - 18.0,
-            },
-            palette,
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.play_track_id(&id);
-                }
-            },
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.toggle_local_like(&like_id);
-                }
-            },
-        ));
+        if let Some(item) = s.pages.library.iter().find(|r| r.id == *tid) {
+            card = card.child(catalog_song_row(
+                s,
+                item,
+                idx,
+                format!("queue-row-{idx}"),
+                palette,
+                w - 18.0,
+            ));
+        }
     }
     col()
         .w_full()

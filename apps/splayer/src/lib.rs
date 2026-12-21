@@ -49,7 +49,6 @@ use views_shell::{
 };
 
 const WIDTH: f32 = 532.0;
-const FONT: f32 = 34.0;
 
 #[derive(Default)]
 struct CommentPanel {
@@ -69,6 +68,7 @@ struct OnlineDetail {
 }
 
 pub struct Session {
+    song_menu: Option<(CatalogRow, rune::PointerPress)>,
     detail: Option<OnlineDetail>,
     detail_serial: u64,
     #[cfg(target_arch = "wasm32")]
@@ -79,7 +79,7 @@ pub struct Session {
     cover: Option<Image>,
     lines: Vec<lyrics::Line>,
     pub line: Option<usize>,
-    fill: Live<f32>,
+    lyric_progress: f32,
     progress: Live<f32>,
     bar_width: Cell<f32>,
     preview: Option<u64>,
@@ -138,6 +138,7 @@ pub struct Session {
     pub account: Option<AccountHandle>,
     pub active_online_track: Option<CatalogRow>,
     pending_likes: VecDeque<LikeChange>,
+    online_source: Option<account_sync::AudioSource>,
     pub pending_online_play_id: Option<String>,
     img_cache: ImageCache,
     visible_covers: HashSet<String>,
@@ -256,6 +257,7 @@ impl Session {
         hub.subscribe(SurfaceId::GlobalHotkey, false);
         let cover_palette = palette_for_path(&path);
         Self {
+            song_menu: None,
             detail: None,
             detail_serial: 0,
             audio,
@@ -272,7 +274,7 @@ impl Session {
             second: 0,
             elapsed_ms: 0,
             visible: false,
-            fill: Live::new(0.0),
+            lyric_progress: 0.0,
             progress: Live::new(0.0),
             bar_width: Cell::new(WIDTH),
             theme: ThemeMode::System,
@@ -325,6 +327,7 @@ impl Session {
             account: None,
             active_online_track: None,
             pending_likes: VecDeque::new(),
+            online_source: None,
             pending_online_play_id: None,
             img_cache,
             visible_covers: HashSet::new(),
@@ -756,12 +759,14 @@ impl Session {
             AccountEvent::OnlinePlayReady {
                 track_id,
                 url,
+                source,
                 lines,
             } => {
                 if self.pending_online_play_id.as_deref() != Some(track_id.as_str()) {
                     return;
                 }
                 self.pending_online_play_id = None;
+                self.online_source = Some(source);
                 let audio = Audio::open(rune::MediaSource::Url(url), self.wake.clone());
                 self.replace_audio(audio, lines);
                 self.audio.toggle();
@@ -824,9 +829,11 @@ impl Session {
                 self.pages.online_search_results.clear();
                 self.pages.liked_tab = LikedTab::Local;
                 self.pages.is_syncing = false;
+                self.song_menu = None;
                 self.pages.sync_status = "已退出登录".to_string();
                 self.pages.sync_error = None;
                 self.pages.last_synced_at = None;
+                self.online_source = None;
                 self.active_online_track = None;
                 self.pending_online_play_id = None;
             }
@@ -841,6 +848,31 @@ impl Session {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("low")
+    }
+
+    fn playback_badge(&self, strings: &Strings) -> Option<&'static str> {
+        use account_sync::AudioSource;
+        if self.pending_online_play_id.is_some() {
+            return Some(strings.tr("加载中", "Loading"));
+        }
+        match self.online_source {
+            Some(AudioSource::Trial) => Some(strings.tr("试听", "Preview")),
+            Some(AudioSource::Cloud) => Some(strings.tr("云盘", "Cloud")),
+            Some(AudioSource::Original)
+                if self.active_online_track.as_ref().is_some_and(|t| t.cloud) =>
+            {
+                Some(strings.tr("云盘", "Cloud"))
+            }
+            _ => None,
+        }
+    }
+
+    fn playback_title(&self, strings: &Strings) -> std::borrow::Cow<'_, str> {
+        let title = self.current_title();
+        match self.playback_badge(strings) {
+            Some(source) => format!("[{source}] {title}").into(),
+            None => title.into(),
+        }
     }
 
     pub fn current_title(&self) -> &str {
@@ -885,6 +917,11 @@ impl Session {
             .find(|r| r.id == id)
             .map(|r| r.album.as_str())
             .unwrap_or("P0 离线基准辑")
+    }
+
+    fn is_current_row(&self, item: &CatalogRow) -> bool {
+        item.online_track.is_some() == self.active_online_track.is_some()
+            && item.id == self.current_track_id()
     }
 
     pub fn current_track_liked(&self) -> bool {
@@ -969,7 +1006,7 @@ impl Session {
         self.line = None;
         self.preview = None;
         self.second = 0;
-        self.fill.set(0.0);
+        self.lyric_progress = 0.0;
         self.progress.set(0.0);
     }
 
@@ -979,14 +1016,31 @@ impl Session {
         self.replace_audio(audio, lines);
     }
 
-    fn request_online_audio(&mut self, track_id: String) {
+    fn request_online_audio(&mut self) {
+        let Some(row) = &self.active_online_track else {
+            return;
+        };
+        let track_id = row.id.clone();
+        let cloud_id = self.pages.cloud_recording(row);
+        self.online_source = None;
+        self.audio.pause();
         self.pending_online_play_id = Some(track_id.clone());
         self.lyric_import.cancel();
         self.original_lyrics = None;
         self.lines.clear();
         self.line = None;
         self.pages.sync_status = "正在获取在线音频地址…".to_string();
-        self.send_account_cmd(AccountCmd::PlayOnlineTrack { track_id });
+        if !self.account.as_ref().is_some_and(|a| {
+            a.send(AccountCmd::PlayOnlineTrack {
+                track_id: track_id.clone(),
+                cloud_id,
+            })
+        }) {
+            self.apply_account_event(AccountEvent::OnlinePlayFailed {
+                track_id,
+                reason: "在线播放服务不可用".into(),
+            });
+        }
     }
 
     /// 播放任意本地或网易云在线曲目。
@@ -1022,11 +1076,12 @@ impl Session {
                 bg_primary: color::lerp_rgb(item.accent, 0x0a0a0e, 0.84),
                 bg_secondary: color::lerp_rgb(item.accent, 0x101018, 0.72),
             };
-            self.request_online_audio(item.id.clone());
             self.active_online_track = Some(item);
+            self.request_online_audio();
             self.load_comments();
             return;
         }
+        self.online_source = None;
         self.active_online_track = None;
         self.pending_online_play_id = None;
         if let Some(target_path) = playable {
@@ -1067,12 +1122,15 @@ impl Session {
     }
 
     pub fn press(&mut self) {
-        if matches!(self.audio.state, PlayerState::Failed(_)) {
+        if self.pending_online_play_id.is_some() {
+            return;
+        }
+        if matches!(self.audio.state, PlayerState::Failed(_))
+            || (self.active_online_track.is_some() && self.online_source.is_none())
+        {
             // 只重建出错的媒体，保留账号线程、托盘和用户队列。
-            if let Some(track) = &self.active_online_track {
-                if self.pending_online_play_id.is_none() {
-                    self.request_online_audio(track.id.clone());
-                }
+            if self.active_online_track.is_some() {
+                self.request_online_audio();
             } else {
                 self.reload_local_media();
             }
@@ -1089,6 +1147,9 @@ impl Session {
     }
 
     fn dismiss(&mut self, tx: &mut Tx, navigate_back: bool) -> bool {
+        if self.song_menu.take().is_some() {
+            return true;
+        }
         if self.modal.is_some() || self.modal_kind.is_some() {
             if matches!(self.modal_kind, Some(ModalKind::CloseConfirm { .. })) {
                 tx.cancel_quit();
@@ -1116,8 +1177,16 @@ impl Session {
         lyrics::current(&self.lines, ms, self.lyric_offset_ms)
     }
 
-    fn refresh(&mut self, ms: u64) -> bool {
+    fn refresh(&mut self, ms: u64, tx: &mut Tx) -> bool {
         let line = self.lyric_index_at(ms);
+        // 播放时钟驱动的更新没有输入事件，Rune 默认直接落位。只为正常切行启用过渡。
+        if self.fullscreen
+            && self.motion_enabled
+            && self.preview.is_none()
+            && self.line.zip(line).is_some_and(|(a, b)| a.abs_diff(b) == 1)
+        {
+            tx.animated();
+        }
         let second = ms / 1000;
         let changed = self.line != line || self.second != second;
         self.line = line;
@@ -1125,7 +1194,7 @@ impl Session {
         if self.fullscreen {
             let shifted = ms.saturating_add_signed(self.lyric_offset_ms);
             let chars = line.map_or(0.0, |i| lyrics::filled_chars(&self.lines[i], shifted));
-            self.fill.set(chars * FONT);
+            self.lyric_progress = chars;
         }
         self.progress
             .set(self.bar_width.get() * ms as f32 / self.audio.duration_ms.max(1) as f32);
@@ -1219,7 +1288,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::ZERO);
     }
     let ms = s.preview.unwrap_or_else(|| s.audio.position(now));
-    let moved = s.refresh(ms);
+    let moved = s.refresh(ms, tx);
     // 不在此处调用 tx.instant()，避免播放轮询与用户点击同帧时打断页面/抽屉/弹窗过渡动效。
     file_changed
         || had_update_events
@@ -1428,8 +1497,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         cx.reduced_motion(true);
     }
     let animate = !cx.is_reduced_motion();
-    let open = Curve::tween(0.36, Easing::EASE_OUT);
-    let close = Curve::tween(0.26, Easing::EASE_IN);
+    let open = Curve::tween(0.48, Easing::cubic(0.24, 0.06, 0.18, 1.0));
+    let close = Curve::tween(0.36, Easing::cubic(0.36, 0.02, 0.26, 1.0));
     // 底页退出时只保留画面，播放期间无需重建隐藏列表。收起时整页随外层缩放恢复。
     let mut base = el().key("base-layer").w_full().h_full();
     if !s.fullscreen {
@@ -1444,7 +1513,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         };
         let content = el().key("shell-content").w_full().h_full();
         let content = if animate {
-            let mut zoom = Transition::scale(0.96).fade_last(0.01);
+            let mut zoom = Transition::scale(0.975).fade_last(0.01);
             zoom.insertion.opacity = 1.0;
             content.transition(zoom).transition_motion(close, open)
         } else {
@@ -1480,6 +1549,11 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
         );
     }
+    if let Some((item, point)) = &s.song_menu {
+        root = root.child(views_pages::song_menu(
+            s, item, point, &strings, palette, w, h,
+        ));
+    }
     if let Some(modal) = render_modal(s, &strings, palette, usable_w) {
         root = root.child(
             el().absolute(left, top)
@@ -1488,7 +1562,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         );
     }
     // Rune 根据当前树上的手势处理器决定是否拦截 Android 系统返回。首页留给系统。
-    if s.modal.is_some()
+    if s.song_menu.is_some()
+        || s.modal.is_some()
         || s.modal_kind.is_some()
         || s.queue_open
         || s.mobile_drawer_open
@@ -2087,8 +2162,8 @@ mod tests {
         let width = rt.presented("shell-content").unwrap().0[2];
         let dim = rt.presented("player-scrim").unwrap().1;
         assert!(y > 0.0 && y < 820.0 && dim > 0.0 && dim < 1.0);
-        assert!(width > 1240.0 * 0.96 && width < 1240.0, "{width}");
-        advance_frames(&mut rt, 10);
+        assert!(width > 1240.0 * 0.975 && width < 1240.0, "{width}");
+        advance_frames(&mut rt, 16);
         assert!(rt.find("bar-open-full").is_some());
         assert!(rt.presented("fullscreen-overlay").is_none());
         assert!(rt.presented("player-scrim").is_none());
@@ -2103,7 +2178,7 @@ mod tests {
         rt.on_key = app().on_key;
         rt.frame(0.0);
         let (x, y) = rt.find("tab-library").unwrap();
-        rt.state.as_mut().unwrap().refresh(7500);
+        rt.state.as_mut().unwrap().refresh(7500, &mut Tx::default());
         rt.click("mobile-bar-open-full");
         advance_frames(&mut rt, 6);
         rt.pointer_down(x, y);
@@ -2205,6 +2280,64 @@ mod tests {
         let s = rt.state.as_ref().unwrap();
         assert_eq!(s.current_track_id(), id);
         assert_eq!(s.hub.queue.current(), Some(&id));
+    }
+
+    #[test]
+    fn row_hover_and_secondary_actions_target_the_displayed_song() {
+        let mut s = Session::open("high.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Liked);
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
+        rt.on_key = app().on_key;
+        rt.frame(0.0);
+        let (x, y) = rt.find("liked-row-low").unwrap();
+        let icon = "liked-row-low-play-icon";
+        assert!(rt.presented(icon).unwrap().1 < 0.01);
+        rt.pointer_move(x, y);
+        advance_frames(&mut rt, 16);
+        assert!(rt.presented(icon).unwrap().1 > 0.99);
+        for dismiss in [true, false] {
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.016);
+            assert!(rt.find("song-copy").is_some());
+            assert_eq!(rt.state.as_ref().unwrap().current_track_id(), "high");
+            if dismiss {
+                rt.key(rune::Key::Escape.into());
+            } else {
+                rt.click("song-like");
+            }
+            rt.frame(0.016);
+            assert!(rt.state.as_ref().unwrap().song_menu.is_none());
+        }
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.current_track_id(), "high");
+        assert!(s.pages.liked_ids.is_empty());
+    }
+
+    #[test]
+    fn lyric_focus_glides_to_the_same_anchor_without_rewrapping() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.fullscreen = true;
+        s.lines =
+            splayer_core::lyrics::parse("[00:00.00]第一句\n[00:01.00]第二句\n[00:02.00]第三句");
+        s.refresh(400, &mut Tx::default());
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        advance_frames(&mut rt, 4);
+        let y = |rt: &Runtime<State>, key| rt.presented(key).unwrap().0[1];
+        let anchor = y(&rt, "lyric-line-0");
+        let before = y(&rt, "lyric-line-1");
+        rt.update(|s, tx| {
+            s.as_mut().unwrap().refresh(1250, tx);
+        });
+        advance_frames(&mut rt, 8);
+        let during = y(&rt, "lyric-line-1");
+        assert!(
+            anchor < during && during < before,
+            "{anchor} {during} {before}"
+        );
+        advance_frames(&mut rt, 26);
+        assert!((y(&rt, "lyric-line-1") - anchor).abs() < 0.5);
     }
 
     #[test]
@@ -2503,7 +2636,13 @@ mod tests {
         assert!(rt.state.as_ref().unwrap().fullscreen);
         assert!(rt.find("timeline").is_some());
         assert!(rt.find("play").is_some());
+        advance_frames(&mut rt, 32);
         let (mx, my) = rt.find("toggle-motion").unwrap();
+        assert!(my > 650.0 && my < 760.0);
+        for key in ["toggle-cover-layout", "full-comments-btn", "full-queue-btn"] {
+            assert!((rt.find(key).unwrap().1 - my).abs() < 1.0);
+        }
+        assert!((rt.presented("full-spectrum").unwrap().0[2] - 1180.0).abs() < 1.0);
         rt.pointer_down(mx, my);
         rt.pointer_up(mx, my);
         rt.frame(0.016);
@@ -2948,9 +3087,7 @@ mod tests {
         }
         let middle = rt.presented("fullscreen-overlay").unwrap().0[1];
         assert!(middle > 0.0 && middle < y, "展开时应逐渐上移，y={middle}");
-        for _ in 0..20 {
-            rt.frame(0.016);
-        }
+        advance_frames(&mut rt, 24);
         assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
         assert!(rt.find("full-mobile-toggle").is_some());
         let (tx, ty) = rt.find("full-mobile-toggle").unwrap();

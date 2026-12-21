@@ -142,6 +142,25 @@ pub struct OnlineLyricPayload {
     pub romalrc: Option<String>,
 }
 
+pub struct SongAudio {
+    pub url: String,
+    pub trial: bool,
+}
+
+impl SongAudio {
+    fn parse(item: &Value) -> Option<Self> {
+        let url = item.get("url")?.as_str()?.trim();
+        if url.is_empty() {
+            return None;
+        }
+        // 试听片段同样返回 200 和有效 URL，不能凭时长判断，短曲也可能只有 30 秒。
+        Some(Self {
+            url: normalize_https_url(url),
+            trial: item["freeTrialInfo"].is_object(),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct NeteaseClient {
     http: reqwest::Client,
@@ -578,7 +597,7 @@ impl NeteaseClient {
         )
     }
 
-    pub async fn song_url(&self, song_id: &str, level: &str) -> Result<Option<String>, String> {
+    pub async fn song_url(&self, song_id: &str, level: &str) -> Result<Option<SongAudio>, String> {
         let mut params = Map::new();
         let ids_json = match song_id.parse::<i64>() {
             Ok(num) => format!("[{num}]"),
@@ -595,16 +614,7 @@ impl NeteaseClient {
             body.get("message").and_then(Value::as_str),
             body.get("msg").and_then(Value::as_str),
         )?;
-        let url = body
-            .get("data")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|item| item.get("url"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(normalize_https_url);
-        Ok(url)
+        Ok(body.pointer("/data/0").and_then(SongAudio::parse))
     }
 
     /// 公开只读接口，不附带账号 Cookie，也不合并响应中的凭据。
@@ -859,6 +869,18 @@ fn parse_detail_songs(body: &Value) -> Result<(Vec<OnlineTrack>, bool), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn song_audio_distinguishes_trial_from_short_tracks() {
+        let mut item = json!({"url":"http://example.test/a","time":30040,"freeTrialInfo":{"start":0,"end":30}});
+        assert!(SongAudio::parse(&item).unwrap().trial);
+        item["freeTrialInfo"] = Value::Null;
+        let short = SongAudio::parse(&item).unwrap();
+        assert!(!short.trial);
+        assert_eq!(short.url, "https://example.test/a");
+        item["url"] = json!(" ");
+        assert!(SongAudio::parse(&item).is_none());
+    }
 
     #[test]
     fn detail_requires_rows_and_stops_at_an_empty_page() {

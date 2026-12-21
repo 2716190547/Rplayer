@@ -7,8 +7,8 @@ use crate::{
     pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
     ui::{
         LayoutClass, Palette, PillStyle, Strings, ThemeMode, badge, cover_art, icon_btn,
-        icon_button_base, icon_el, label, label_color, like_action, motion, pill_btn, seek_bar,
-        sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
+        icon_button_base, icon_el, label, like_action, motion, pill_btn, seek_bar, sidebar_item,
+        swap_icon, tabular_label, timestamp, volume_bar,
     },
 };
 use rune::{
@@ -900,7 +900,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
     let progress_w = (width - 16.0).max(1.0);
     let progress_el = timeline(s, strings, palette, progress_w, 12.0, 3.0);
 
-    let title = s.current_title();
+    let title = &s.playback_title(strings);
     let playing = s.audio.state == PlayerState::Playing;
     let lyric = bar_lyric(s);
     let artist = lyric.as_deref().unwrap_or_else(|| s.current_artist());
@@ -1067,7 +1067,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     } else {
         available_w
     };
-    let title = s.current_title();
+    let title = &s.playback_title(strings);
     let artist = s.current_artist();
     let is_liked = s.current_track_liked();
     let playing = s.audio.state == PlayerState::Playing;
@@ -2022,7 +2022,9 @@ pub fn full_player(
                         .w(usable_w - 48.0)
                         .gap(6.0)
                         .items_center()
-                        .child(label(title, 22.0, 700.0, 0xfafafa).max_lines(2))
+                        .child(
+                            label(&s.playback_title(strings), 22.0, 700.0, 0xfafafa).max_lines(2),
+                        )
                         .child(
                             label(&format!("{artist} · {album}"), 13.0, 500.0, 0xd4d4dc)
                                 .max_lines(1),
@@ -2200,175 +2202,134 @@ pub fn full_player(
             .child(mob_controls);
     }
 
-    // 底部镜像矢量频谱（纯 Shape 实时渲染，零额外位图分配）
+    // 画布本身也需要明确宽度，否则按默认尺寸绘制，只占左下角。
     let elapsed_s = s.elapsed_ms as f32 / 1000.0;
-    let spectrum = el()
-        .absolute(0.0, h - 86.0)
-        .size(w, 86.0)
-        .opacity(if playing { 0.42 } else { 0.16 })
-        .child(rune::canvas_with(move |size, _| {
-            let mut shape = Shape::new();
-            let bars = 48usize;
-            let gap = 4.0;
-            let bar_w = ((size[0] - gap * (bars as f32 - 1.0)) / bars as f32).max(2.0);
-            let center = bars as f32 * 0.5;
-            for i in 0..bars {
-                let dist = ((i as f32 - center).abs() / center).clamp(0.0, 1.0);
-                let env = (1.0 - dist * 0.72).max(0.15);
-                let wave = if playing {
-                    let a = (elapsed_s * 3.8 + i as f32 * 0.42).sin() * 0.5 + 0.5;
-                    let b = (elapsed_s * 6.3 - i as f32 * 0.27).cos() * 0.5 + 0.5;
-                    (a * 0.65 + b * 0.35) * env
-                } else {
-                    0.18 * env
-                };
-                let bh = (6.0 + wave * (size[1] - 18.0)).min(size[1] - 4.0);
-                let x = i as f32 * (bar_w + gap);
-                shape = shape.rounded_rect(
-                    [x, size[1] - bh, bar_w, bh],
-                    bar_w * 0.45,
-                    Color::srgba_u8(255, 255, 255, 110),
-                );
-            }
-            shape
-        }));
+    let spectrum = rune::canvas_with(move |size, _| {
+        let mut shape = Shape::new();
+        let bars = (size[0] / 7.0).round().clamp(64.0, 320.0) as usize;
+        let step = size[0] / bars as f32;
+        for i in 0..bars {
+            let x = (i as f32 + 0.5) * step;
+            let dist = (2.0 * x / size[0] - 1.0).abs();
+            let a = (elapsed_s * 3.8 + x * 0.042).sin();
+            let b = (elapsed_s * 6.3 - x * 0.097).cos();
+            let bh = 3.0 + (0.54 + a * 0.29 + b * 0.17) * (13.0 + 20.0 * dist);
+            shape = shape.rounded_rect(
+                [x - 1.5, size[1] - bh, 3.0, bh],
+                1.5,
+                Color::srgba_u8(255, 255, 255, 46),
+            );
+        }
+        shape
+    })
+    .key("full-spectrum")
+    .absolute(0.0, h - 52.0)
+    .size(w, 52.0)
+    .opacity(if playing && s.motion_enabled {
+        1.0
+    } else {
+        0.0
+    })
+    .opacity_motion(Curve::tween(0.32, Easing::EASE_OUT));
 
-    // 顶栏
+    let tool = |key: &'static str, icon: &'static rune::Icon, help: &'static str, active: bool| {
+        icon_btn(
+            key,
+            icon,
+            help,
+            38.0,
+            18.5,
+            if active { cover_fg } else { 0xe4e4e7 },
+            Color::srgba_u8(255, 255, 255, 24),
+        )
+    };
     let top_bar = row()
         .w_full()
         .h(56.0)
         .pl(20.0 + chrome.leading)
         .pr(20.0 + chrome.trailing)
         .items_center()
-        .justify_between()
+        .justify_end()
         .window_drag()
         .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    pill_btn(
-                        "toggle-motion",
-                        Some(&icons::ACTIVITY),
-                        if s.motion_enabled {
-                            strings.motion_on
-                        } else {
-                            strings.motion_off
-                        },
-                        30.0,
-                        12.0,
-                        PillStyle {
-                            bg: Color::srgba_u8(255, 255, 255, 22),
-                            fg: 0xf4f4f6,
-                            border: Some(Color::srgba_u8(255, 255, 255, 36)),
-                        },
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.motion_enabled = !s.motion_enabled;
-                            }
-                        },
-                    )
-                    .help(if s.motion_enabled {
-                        strings.tr("关闭动效", "Disable motion")
-                    } else {
-                        strings.tr("开启动效", "Enable motion")
-                    }),
-                )
-                .child(
-                    pill_btn(
-                        "toggle-cover-layout",
-                        Some(&icons::LAYOUT_GRID),
-                        if s.cover_layout == CoverLayout::Centered {
-                            strings.tr("居中封面", "Centered cover")
-                        } else {
-                            strings.tr("铺满封面", "Fill cover")
-                        },
-                        30.0,
-                        12.0,
-                        PillStyle {
-                            bg: Color::srgba_u8(255, 255, 255, 20),
-                            fg: 0xf4f4f6,
-                            border: Some(Color::srgba_u8(255, 255, 255, 30)),
-                        },
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.cover_layout = s.cover_layout.toggle();
-                            }
-                        },
-                    )
-                    .help(strings.tr("切换封面布局", "Change cover layout")),
-                ),
+            tool(
+                "exit-fullscreen",
+                &icons::CHEVRON_DOWN,
+                strings.fullscreen_exit,
+                false,
+            )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.close_comments();
+                    s.fullscreen = false;
+                }
+            }),
+        );
+    let appearance = row()
+        .gap(6.0)
+        .items_center()
+        .child(
+            tool(
+                "toggle-motion",
+                &icons::ACTIVITY,
+                if s.motion_enabled {
+                    strings.tr("关闭动效", "Disable motion")
+                } else {
+                    strings.tr("开启动效", "Enable motion")
+                },
+                s.motion_enabled,
+            )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.motion_enabled = !s.motion_enabled;
+                }
+            }),
         )
         .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    pill_btn(
-                        "full-comments-btn",
-                        Some(&icons::MESSAGE_CIRCLE),
-                        comments_title,
-                        30.0,
-                        12.0,
-                        PillStyle {
-                            bg: Color::srgba_u8(
-                                255,
-                                255,
-                                255,
-                                if s.comments.is_some() { 45 } else { 20 },
-                            ),
-                            fg: 0xf4f4f6,
-                            border: None,
-                        },
-                        toggle_comments,
-                    )
-                    .help(comments_title),
-                )
-                .child(
-                    pill_btn(
-                        "full-queue-btn",
-                        Some(&icons::LIST_MUSIC),
-                        strings.nav_queue,
-                        30.0,
-                        12.0,
-                        PillStyle {
-                            bg: Color::srgba_u8(255, 255, 255, if s.queue_open { 45 } else { 20 }),
-                            fg: 0xf4f4f6,
-                            border: None,
-                        },
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.toggle_queue();
-                            }
-                        },
-                    )
-                    .help(strings.nav_queue),
-                )
-                .child(
-                    pill_btn(
-                        "exit-fullscreen",
-                        Some(&icons::MINIMIZE),
-                        strings.fullscreen_exit,
-                        30.0,
-                        12.0,
-                        PillStyle {
-                            bg: Color::srgba_u8(255, 255, 255, 26),
-                            fg: 0xf4f4f6,
-                            border: None,
-                        },
-                        |state: &mut State| {
-                            if let Some(s) = state {
-                                s.close_comments();
-                                s.fullscreen = false;
-                            }
-                        },
-                    )
-                    .help(strings.fullscreen_exit),
-                ),
+            tool(
+                "toggle-cover-layout",
+                &icons::LAYOUT_GRID,
+                if s.cover_layout == CoverLayout::Centered {
+                    strings.tr("放大封面", "Enlarge cover")
+                } else {
+                    strings.tr("居中封面", "Center cover")
+                },
+                s.cover_layout == CoverLayout::Fullscreen,
+            )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.cover_layout = s.cover_layout.toggle();
+                }
+            }),
+        );
+    let panels = row()
+        .gap(6.0)
+        .items_center()
+        .child(
+            tool(
+                "full-comments-btn",
+                &icons::MESSAGE_CIRCLE,
+                comments_title,
+                s.comments.is_some(),
+            )
+            .on_press(toggle_comments),
+        )
+        .child(
+            tool(
+                "full-queue-btn",
+                &icons::LIST_MUSIC,
+                strings.nav_queue,
+                s.queue_open,
+            )
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.toggle_queue();
+                }
+            }),
         );
 
     // 左侧封面与元数据（播放时还原尺寸，暂停时轻柔微收）
-    let side = (w * 0.28).clamp(210.0, 340.0);
+    let side = (w * 0.28).clamp(210.0, 340.0).min(h - 304.0);
     let cover_el = el()
         .key("full-cover-wrap")
         .scale(if playing { 1.0 } else { 0.94 })
@@ -2378,7 +2339,7 @@ pub fn full_player(
         .continuous_corners()
         .child(cover_art(
             if s.cover_layout == CoverLayout::Fullscreen {
-                (side * 1.12).min(h - 240.0)
+                (side * 1.12).min(h - 286.0)
             } else {
                 side
             },
@@ -2395,11 +2356,12 @@ pub fn full_player(
                 .gap(6.0)
                 .items_center()
                 .child(badge(
-                    if s.active_online_track.is_some() {
-                        "NETEASE"
-                    } else {
-                        "LOCAL"
-                    },
+                    s.playback_badge(strings)
+                        .unwrap_or(if s.active_online_track.is_some() {
+                            "NETEASE"
+                        } else {
+                            "LOCAL"
+                        }),
                     Color::srgba_u8(255, 255, 255, 28),
                     0xf4f4f6,
                     None,
@@ -2496,116 +2458,127 @@ pub fn full_player(
         )
         .child(
             row()
-                .gap(18.0)
+                .w_full()
                 .items_center()
+                .justify_between()
+                .child(appearance)
                 .child(
-                    icon_button_base("full-like", like_action(strings.zh, is_liked))
-                        .size(38.0, 38.0)
-                        .radius(19.0)
-                        .center()
-                        .hover_fill(Color::srgba_u8(255, 255, 255, 26))
-                        .press_scale(0.88)
-                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                        .child(swap_icon(
-                            if is_liked {
-                                "full-like-on"
-                            } else {
-                                "full-like-off"
-                            },
-                            if is_liked {
-                                &icons::HEART_FILLED
-                            } else {
-                                &icons::HEART
-                            },
-                            18.0,
-                            if is_liked { cover_fg } else { 0xe4e4e7 },
-                            is_liked,
-                        ))
-                        .on_press(|state: &mut State| {
-                            if let Some(s) = state {
-                                s.toggle_current_like();
-                            }
-                        }),
+                    row()
+                        .gap(18.0)
+                        .items_center()
+                        .child(
+                            icon_button_base("full-like", like_action(strings.zh, is_liked))
+                                .size(38.0, 38.0)
+                                .radius(19.0)
+                                .center()
+                                .hover_fill(Color::srgba_u8(255, 255, 255, 26))
+                                .press_scale(0.88)
+                                .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                                .child(swap_icon(
+                                    if is_liked {
+                                        "full-like-on"
+                                    } else {
+                                        "full-like-off"
+                                    },
+                                    if is_liked {
+                                        &icons::HEART_FILLED
+                                    } else {
+                                        &icons::HEART
+                                    },
+                                    18.0,
+                                    if is_liked { cover_fg } else { 0xe4e4e7 },
+                                    is_liked,
+                                ))
+                                .on_press(|state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.toggle_current_like();
+                                    }
+                                }),
+                        )
+                        .child(
+                            icon_btn(
+                                "full-prev",
+                                &icons::SKIP_BACK,
+                                strings.tr("上一曲", "Previous track"),
+                                40.0,
+                                20.0,
+                                0xf4f4f6,
+                                Color::srgba_u8(255, 255, 255, 26),
+                            )
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.prev_track();
+                                }
+                            }),
+                        )
+                        .child(
+                            icon_button_base(
+                                "play",
+                                if playing { strings.pause } else { strings.play },
+                            )
+                            .size(54.0, 54.0)
+                            .radius(27.0)
+                            .center()
+                            .fill(Color::srgb(0xffffff))
+                            .hover_scale(1.05)
+                            .press_scale(0.92)
+                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
+                            .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
+                            .child(swap_icon(
+                                if playing {
+                                    "full-ic-pause"
+                                } else {
+                                    "full-ic-play"
+                                },
+                                if playing {
+                                    &icons::PAUSE_FILLED
+                                } else {
+                                    &icons::PLAY_FILLED
+                                },
+                                22.0,
+                                0x121216,
+                                false,
+                            ))
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.press();
+                                }
+                            }),
+                        )
+                        .child(
+                            icon_btn(
+                                "full-next",
+                                &icons::SKIP_FORWARD,
+                                strings.tr("下一曲", "Next track"),
+                                40.0,
+                                20.0,
+                                0xf4f4f6,
+                                Color::srgba_u8(255, 255, 255, 26),
+                            )
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.next_track();
+                                }
+                            }),
+                        )
+                        .child(
+                            icon_btn(
+                                "full-info",
+                                &icons::INFO,
+                                strings.tr("曲目详情", "Track details"),
+                                38.0,
+                                18.0,
+                                0xe4e4e7,
+                                Color::srgba_u8(255, 255, 255, 26),
+                            )
+                            .on_press(|state: &mut State| {
+                                if let Some(s) = state {
+                                    s.modal_kind = Some(ModalKind::TrackInfo);
+                                }
+                            }),
+                        ),
                 )
-                .child(
-                    icon_btn(
-                        "full-prev",
-                        &icons::SKIP_BACK,
-                        strings.tr("上一曲", "Previous track"),
-                        40.0,
-                        20.0,
-                        0xf4f4f6,
-                        Color::srgba_u8(255, 255, 255, 26),
-                    )
-                    .on_press(|state: &mut State| {
-                        if let Some(s) = state {
-                            s.prev_track();
-                        }
-                    }),
-                )
-                .child(
-                    icon_button_base("play", if playing { strings.pause } else { strings.play })
-                        .size(54.0, 54.0)
-                        .radius(27.0)
-                        .center()
-                        .fill(Color::srgb(0xffffff))
-                        .hover_scale(1.05)
-                        .press_scale(0.92)
-                        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                        .shadow(6.0, 20.0, Color::srgba_u8(0, 0, 0, 88))
-                        .child(swap_icon(
-                            if playing {
-                                "full-ic-pause"
-                            } else {
-                                "full-ic-play"
-                            },
-                            if playing {
-                                &icons::PAUSE_FILLED
-                            } else {
-                                &icons::PLAY_FILLED
-                            },
-                            22.0,
-                            0x121216,
-                            false,
-                        ))
-                        .on_press(|state: &mut State| {
-                            if let Some(s) = state {
-                                s.press();
-                            }
-                        }),
-                )
-                .child(
-                    icon_btn(
-                        "full-next",
-                        &icons::SKIP_FORWARD,
-                        strings.tr("下一曲", "Next track"),
-                        40.0,
-                        20.0,
-                        0xf4f4f6,
-                        Color::srgba_u8(255, 255, 255, 26),
-                    )
-                    .on_press(|state: &mut State| {
-                        if let Some(s) = state {
-                            s.next_track();
-                        }
-                    }),
-                )
-                .child(
-                    icon_btn(
-                        "full-info",
-                        &icons::INFO,
-                        strings.tr("曲目详情", "Track details"),
-                        38.0,
-                        18.0,
-                        0xe4e4e7,
-                        Color::srgba_u8(255, 255, 255, 26),
-                    )
-                    .on_press(|state: &mut State| {
-                        if let Some(s) = state {
-                            s.modal_kind = Some(ModalKind::TrackInfo);
-                        }
-                    }),
-                ),
+                .child(panels),
         );
 
     col()
@@ -2709,79 +2682,77 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, cover_fg: u32, width: f32, 
             .child(actions);
     }
 
+    // 每行以同一字号排版，缩放以左侧为原点，切行时不会重新断行。
     let cur = s.line.unwrap_or(0);
-    let start = cur.saturating_sub(2);
-    let end = (cur + 4).min(s.lines.len());
-    let mut stack = col().w(width - 24.0).gap(18.0);
-    for idx in start..end {
+    let font = (width * 0.055).clamp(21.0, 28.0);
+    let viewport = (height - 38.0).max(1.0);
+    let translated = s.show_translation && s.lines.iter().any(|l| !l.translated_lyric.is_empty());
+    let step = font * 2.8 + if translated { 22.0 } else { 0.0 };
+    let center = (viewport - step) * 0.5;
+    let radius = (viewport * 0.5 / step).ceil() as usize;
+    let mut stack = el()
+        .key("lyrics-viewport")
+        .size(width, viewport)
+        .clip_rounded(0.0)
+        .mask_fade_y(0.15, 0.15);
+    let slide = Curve::tween(0.46, Easing::cubic(0.24, 0.08, 0.16, 1.0));
+    for idx in cur.saturating_sub(radius)..(cur + radius + 1).min(s.lines.len()) {
         let line = &s.lines[idx];
-        let text_val = line.text();
-        if idx == cur && s.line.is_some() {
-            let ink = label(&text_val, 34.0, 700.0, cover_fg)
-                .w(width - 24.0)
-                .absolute(0.0, 0.0);
-            let mask = el()
-                .absolute(0.0, 0.0)
-                .h(48.0)
-                .live_width(&s.fill)
-                .clip_x()
-                .child(ink);
-            let mut active_block = col().w_full().gap(6.0).child(
-                el().size(width - 24.0, 48.0)
-                    .child(label_color(
-                        &text_val,
-                        34.0,
-                        700.0,
-                        Color::srgba_u8(255, 255, 255, 195),
-                    ))
-                    .child(mask),
-            );
-            if s.show_translation && !line.translated_lyric.is_empty() {
-                active_block = active_block.child(label_color(
-                    &line.translated_lyric,
-                    16.0,
-                    400.0,
-                    Color::srgba_u8(230, 230, 236, 175),
-                ));
+        let text = line.text();
+        let dist = idx.abs_diff(cur);
+        let mut main = label(&text, font, 600.0, 0xfafafa).w_full().max_lines(2);
+        if s.line == Some(idx) && s.lyric_progress > 0.0 {
+            // 按 UTF-8 字符边界着色，避免固定字宽的遮罩在英文和换行处错位。
+            let mut chars = text.char_indices().skip(s.lyric_progress as usize);
+            let end = chars.next().map_or(text.len(), |(i, _)| i);
+            let mut spans = Vec::with_capacity(2);
+            if end > 0 {
+                spans.push(rune::Span::new(0, end).color(Color::srgb(cover_fg)));
             }
-            stack = stack.child(
-                active_block
-                    .key(format!("lyric-line-{idx}"))
-                    .scale(1.0)
-                    .scale_motion(motion::SETTLE)
-                    .opacity_motion(Curve::tween(0.22, Easing::EASE_OUT))
-                    .transition(Transition::offset(0.0, 10.0).combined(Transition::opacity()))
-                    .transition_motion(
-                        Curve::tween(0.20, Easing::EASE_OUT),
-                        Curve::tween(0.14, Easing::EASE_IN),
-                    ),
-            );
-        } else {
-            let dist = idx.abs_diff(cur) as f32;
-            let op = (0.82 - dist * 0.06).clamp(0.66, 0.76);
-            stack = stack.child(
-                col()
-                    .key(format!("lyric-line-{idx}"))
+            if end < text.len() {
+                let next = chars.next().map_or(text.len(), |(i, _)| i);
+                let tint = crate::color::lerp_rgb(0xfafafa, cover_fg, s.lyric_progress.fract());
+                spans.push(rune::Span::new(end, next).color(Color::srgb(tint)));
+            }
+            main = main.spans(spans);
+        }
+        let mut block = col()
+            .key(format!("lyric-line-{idx}"))
+            .absolute(12.0, center)
+            .size(width - 24.0, step)
+            .offset(0.0, (idx as f32 - cur as f32) * step)
+            .offset_motion(slide)
+            .justify_center()
+            .gap(4.0)
+            .origin(0.0, 0.5)
+            .scale(if dist == 0 { 1.0 } else { 0.86 })
+            .scale_motion(slide)
+            .opacity(match dist {
+                0 => 1.0,
+                1 => 0.72,
+                2 => 0.52,
+                _ => 0.32,
+            })
+            .opacity_motion(Curve::tween(0.30, Easing::EASE_OUT))
+            .transition(Transition::opacity())
+            .transition_motion(
+                Curve::tween(0.24, Easing::EASE_OUT),
+                Curve::tween(0.13, Easing::EASE_OUT),
+            )
+            .child(main);
+        if translated && !line.translated_lyric.is_empty() {
+            block = block.child(
+                label(&line.translated_lyric, 15.0, 400.0, 0xd4d4dc)
                     .w_full()
-                    .gap(3.0)
-                    .scale(0.97)
-                    .scale_motion(motion::SETTLE)
-                    .opacity(op)
-                    .opacity_motion(Curve::tween(0.22, Easing::EASE_OUT))
-                    .child(label(&text_val, 22.0, 600.0, 0xf4f4f6).max_lines(2))
-                    .child(if s.show_translation && !line.translated_lyric.is_empty() {
-                        label(&line.translated_lyric, 13.0, 400.0, 0xd4d4dc).max_lines(1)
-                    } else {
-                        el()
-                    }),
+                    .max_lines(1),
             );
         }
+        stack = stack.child(block);
     }
-
     col()
         .w(width)
         .h(height)
         .justify_between()
-        .child(el().grow(1.0).min_h(0.0).w_full().center().child(stack))
+        .child(stack)
         .child(row().w_full().justify_end().child(actions))
 }

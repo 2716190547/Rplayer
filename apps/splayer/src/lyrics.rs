@@ -129,7 +129,7 @@ pub fn load(path: &Path) -> Vec<Line> {
     Vec::new()
 }
 
-// P0 样本正文为等宽汉字，填充以字宽为单位，停顿期间保持上一字的进度。
+// 返回已唱过的字符数，小数部分用于当前字符的颜色过渡，停顿期间保持上一字的进度。
 pub fn filled_chars(line: &Line, ms: u64) -> f32 {
     let mut width = 0.0;
     for word in &line.words {

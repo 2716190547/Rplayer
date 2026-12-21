@@ -955,6 +955,36 @@ impl PageState {
         }
     }
 
+    /// 只使用当前账号云盘里唯一匹配的录音。不同专辑的繁简字标题可能不同，
+    /// 此时额外要求别名、精确时长和码率一致，避免把现场版或翻唱当成原曲。
+    pub fn cloud_recording(&self, row: &CatalogRow) -> Option<String> {
+        let track = row.online_track.as_ref()?;
+        if row.cloud
+            || track.duration == 0
+            || track.artists.is_empty()
+            || track.artists.iter().any(|a| a.id.is_empty() || a.id == "0")
+        {
+            return None;
+        }
+        let mut matches =
+            self.cloud_tracks
+                .iter()
+                .filter_map(|r| r.online_track.as_deref())
+                .filter(|c| {
+                    c.id != track.id
+                        && c.duration == track.duration
+                        && c.artists == track.artists
+                        && (c.title == track.title
+                            || (track.comment.as_ref().is_some_and(|v| !v.trim().is_empty())
+                                && c.comment == track.comment
+                                && track.quality.as_ref().zip(c.quality.as_ref()).is_some_and(
+                                    |(a, b)| a.bit_rate > 0 && a.bit_rate == b.bit_rate,
+                                )))
+                });
+        let found = matches.next()?;
+        matches.next().is_none().then(|| found.id.clone())
+    }
+
     pub fn is_liked(&self, row: &CatalogRow) -> bool {
         if row.online_track.is_some() {
             self.is_logged_in() && self.online_liked_ids.contains(&row.id)
@@ -1176,6 +1206,37 @@ impl PageState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_match_requires_a_unique_recording_even_with_a_shared_alias() {
+        let original: OnlineTrack = serde_json::from_value(serde_json::json!({
+            "source":"netease","id":"10","title":"雨後","comment":"After Rain",
+            "artists":[{"id":"11","name":"甲"}],"duration":298293,
+            "quality":{"codec":"flac","bitRate":919162,"bitsPerSample":16,"sampleRate":44100,"channels":2}
+        })).unwrap();
+        let mut cloud = original.clone();
+        cloud.id = "20".into();
+        cloud.cloud = Some(true);
+        cloud.title = "雨后".into();
+        let row = catalog_row_from_online(original);
+        let mut pages = PageState::new(vec![]);
+        pages
+            .cloud_tracks
+            .push(catalog_row_from_online(cloud.clone()));
+        assert_eq!(pages.cloud_recording(&row).as_deref(), Some("20"));
+        cloud.id = "21".into();
+        pages
+            .cloud_tracks
+            .push(catalog_row_from_online(cloud.clone()));
+        assert!(pages.cloud_recording(&row).is_none());
+        cloud.artists[0].id = "12".into();
+        pages.cloud_tracks = vec![catalog_row_from_online(cloud.clone())];
+        assert!(pages.cloud_recording(&row).is_none());
+        cloud.artists[0].id = "11".into();
+        cloud.duration += 1000;
+        pages.cloud_tracks = vec![catalog_row_from_online(cloud)];
+        assert!(pages.cloud_recording(&row).is_none());
+    }
 
     #[test]
     fn sorting_keeps_original_track_ids_and_resets_after_replacement() {
