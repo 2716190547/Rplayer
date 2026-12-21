@@ -434,6 +434,30 @@ pub const HEART_FILLED: Icon = Icon {
     body: r#"<path fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676a.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/>"#,
 };
 
+pub const HOUSE_FILLED: Icon = Icon {
+    name: "house-filled",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M15 21.2Q15 21.8 15.6 21.8H19.6Q21.8 21.8 21.8 19.6V11.4Q21.8 9.2 20.08 7.83L13.56 2.65Q12 1.4 10.44 2.65L3.92 7.83Q2.2 9.2 2.2 11.4V19.6Q2.2 21.8 4.4 21.8H8.4Q9 21.8 9 21.2V14Q9 12.2 10.8 12.2H13.2Q15 12.2 15 14Z"/>"#,
+};
+
+pub const LIBRARY_FILLED: Icon = Icon {
+    name: "library-filled",
+    view: 24.0,
+    body: r#"<g fill="currentColor"><rect x="2.4" y="3.6" width="2.8" height="17.2" rx="1"/><rect x="6.6" y="7.6" width="2.8" height="13.2" rx="1"/><rect x="10.8" y="5.6" width="2.8" height="15.2" rx="1"/><path d="M15.04 7.39Q14.78 6.48 15.69 6.22L16.56 5.97Q17.47 5.71 17.73 6.62L21.33 19.22Q21.59 20.13 20.68 20.39L19.81 20.64Q18.9 20.9 18.64 19.99Z"/></g>"#,
+};
+
+pub const MENU_FILLED: Icon = Icon {
+    name: "menu-filled",
+    view: 24.0,
+    body: r#"<g fill="currentColor"><rect x="3" y="4.3" width="18" height="3.4" rx="1.7"/><rect x="3" y="10.3" width="18" height="3.4" rx="1.7"/><rect x="3" y="16.3" width="18" height="3.4" rx="1.7"/></g>"#,
+};
+
+pub const LIST_MUSIC_FILLED: Icon = Icon {
+    name: "list-music-filled",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"><path d="M16 5H3m8 7H3m8 7H3m18-3V5"/><circle cx="18" cy="16" r="3.4" fill="currentColor"/></g>"#,
+};
+
 pub const PLAY_FILLED: Icon = Icon {
     name: "play-filled",
     view: 24.0,

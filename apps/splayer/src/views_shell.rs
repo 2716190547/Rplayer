@@ -756,11 +756,11 @@ pub fn top_header(
 }
 
 fn dock_card(key: &'static str, width: f32, height: f32, palette: Palette) -> El {
+    // 底部悬浮栏采用全圆角胶囊，去掉 continuous_corners 以与内部圆形按钮和选中胶囊保持同心。
     col()
         .key(key)
         .size(width, height)
-        .radius(20.0)
-        .continuous_corners()
+        .radius(height * 0.5)
         .fill(Color::srgb(palette.surface))
         .border(1.0, Color::srgb(palette.border_subtle))
         .shadow(
@@ -783,26 +783,36 @@ pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, width: f
         (
             "tab-home",
             &icons::HOUSE,
+            &icons::HOUSE_FILLED,
             strings.nav_home,
             Some(PageId::Home),
         ),
         (
             "tab-liked",
             &icons::HEART,
+            &icons::HEART_FILLED,
             strings.tr("喜欢", "Liked"),
             Some(PageId::Liked),
         ),
         (
             "tab-library",
             &icons::LIBRARY,
+            &icons::LIBRARY_FILLED,
             strings.tr("曲库", "Library"),
             Some(PageId::Library),
         ),
-        ("tab-more", &icons::MENU, strings.tr("更多", "More"), None),
+        (
+            "tab-more",
+            &icons::MENU,
+            &icons::MENU_FILLED,
+            strings.tr("更多", "More"),
+            None,
+        ),
     ];
-    let tab_w = ((width - 8.0) / items.len() as f32).max(1.0);
-    let mut tabs = row().px(4.0);
-    for (index, (key, ic, title, page)) in items.into_iter().enumerate() {
+    let tab_inset = 5.0;
+    let tab_w = ((width - 2.0 * tab_inset) / items.len() as f32).max(1.0);
+    let mut tabs = row().px(tab_inset);
+    for (index, (key, ic, ic_active, title, page)) in items.into_iter().enumerate() {
         let active = selected == index;
         let fg = if active {
             palette.accent_fg
@@ -822,7 +832,17 @@ pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, width: f
                 .justify_center()
                 .press_scale(0.94)
                 .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-                .child(icon_el(ic, 20.0, fg))
+                .child(swap_icon(
+                    if active {
+                        format!("{key}-on")
+                    } else {
+                        format!("{key}-off")
+                    },
+                    if active { ic_active } else { ic },
+                    20.0,
+                    fg,
+                    false,
+                ))
                 .child(label(title, 10.5, if active { 650.0 } else { 500.0 }, fg))
                 .on_press(move |state: &mut State| {
                     let Some(s) = state else { return };
@@ -837,14 +857,15 @@ pub fn mobile_tab_bar(s: &Session, strings: &Strings, palette: Palette, width: f
         );
     }
 
+    let pill_h = MOBILE_TAB_BAR_H - 2.0 * tab_inset;
     dock_card("mobile-tab-bar", width, MOBILE_TAB_BAR_H, palette)
         .child(
             el().key("mobile-tab-pill")
-                .absolute(4.0, 5.0)
+                .absolute(tab_inset, tab_inset)
                 .offset(selected as f32 * tab_w, 0.0)
                 .offset_motion(motion::SNAP)
-                .size(tab_w, MOBILE_TAB_BAR_H - 10.0)
-                .radius((MOBILE_TAB_BAR_H - 10.0) / 2.0)
+                .size(tab_w, pill_h)
+                .radius(pill_h * 0.5)
                 .fill(palette.active_tint_bg()),
         )
         .child(tabs)
@@ -897,8 +918,10 @@ fn bar_lyric(s: &Session) -> Option<String> {
 
 /// 移动端悬浮迷你播放条（对齐旧版 `PlayerBar.vue` `isMobile` 布局：顶部细进度条 + 封面/歌名 + 喜欢/播放/下一曲/队列）。
 pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width: f32) -> El {
-    let progress_w = (width - 16.0).max(1.0);
-    let progress_el = timeline(s, strings, palette, progress_w, 12.0, 3.0);
+    // 大圆角胶囊顶边直线段位于 [r, width - r]（r = height / 2），进度条收进直线段避免溢出圆弧。
+    let cap_r = MOBILE_PLAYER_BAR_H * 0.5;
+    let progress_w = (width - MOBILE_PLAYER_BAR_H).max(1.0);
+    let progress_el = timeline(s, strings, palette, progress_w, 10.0, 3.0);
 
     let title = &s.playback_title(strings);
     let playing = s.audio.state == PlayerState::Playing;
@@ -907,13 +930,13 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
     let is_liked = s.current_track_liked();
 
     dock_card("mobile-player-bar", width, MOBILE_PLAYER_BAR_H, palette)
-        .px(8.0)
-        .child(el().w_full().mt(-2.0).child(progress_el))
         .child(
             row()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .pl(11.0)
+                .pr(14.0)
                 .gap(8.0)
                 .items_center()
                 .justify_between()
@@ -930,7 +953,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
                         .items_center()
                         .child(cover_art(
                             38.0,
-                            8.0,
+                            19.0,
                             s.current_cover().as_ref(),
                             palette.accent_fg,
                             false,
@@ -1037,7 +1060,11 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
                         .child(
                             icon_btn(
                                 "bar-queue-toggle",
-                                &icons::LIST_MUSIC,
+                                if s.queue_open {
+                                    &icons::LIST_MUSIC_FILLED
+                                } else {
+                                    &icons::LIST_MUSIC
+                                },
                                 strings.nav_queue,
                                 32.0,
                                 16.0,
@@ -1057,6 +1084,7 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
                         ),
                 ),
         )
+        .child(el().absolute(cap_r, -2.5).child(progress_el))
 }
 
 /// 底部播放条（完整支持 default / sidebar-full / floating 三种布局）。
