@@ -242,3 +242,75 @@ test("P2-01 / P3-04 首播、断网拖动、切歌、离线包与返回 Vue", { 
     await page.close();
   }
 });
+
+// 先在桌面设置外观，再调整窗口，保证同一组截图始终使用相同曲目和选项。
+test("B09 / 首页和播放器在四种尺寸下开合", { timeout: 90000 }, async (t) => {
+  const server = await preview({
+    configFile: false,
+    build: { outDir: "target/p2-web" },
+    preview: { host: "127.0.0.1", port: 0, cors: false },
+    appType: "mpa",
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  for (const [mode, accent, en] of [
+    ["系统", "霁蓝", false],
+    ["浅色", "绯红", true],
+    ["深色", "跟随封面", false],
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width: 1240, height: 820 },
+      colorScheme: mode === "浅色" ? "dark" : "light",
+      hasTouch: true,
+    });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.setDefaultTimeout(6000);
+    await page.goto("http://127.0.0.1:" + server.httpServer.address().port + "/rune/");
+    const ui = page.locator("[data-rune-a11y]");
+    const click = async (title) => {
+      const box = await ui.getByText(title, { exact: true }).first().boundingBox();
+      assert.ok(box, title);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(450);
+    };
+    await page.waitForFunction(() =>
+      document.querySelector("[data-rune-a11y]")?.textContent.includes("440Hz"),
+    );
+    if (mode !== "系统") {
+      await click("设置");
+      await click(mode);
+      // 色点没有文本节点。1240px 视口下第三、第六个色点分别为绯红和跟随封面。
+      await page.mouse.click(accent === "绯红" ? 1081 : 1183, 373);
+      if (en) await click("EN");
+      await click(en ? "Home" : "首页");
+    }
+    const home = ui.getByText(en ? "Listen Now" : "现在就听", { exact: true });
+    for (const [width, height] of [
+      [1240, 820],
+      [1440, 900],
+      [840, 900],
+      [393, 852],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await home.waitFor({ state: "attached" });
+      const capture = async (view) => {
+        // 等待布局与开合动效结束再保存画面。
+        await page.waitForTimeout(550);
+        assert.match(await ui.textContent(), /440Hz/);
+        await page.screenshot({ path: `target/b09/${mode}-${accent}-${width}-${view}.png` });
+      };
+      await capture("home");
+      if (width === 393) await page.touchscreen.tap(48, height - 101);
+      else await page.keyboard.press("f");
+      await home.waitFor({ state: "detached" });
+      await capture("player");
+      assert.match(await ui.textContent(), /00:20/);
+      await page.keyboard.press("Escape");
+      await home.waitFor({ state: "attached" });
+      assert.deepEqual(errors, []);
+    }
+    await page.close();
+  }
+});

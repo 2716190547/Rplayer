@@ -82,7 +82,9 @@ fn main() {
     let mut spec = splayer::app();
     spec.setup = Some(|state, wake| {
         let file = std::env::var_os("P0_WAV").expect("请使用 python3 scripts/p0_perf.py --rune");
-        *state = Some(Session::open(file.into(), wake));
+        let mut session = Session::open(file.into(), wake);
+        session.fullscreen = std::env::var_os("RPLAYER_PERF_FULL").is_some();
+        *state = Some(session);
     });
     spec.poll = Some(sample);
     let app = App::new(spec);
