@@ -49,7 +49,9 @@ async function ico(file, sizes, source) {
   });
   save(file, Buffer.concat([header, ...images]));
 }
-await ico("packaging/windows/rplayer.ico", [16, 20, 24, 32, 40, 48, 64, 96, 128, 256], app);
+await ico("packaging/windows/rplayer.ico", [16, 20, 24, 32, 40, 48, 64, 96, 128, 256], (size) =>
+  size <= 24 ? "derived/windows-small" : "derived/windows-master",
+);
 const hicolor = "packaging/linux/hicolor";
 for (const n of [16, 24, 32, 48, 64, 128, 256, 512])
   save(`${hicolor}/${n}x${n}/apps/rplayer.png`, await png(app(n), n));

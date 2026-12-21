@@ -126,6 +126,15 @@ for (const [mode, colors] of [
         `assets/brand/derived/dock-${name}.svg`,
         svg("Dock", tile(t.paperBg) + border + group(paths, light, inset)),
       );
+      save(
+        `assets/brand/derived/windows-${name}.svg`,
+        svg(
+          "Windows",
+          tile(t.paperBg) +
+            border +
+            group(paths, light, "translate(128, 128) scale(0.78) translate(-128, -128)"),
+        ),
+      );
     }
     save(
       "assets/brand/derived/app-small.svg",

@@ -40,6 +40,10 @@ test("只复制路径、原稿摘要和脚本即可复现仓库中的品牌产�
       cwd: root,
       exclude: [
         "packaging/linux/rplayer.desktop",
+        "packaging/windows/rplayer.nsi",
+        "packaging/android/AndroidManifest.xml",
+        "packaging/android/Cargo.toml",
+        "packaging/android/src/lib.rs",
         ...(process.platform === "darwin" ? [] : ["packaging/macos/AppIcon.icns"]),
       ],
     })
@@ -93,6 +97,37 @@ test("Windows 与 Web ICO 目录和帧内容一致", async () => {
       offset = end;
     }
     assert.equal(offset, ico.length);
+  }
+});
+
+test("Windows ICO 的两套图稿在各尺寸保留内边距和原稿的光学中心", async () => {
+  const ico = readFileSync("packaging/windows/rplayer.ico");
+  for (let entry = 6; entry < 6 + ico.readUInt16LE(4) * 16; entry += 16) {
+    const n = ico[entry] || 256;
+    const start = ico.readUInt32LE(entry + 12);
+    const frame = ico.subarray(start, start + ico.readUInt32LE(entry + 8));
+    const pixels = await sharp(frame).ensureAlpha().raw().toBuffer();
+    let left = n,
+      top = n,
+      right = n,
+      bottom = n;
+    for (let i = 0; i < pixels.length; i += 4) {
+      // 去除透明角、暖纸底板和细边，只量墨色和蓝色主体。
+      if (pixels[i + 3] !== 255 || pixels[i] >= 170) continue;
+      const x = (i / 4) % n;
+      const y = Math.floor(i / 4 / n);
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.min(right, n - 1 - x);
+      bottom = Math.min(bottom, n - 1 - y);
+    }
+    const margins = [left, top, right, bottom];
+    if (n <= 24) assert.deepEqual(margins, Array(4).fill(n / 4), `${n}px`);
+    else {
+      // 标准稿右侧播放翼略长，下缘略高，允许栅格化造成一个像素的误差。
+      for (const [i, fraction] of [0.241, 0.241, 0.219, 0.258].entries())
+        assert.ok(Math.abs(margins[i] - n * fraction) <= 1, `${n}px: ${margins}`);
+    }
   }
 });
 

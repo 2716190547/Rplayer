@@ -1614,6 +1614,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
+
+[[package]]
 name = "rune-vector"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
@@ -1927,6 +1932,7 @@ dependencies = [
  "rune",
  "rune-media-av",
  "rune-objc",
+ "rune-update",
  "serde_json",
  "splayer-core",
  "splayer-native",

@@ -37,3 +37,6 @@ rune-objc = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee
 
 [target.'cfg(target_os = "android")'.dependencies]
 rune = { workspace = true, features = ["media", "direct-vulkan", "accessibility"] }
+
+[build-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false, features = ["win-resources"] }
