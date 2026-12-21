@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "rplayer-android"
-version = "0.2.0"
+version = "0.2.1-beta.1"
 dependencies = [
  "rune",
  "splayer",
@@ -2087,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "splayer"
-version = "0.2.0"
+version = "0.2.1-beta.1"
 dependencies = [
  "chrono",
  "fastrand",
@@ -2107,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "splayer-core"
-version = "0.2.0"
+version = "0.2.1-beta.1"
 dependencies = [
  "roxmltree",
  "serde",
@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "splayer-native"
-version = "0.2.0"
+version = "0.2.1-beta.1"
 dependencies = [
  "aes",
  "cipher",
