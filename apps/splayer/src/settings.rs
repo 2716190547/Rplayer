@@ -41,6 +41,10 @@ impl Session {
             .as_i64()
             .unwrap_or_default()
             .clamp(-10000, 10000);
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.hotkeys.enabled = prefs["global_shortcuts"].as_bool().unwrap_or(false);
+        }
         self.shortcuts = prefs["shortcuts"].as_bool().unwrap_or(true);
         self.show_translation = prefs["show_translation"].as_bool().unwrap_or(true);
         self.bar_lyrics = prefs["bar_lyrics"].as_bool().unwrap_or(true);
@@ -346,6 +350,14 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         SettingsTab::Hotkeys => {
             let mut rows = vec![toggle("shortcuts", tr("启用应用内快捷键", "Enable shortcuts"),
                 tr("在窗口内生效，输入文字时自动暂停。", "Suspended while editing text."), s.shortcuts, |s| &mut s.shortcuts)];
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            {
+                let title = tr("启用全局快捷键", "Enable global shortcuts");
+                rows.push(setting_row(title, &s.hotkeys.description(zh),
+                    switch_btn("global-shortcuts", s.hotkeys.enabled, title, palette, |state: &mut State| {
+                        if let Some(s) = state { s.hotkeys.change(!s.hotkeys.enabled, true); }
+                    }), palette));
+            }
             for (title, keys) in [
                 (tr("播放或暂停", "Play or pause"), tr("空格", "Space")),
                 (tr("后退或前进 5 秒", "Seek 5 seconds"), "←   /   →"),

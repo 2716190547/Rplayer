@@ -3,6 +3,8 @@ mod audio;
 mod brand;
 pub mod color;
 pub mod desktop;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod hotkeys;
 pub mod icons;
 mod lyrics;
 pub mod pages;
@@ -89,6 +91,8 @@ pub struct Session {
     pub eq_preset: EqPreset,
     pub sleep_timer_min: Option<u32>,
     pub lyric_offset_ms: i64,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    hotkeys: hotkeys::Hotkeys,
     pub shortcuts: bool,
     pub show_translation: bool,
     pub bar_lyrics: bool,
@@ -272,6 +276,8 @@ impl Session {
             eq_preset: EqPreset::Flat,
             sleep_timer_min: None,
             lyric_offset_ms: 0,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            hotkeys: hotkeys::Hotkeys::default(),
             shortcuts: true,
             show_translation: true,
             bar_lyrics: true,
@@ -1669,6 +1675,18 @@ pub fn load_demo_library(session: &mut Session, count: usize) {
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn set_app_handle(handle: rune::AppHandle<State>) {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        let shortcuts = handle.clone();
+        handle.update(move |state, _| {
+            if let Some(s) = state {
+                s.hotkeys.handle = Some(shortcuts);
+                if s.hotkeys.enabled {
+                    s.hotkeys.change(true, false);
+                }
+            }
+        });
+    }
     let open_handle = handle.clone();
     let quit_handle = handle;
     tray::register_window_hooks(move || open_handle.open(), move || quit_handle.quit());
