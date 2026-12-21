@@ -2,7 +2,7 @@
 
 use crate::{
     Session, State,
-    account_sync::{AccountCmd, QrState},
+    account_sync::{AccountCmd, DetailSource, QrState},
     color::alpha,
     icons,
     pages::{
@@ -121,6 +121,7 @@ pub fn page_content(
     let inner = match s.pages.page {
         PageId::Home | PageId::Player => home_view(s, strings, palette, w),
         PageId::Library => library_view(s, strings, palette, w),
+        PageId::OnlineDetail => online_detail(s, strings, palette, w),
         PageId::Artists => artists_view(s, strings, palette, w),
         PageId::Albums => albums_view(s, strings, palette, w),
         PageId::Folders => folders_view(s, strings, palette, w),
@@ -651,7 +652,13 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             cover_card_img(
                 format!("home-pl-{}", pl.id),
                 &pl.name,
-                &format!("{count} 首"),
+                &if zh {
+                    format!("{count} 首")
+                } else if count == 1 {
+                    "1 track".into()
+                } else {
+                    format!("{count} tracks")
+                },
                 pl_img.as_ref(),
                 false,
                 pl_card_w,
@@ -688,12 +695,12 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     pl_card_w,
                     palette,
                 )
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.favorite_tab = FavoriteTab::Artists;
-                        s.pages.navigate(PageId::Favorites);
-                    }
-                }),
+                .on_press(open_saved(
+                    DetailSource::Artist,
+                    &artist.id,
+                    &artist.name,
+                    &artist.cover_url,
+                )),
             );
         }
         for album in s.pages.sub_albums.iter().take(2) {
@@ -708,12 +715,12 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     pl_card_w,
                     palette,
                 )
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.favorite_tab = FavoriteTab::Albums;
-                        s.pages.navigate(PageId::Favorites);
-                    }
-                }),
+                .on_press(open_saved(
+                    DetailSource::Album,
+                    &album.id,
+                    &album.name,
+                    &album.cover_url,
+                )),
             );
         }
     } else {
@@ -1053,6 +1060,124 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
     }
 
     col().w_full().gap(18.0).child(header).child(table)
+}
+
+fn open_saved(
+    source: fn(u64) -> DetailSource,
+    id: &str,
+    name: &str,
+    cover: &Option<String>,
+) -> impl Fn(&mut State) + use<> {
+    let id = id.parse::<u64>().ok().filter(|v| *v > 0).map(source);
+    let name = name.to_owned();
+    let cover = cover.clone();
+    move |state| {
+        if let Some(s) = state {
+            if let Some(source) = id {
+                s.open_detail(source, &name, cover.clone());
+            } else {
+                s.modal = Some((
+                    name.clone(),
+                    if s.locale.is_zh() {
+                        "无效的网易云编号"
+                    } else {
+                        "Invalid NetEase ID"
+                    }
+                    .into(),
+                ));
+            }
+        }
+    }
+}
+
+fn online_detail(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
+    let Some(detail) = &s.detail else { return el() };
+    let artist = matches!(detail.request.source, DetailSource::Artist(_));
+    let img = s.image_for(detail.cover.as_deref(), 128.0);
+    let mut content = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .gap(16.0)
+            .items_center()
+            .pb(12.0)
+            .child(cover_art(
+                76.0,
+                if artist { 38.0 } else { 10.0 },
+                img.as_ref(),
+                palette.accent_fg,
+                artist,
+            ))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .child(label(&detail.name, 22.0, 700.0, palette.text).max_lines(2))
+                    .child(label(
+                        if artist {
+                            strings.tr("歌手 · 热门歌曲", "Artist · Popular songs")
+                        } else {
+                            strings.tr("专辑 · 曲目", "Album · Tracks")
+                        },
+                        13.0,
+                        500.0,
+                        palette.muted,
+                    )),
+            ),
+    );
+    for (i, track) in detail.tracks.iter().enumerate() {
+        content = content.child(catalog_song_row(
+            s,
+            track,
+            i,
+            format!("detail-track-{}", track.id),
+            palette,
+            w,
+        ));
+    }
+    if detail.pending {
+        content = content.child(label(strings.loading, 13.0, 500.0, palette.muted));
+    } else if detail.more {
+        if detail.failed {
+            content = content.child(
+                label(
+                    strings.tr(
+                        "加载失败，请检查网络后重试",
+                        "Could not load songs. Check your connection.",
+                    ),
+                    13.0,
+                    500.0,
+                    palette.danger,
+                )
+                .wrap(),
+            );
+        }
+        content = content.child(pill_btn(
+            "detail-more",
+            None,
+            if detail.failed {
+                strings.retry
+            } else {
+                strings.tr("加载更多", "Load more")
+            },
+            32.0,
+            14.0,
+            palette.secondary_pill(),
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.load_detail();
+                }
+            },
+        ));
+    } else if detail.tracks.is_empty() {
+        content = content.child(label(
+            strings.tr("暂无歌曲", "No songs"),
+            13.0,
+            500.0,
+            palette.muted,
+        ));
+    }
+    content
 }
 
 fn artists_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
@@ -2152,11 +2277,12 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
         ],
         palette,
     );
-    let card_w = ((w - 42.0) / 4.0).clamp(140.0, 220.0);
+    let cols = grid_cols(w, 140.0, 14.0, 2, 4);
+    let card_w = grid_card_w(w, cols, 14.0);
     let mut grid = col().w_full().gap(14.0);
     match s.pages.favorite_tab {
         FavoriteTab::Playlists => {
-            for chunk in s.pages.playlists.chunks(4) {
+            for chunk in s.pages.playlists.chunks(cols) {
                 let mut r = row().w_full().gap(14.0);
                 for pl in chunk {
                     let id = pl.id.clone();
@@ -2175,7 +2301,13 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                             cover_card_img(
                                 key,
                                 &pl.name,
-                                &format!("{count} 首"),
+                                &if zh {
+                                    format!("{count} 首")
+                                } else if count == 1 {
+                                    "1 track".into()
+                                } else {
+                                    format!("{count} tracks")
+                                },
                                 img,
                                 false,
                                 card_w,
@@ -2194,7 +2326,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
         }
         FavoriteTab::Albums => {
             if !s.pages.sub_albums.is_empty() {
-                for chunk in s.pages.sub_albums.chunks(4) {
+                for chunk in s.pages.sub_albums.chunks(cols) {
                     let mut r = row().w_full().gap(14.0);
                     for a in chunk {
                         let key = format!("fav-sub-alb-{}", a.id);
@@ -2213,7 +2345,12 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                                     card_w,
                                     palette,
                                 )
-                                .on_press(|_: &mut State| {})
+                                .on_press(open_saved(
+                                    DetailSource::Album,
+                                    &a.id,
+                                    &a.name,
+                                    &a.cover_url,
+                                ))
                             },
                         ));
                     }
@@ -2221,7 +2358,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                 }
             } else {
                 let mut r = row().w_full().gap(14.0);
-                for a in summarize_albums(&s.pages.library).iter().take(4) {
+                for a in summarize_albums(&s.pages.library).iter().take(cols) {
                     r = r.child(cover_card(
                         format!("fav-alb-{}", a.name),
                         &a.name,
@@ -2241,7 +2378,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
         }
         FavoriteTab::Artists => {
             if !s.pages.sub_artists.is_empty() {
-                for chunk in s.pages.sub_artists.chunks(4) {
+                for chunk in s.pages.sub_artists.chunks(cols) {
                     let mut r = row().w_full().gap(14.0);
                     for a in chunk {
                         let key = format!("fav-sub-art-{}", a.id);
@@ -2260,7 +2397,12 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                                     card_w,
                                     palette,
                                 )
-                                .on_press(|_: &mut State| {})
+                                .on_press(open_saved(
+                                    DetailSource::Artist,
+                                    &a.id,
+                                    &a.name,
+                                    &a.cover_url,
+                                ))
                             },
                         ));
                     }
@@ -2268,7 +2410,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                 }
             } else {
                 let mut r = row().w_full().gap(14.0);
-                for a in summarize_artists(&s.pages.library).iter().take(4) {
+                for a in summarize_artists(&s.pages.library).iter().take(cols) {
                     r = r.child(cover_card(
                         format!("fav-art-{}", a.name),
                         &a.name,

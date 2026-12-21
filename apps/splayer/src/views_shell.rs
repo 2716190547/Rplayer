@@ -503,7 +503,14 @@ pub fn top_header(
         .grow(1.0)
         .align_y(Align::Center)
         .color(Color::srgb(palette.text))
-        .placeholder(strings.search_placeholder, Color::srgb(palette.subtle))
+        .placeholder(
+            if search_w < 240.0 {
+                strings.nav_search
+            } else {
+                strings.search_placeholder
+            },
+            Color::srgb(palette.subtle),
+        )
         .on_edit(|state: &mut State| {
             // on_edit 需要返回 &mut TextEdit，安全访问 Session。
             &mut state.as_mut().expect("session ready").search_input

@@ -396,6 +396,28 @@ impl NeteaseClient {
         Ok(Some(detail))
     }
 
+    // 详情请求可与退出并发，只读取响应体，避免旧请求回写会话。
+    pub async fn artist_songs(
+        &self,
+        id: u64,
+        offset: usize,
+    ) -> Result<(Vec<OnlineTrack>, bool), String> {
+        let mut params = Map::new();
+        params.insert("id".into(), json!(id));
+        params.insert("offset".into(), json!(offset));
+        params.insert("limit".into(), json!(50));
+        params.insert("order".into(), json!("hot"));
+        let (body, _) = self.eapi_response("/api/v1/artist/songs", params).await?;
+        parse_detail_songs(&body)
+    }
+
+    pub async fn album_songs(&self, id: u64) -> Result<Vec<OnlineTrack>, String> {
+        let (body, _) = self
+            .eapi_response(&format!("/api/v1/album/{id}"), Map::new())
+            .await?;
+        parse_detail_songs(&body).map(|(tracks, _)| tracks)
+    }
+
     pub async fn recommend_songs(&self) -> Result<Vec<OnlineTrack>, String> {
         let body = self
             .request_eapi("/api/v3/discovery/recommend/songs", Map::new())
@@ -819,9 +841,39 @@ pub fn parse_song_value(v: &Value) -> Option<OnlineTrack> {
     })
 }
 
+fn parse_detail_songs(body: &Value) -> Result<(Vec<OnlineTrack>, bool), String> {
+    ensure_ok_code(
+        body["code"].as_i64(),
+        body["message"].as_str(),
+        body["msg"].as_str(),
+    )?;
+    let songs = body["songs"].as_array().ok_or("缺少歌曲列表")?;
+    let tracks = songs
+        .iter()
+        .map(|s| parse_song_value(s).ok_or("缺少歌曲 ID"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let more = !tracks.is_empty() && body["more"].as_bool().unwrap_or(false);
+    Ok((tracks, more))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_requires_rows_and_stops_at_an_empty_page() {
+        assert!(parse_detail_songs(&json!({"code":403,"songs":[]})).is_err());
+        assert!(parse_detail_songs(&json!({"code":200})).is_err());
+        assert!(parse_detail_songs(&json!({"code":200,"songs":[{}]})).is_err());
+        let (_, more) = parse_detail_songs(&json!({"code":200,"songs":[],"more":true})).unwrap();
+        assert!(!more);
+        let (tracks, more) = parse_detail_songs(
+            &json!({"code":200,"songs":[{"id":42,"name":"sample"}],"more":true}),
+        )
+        .unwrap();
+        assert!(more);
+        assert_eq!(tracks[0].id, "42");
+    }
 
     #[test]
     fn qr_only_accepts_credentials_from_the_confirming_response() {

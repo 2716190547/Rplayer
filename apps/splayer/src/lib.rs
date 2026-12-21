@@ -16,7 +16,10 @@ mod views_shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-use account_sync::{AccountCmd, AccountEvent, AccountHandle, CommentRequest, LikeChange, QrState};
+use account_sync::{
+    AccountCmd, AccountEvent, AccountHandle, CommentRequest, DetailRequest, DetailSource,
+    LikeChange, QrState,
+};
 use audio::Audio;
 use color::{AccentPreset, CoverPalette};
 use desktop::{ControlCommand, DesktopHub, SurfaceId};
@@ -55,7 +58,19 @@ struct CommentPanel {
     failed: bool,
 }
 
+struct OnlineDetail {
+    name: String,
+    cover: Option<String>,
+    request: DetailRequest,
+    tracks: Vec<CatalogRow>,
+    pending: bool,
+    failed: bool,
+    more: bool,
+}
+
 pub struct Session {
+    detail: Option<OnlineDetail>,
+    detail_serial: u64,
     #[cfg(target_arch = "wasm32")]
     pending_cache: Option<PathBuf>,
     path: PathBuf,
@@ -239,6 +254,8 @@ impl Session {
         hub.subscribe(SurfaceId::GlobalHotkey, false);
         let cover_palette = palette_for_path(&path);
         Self {
+            detail: None,
+            detail_serial: 0,
             audio,
             cover,
             lines,
@@ -417,6 +434,40 @@ impl Session {
         }
     }
 
+    fn open_detail(&mut self, source: DetailSource, name: &str, cover: Option<String>) {
+        self.detail = Some(OnlineDetail {
+            name: name.into(),
+            cover,
+            request: DetailRequest {
+                source,
+                offset: 0,
+                serial: 0,
+            },
+            tracks: vec![],
+            pending: false,
+            failed: false,
+            more: true,
+        });
+        self.pages.navigate(PageId::OnlineDetail);
+        self.load_detail();
+    }
+
+    fn load_detail(&mut self) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        if detail.pending || !detail.more {
+            return;
+        }
+        self.detail_serial += 1;
+        detail.request.serial = self.detail_serial;
+        detail.pending = self
+            .account
+            .as_ref()
+            .is_some_and(|a| a.send(AccountCmd::LoadDetail(detail.request)));
+        detail.failed = !detail.pending;
+    }
+
     fn close_comments(&mut self) {
         if self.comments.take().is_some_and(|p| p.pending.is_some())
             && let Some(account) = &self.account
@@ -535,6 +586,32 @@ impl Session {
 
     pub fn apply_account_event(&mut self, evt: AccountEvent) {
         match evt {
+            AccountEvent::Detail(req, result) => {
+                let Some(detail) = &mut self.detail else {
+                    return;
+                };
+                if !detail.pending || detail.request != req {
+                    return;
+                }
+                detail.pending = false;
+                match result {
+                    Ok((tracks, more)) => {
+                        // 翻页偏移按服务端行数累加，列表按歌曲 ID 去重。
+                        detail.request.offset += tracks.len();
+                        let mut seen: HashSet<_> =
+                            detail.tracks.iter().map(|r| r.id.clone()).collect();
+                        let old_len = detail.tracks.len();
+                        detail.tracks.extend(
+                            tracks
+                                .into_iter()
+                                .filter(|t| seen.insert(t.id.clone()))
+                                .map(catalog_row_from_online),
+                        );
+                        detail.more = more && detail.tracks.len() > old_len;
+                    }
+                    Err(_) => detail.failed = true,
+                }
+            }
             AccountEvent::Comments(req, result) => {
                 let Some(panel) = &mut self.comments else {
                     return;
@@ -725,6 +802,14 @@ impl Session {
                 self.pages.cloud_max_size_bytes = 0;
                 self.pages.sub_albums.clear();
                 self.pages.sub_artists.clear();
+                self.detail = None;
+                self.pages.back_stack.retain(|p| *p != PageId::OnlineDetail);
+                self.pages
+                    .forward_stack
+                    .retain(|p| *p != PageId::OnlineDetail);
+                if self.pages.page == PageId::OnlineDetail {
+                    self.pages.page = PageId::Home;
+                }
                 self.pages.online_search_results.clear();
                 self.pages.liked_tab = LikedTab::Local;
                 self.pages.is_syncing = false;

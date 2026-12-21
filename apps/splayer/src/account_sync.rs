@@ -75,7 +75,21 @@ pub enum QrState {
     SaveFailed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailSource {
+    Artist(u64),
+    Album(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailRequest {
+    pub source: DetailSource,
+    pub offset: usize,
+    pub serial: u64,
+}
+
 pub enum AccountCmd {
+    LoadDetail(DetailRequest),
     StartQr(u64),
     CancelQr,
     Startup,
@@ -98,6 +112,7 @@ pub struct CommentRequest {
 
 #[derive(Debug)]
 pub enum AccountEvent {
+    Detail(DetailRequest, Result<(Vec<OnlineTrack>, bool), String>),
     Comments(CommentRequest, Result<CommentPage, String>),
     Qr(u64, QrState),
     LegacyAvailability(bool),
@@ -1017,6 +1032,14 @@ mod imp {
                                 AccountCmd::PlayOnlineTrack { track_id } => {
                                     send_event(&evt_tx, &wake, online::play(&client, track_id).await);
                                 }
+                                AccountCmd::LoadDetail(req) => {
+                                    let tx = evt_tx.clone();
+                                    let wake = wake.clone();
+                                    let client = client.clone();
+                                    tokio::spawn(async move {
+                                        send_event(&tx,&wake,online::detail(&client,req).await);
+                                    });
+                                }
                                 AccountCmd::SearchOnline(query) => {
                                     send_event(&evt_tx, &wake, online::search(&client, query).await);
                                 }
@@ -1132,6 +1155,59 @@ mod imp {
                 detail.tracks.into_iter().next().unwrap(),
             ));
             (session, cache, commands)
+        }
+
+        #[test]
+        fn detail_pagination_retries_and_ignores_replaced_or_logged_out_requests() {
+            let (mut s, _, mut commands) = fixture();
+            let mut next = || match commands.try_recv().unwrap() {
+                AccountCmd::LoadDetail(req) => req,
+                _ => panic!("expected detail"),
+            };
+            let song = s
+                .active_online_track
+                .as_ref()
+                .unwrap()
+                .online_track
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .clone();
+            s.open_detail(DetailSource::Album(1), "album", None);
+            let old = next();
+            s.open_detail(DetailSource::Artist(1), "artist", None);
+            let first = next();
+            s.apply_account_event(AccountEvent::Detail(old, Ok((vec![song.clone()], false))));
+            assert!(s.detail.as_ref().unwrap().tracks.is_empty());
+            s.apply_account_event(AccountEvent::Detail(first, Ok((vec![song.clone()], true))));
+            s.load_detail();
+            s.load_detail();
+            let second = next();
+            assert_eq!(second.offset, 1);
+            s.apply_account_event(AccountEvent::Detail(second, Err("offline".into())));
+            assert_eq!(s.detail.as_ref().unwrap().tracks.len(), 1);
+            s.load_detail();
+            let retry = next();
+            assert_eq!(retry.offset, 1);
+            assert_ne!(retry.serial, second.serial);
+            let mut another = song.clone();
+            another.id = "99".into();
+            s.apply_account_event(AccountEvent::Detail(
+                retry,
+                Ok((vec![song, another], false)),
+            ));
+            assert_eq!(s.detail.as_ref().unwrap().tracks.len(), 2);
+            assert_eq!(s.current_track_id(), "42");
+            let mut rt = Runtime::new(Some(s), view, (393.0, 852.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            assert!(rt.find("detail-track-99").is_some());
+            let s = rt.state.as_mut().unwrap();
+            s.open_detail(DetailSource::Album(3), "other", None);
+            let last = next();
+            s.apply_account_event(AccountEvent::LoggedOut);
+            s.apply_account_event(AccountEvent::Detail(last, Ok((vec![], false))));
+            assert!(s.detail.is_none());
+            assert_eq!(s.pages.page, PageId::Home);
         }
 
         #[test]
@@ -1829,6 +1905,14 @@ mod online {
         lines
     }
 
+    pub async fn detail(client: &NeteaseClient, req: DetailRequest) -> AccountEvent {
+        let result = match req.source {
+            DetailSource::Artist(id) => client.artist_songs(id, req.offset).await,
+            DetailSource::Album(id) => client.album_songs(id).await.map(|tracks| (tracks, false)),
+        };
+        AccountEvent::Detail(req, result)
+    }
+
     pub async fn search(client: &NeteaseClient, query: String) -> AccountEvent {
         match client.cloudsearch(query.trim(), 0, 50).await {
             Ok(page) => AccountEvent::OnlineSearchLoaded {
@@ -1929,6 +2013,7 @@ mod imp {
                     ));
                     while let Some(cmd) = cmds.recv().await {
                         let event = match cmd {
+                            AccountCmd::LoadDetail(req) => online::detail(&client, req).await,
                             AccountCmd::SearchOnline(query) => online::search(&client, query).await,
                             AccountCmd::PlayOnlineTrack { track_id } => {
                                 online::play(&client, track_id).await
@@ -1953,7 +2038,9 @@ mod imp {
         pub fn send(&self, cmd: AccountCmd) -> bool {
             matches!(
                 cmd,
-                AccountCmd::SearchOnline(_) | AccountCmd::PlayOnlineTrack { .. }
+                AccountCmd::LoadDetail(_)
+                    | AccountCmd::SearchOnline(_)
+                    | AccountCmd::PlayOnlineTrack { .. }
             ) && self.tx.send(cmd).is_ok()
         }
 

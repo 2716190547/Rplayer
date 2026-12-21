@@ -22,6 +22,7 @@ pub enum PageId {
     History,
     Playlists,
     Collection,
+    OnlineDetail,
     Search,
     Queue,
     Settings,
@@ -417,9 +418,9 @@ pub const LEGACY_PAGE_PARITY: &[PageParityEntry] = &[
     },
     PageParityEntry {
         legacy_page: "src/pages/Artist.vue",
-        target: PageId::Artists,
-        status: MigrationStatus::Deferred,
-        note: "在线歌手详情待接口接线",
+        target: PageId::OnlineDetail,
+        status: MigrationStatus::Migrated,
+        note: "收藏歌手详情支持按热度翻页与播放，完整专辑目录待补",
     },
     PageParityEntry {
         legacy_page: "src/pages/Cloud.vue",
