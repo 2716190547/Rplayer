@@ -11,6 +11,7 @@ pub mod pages;
 mod settings;
 pub mod tray;
 pub mod ui;
+pub mod updater;
 mod views_pages;
 mod views_shell;
 #[cfg(target_arch = "wasm32")]
@@ -114,6 +115,8 @@ pub struct Session {
     pub save_translation: bool,
     pub online_covers: bool,
     pub record_history: bool,
+    pub include_beta_updates: bool,
+    pub updater: updater::UpdateState,
     lyric_import: rune::Latest<Result<Vec<lyrics::Line>, String>>,
     lyric_export: rune::Latest<Result<(), String>>,
     original_lyrics: Option<Vec<lyrics::Line>>,
@@ -171,6 +174,7 @@ fn setup(state: &mut State, wake: Waker) {
     let mut session = Session::open(path, wake);
     settings::load_preferences(&mut session);
     session.start_tray();
+    session.start_update_check();
     #[cfg(not(target_arch = "wasm32"))]
     session.start_account_sync();
     *state = Some(session);
@@ -301,6 +305,8 @@ impl Session {
             save_translation: true,
             online_covers: true,
             record_history: true,
+            include_beta_updates: false,
+            updater: updater::UpdateState::default(),
             original_lyrics: None,
             motion_enabled: true,
             fullscreen: false,
@@ -426,6 +432,13 @@ impl Session {
         let handle = AccountHandle::start(self.wake.clone());
         handle.send(AccountCmd::Startup);
         self.account = Some(handle);
+    }
+
+    pub fn start_update_check(&mut self) {
+        if updater::UpdateState::supported() {
+            self.updater
+                .start_check(self.include_beta_updates, false, self.wake.clone());
+        }
     }
 
     pub fn send_account_cmd(&self, cmd: AccountCmd) {
@@ -1178,6 +1191,7 @@ impl Session {
 pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let Some(s) = state else { return false };
     let file_changed = lyrics::poll_files(s);
+    let had_update_events = s.updater.drain(s.include_beta_updates);
     let account_events = s
         .account
         .as_ref()
@@ -1226,7 +1240,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     // 后台轻量模式或窗口不可见时，彻底停止高频帧调度、歌词逐字刷新与背景呼吸动画。
     if !s.visible || s.background_mode {
-        return file_changed || had_account_events || had_tray_cmds;
+        return file_changed || had_update_events || had_account_events || had_tray_cmds;
     }
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
@@ -1240,7 +1254,14 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let ms = s.preview.unwrap_or_else(|| s.audio.position(now));
     let moved = s.refresh(ms);
     // 不在此处调用 tx.instant()，避免播放轮询与用户点击同帧时打断页面/抽屉/弹窗过渡动效。
-    file_changed || had_account_events || had_tray_cmds || changed || moved || restored || animate
+    file_changed
+        || had_update_events
+        || had_account_events
+        || had_tray_cmds
+        || changed
+        || moved
+        || restored
+        || animate
 }
 
 /// 移动端 / 窄视口完整响应式壳（避让 macOS 红绿灯顶栏 + 悬浮 Mini 播放条 + 底部四栏 Tab 导航 + 「更多」侧滑抽屉）。

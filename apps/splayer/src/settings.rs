@@ -6,11 +6,13 @@ use crate::{
     icons, lyrics,
     pages::{CloseBehavior, LayoutMode, ModalKind, PageId, SettingsTab},
     ui::{
-        Palette, PillStyle, Strings, ThemeMode, action_button, badge, label, motion, pill_btn,
-        section_header, seg_tab, segmented_tabs, setting_card, setting_row, switch_btn,
+        Palette, PillStyle, Strings, ThemeMode, action_button, badge, icon_el, label, motion,
+        pill_btn, section_header, seg_tab, segmented_tabs, setting_card, setting_row, switch_btn,
     },
+    updater::{self, UpdateStatus},
 };
 use rune::{Color, Curve, Easing, El, Transition, Tx, col, el, row};
+use std::sync::{Arc, OnceLock};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn prefs_path() -> Option<std::path::PathBuf> {
@@ -51,17 +53,31 @@ impl Session {
         self.save_translation = prefs["save_translation"].as_bool().unwrap_or(true);
         self.online_covers = prefs["online_covers"].as_bool().unwrap_or(true);
         self.record_history = prefs["record_history"].as_bool().unwrap_or(true);
+        self.include_beta_updates = prefs["include_beta_updates"].as_bool().unwrap_or(false);
     }
 
     pub fn set_lyric_offset(&mut self, value: i64) {
         self.lyric_offset_ms = value.clamp(-10000, 10000);
         save_preference("lyric_offset_ms", self.lyric_offset_ms.into());
     }
+
+    /// 切换是否接收 Beta 测试版更新；开启后立即触发一次手动检测。
+    pub fn set_include_beta_updates(&mut self, enabled: bool) {
+        self.include_beta_updates = enabled;
+        save_preference("include_beta_updates", enabled.into());
+        self.updater.on_channel_changed(enabled);
+        if enabled && updater::UpdateState::supported() {
+            self.updater.start_check(true, true, self.wake.clone());
+        }
+    }
 }
 
 // 只更新发生变化的字段，保留同一文件中的其他偏好。
 pub fn save_preference(key: &str, value: serde_json::Value) {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(all(
+        not(test),
+        not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
+    ))]
     {
         let Some(path) = prefs_path() else { return };
         let mut prefs = match std::fs::read(&path) {
@@ -79,7 +95,12 @@ pub fn save_preference(key: &str, value: serde_json::Value) {
             let _ = splayer_native::offline_cache::write_file_atomic(&path, &bytes);
         }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     let _ = (key, value);
 }
 
@@ -302,44 +323,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                 ],
                 palette,
             )),
-        SettingsTab::About => col().w(right_w).gap(16.0).child(setting_card(
-            if zh { "关于 Rplayer" } else { "About Rplayer" },
-            vec![
-                el().w_full().center().child(crate::brand::Mark::Stacked.view(palette)),
-                setting_row(
-                    "Rplayer",
-                    if zh { "Rust + Rune 跨平台音乐播放器" } else { "Rust + Rune cross-platform music player" },
-                    badge(concat!("v", env!("CARGO_PKG_VERSION")), palette.accent_soft(0.16), palette.accent_fg, None),
-                    palette,
-                ),
-                setting_row(
-                    tr("运行环境", "Platform"), std::env::consts::ARCH, keycap(std::env::consts::OS),
-                    palette,
-                ),
-                setting_row(
-                    tr("开源许可", "License"),
-                    tr(
-                        "演进自 SPlayer-Tauri，参考 SPlayer-Next（@imsyy），完整保留原始版权与修改说明。",
-                        "Evolved from SPlayer-Tauri with UI inspired by SPlayer-Next (@imsyy).",
-                    ),
-                    keycap("AGPL-3.0"),
-                    palette,
-                ),
-                setting_row(
-                    tr("核心依赖", "Dependencies"),
-                    tr("Rune (MIT) · roxmltree (MIT / Apache-2.0) · Lucide (ISC) · OpenCC", "Rune (MIT) · roxmltree (MIT / Apache-2.0) · Lucide (ISC) · OpenCC"),
-                    keycap("Rust"),
-                    palette,
-                ),
-                setting_row(
-                    tr("代码仓库", "Repository"),
-                    "github.com/2716190547/Rplayer",
-                    keycap(tr("开源", "OSS")),
-                    palette,
-                ),
-            ],
-            palette,
-        )),
+        SettingsTab::About => about(s, zh, palette, right_w),
         SettingsTab::Services if cfg!(any(target_os = "ios", target_os = "android")) => panel(tr("网易云音乐", "NetEase Music"), vec![
             setting_row(tr("在线音乐", "Online music"), tr("可搜索歌曲并查看评论，移动端暂不支持账号同步。", "Search songs and read comments without signing in."), button("services-search", strings.nav_search, |s, _| s.pages.navigate(PageId::Search)), palette),
         ]),
@@ -946,6 +930,366 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
     ))
 }
 
+fn about_backdrop(cache: &rune::ImageCache, is_dark: bool) -> rune::Image {
+    static LIGHT: OnceLock<Arc<[u8]>> = OnceLock::new();
+    static DARK: OnceLock<Arc<[u8]>> = OnceLock::new();
+    let bytes = if is_dark {
+        DARK.get_or_init(|| {
+            Arc::from(include_bytes!("../assets/about-watercolor-dark.webp").as_slice())
+        })
+    } else {
+        LIGHT.get_or_init(|| {
+            Arc::from(include_bytes!("../assets/about-watercolor-light.webp").as_slice())
+        })
+    };
+    cache.load(Arc::clone(bytes))
+}
+
+fn about_url_btn(
+    key: &'static str,
+    ic: Option<&'static rune::Icon>,
+    title: &str,
+    url: &'static str,
+    style: PillStyle,
+) -> El {
+    let mut r = row()
+        .key(key)
+        .role("button")
+        .label(title.to_owned())
+        .focusable(true)
+        .h(32.0)
+        .px(12.0)
+        .gap(6.0)
+        .radius(16.0)
+        .items_center()
+        .justify_center()
+        .fill(style.bg)
+        .hover_brightness(1.06);
+    if let Some(bc) = style.border {
+        r = r.border(1.0, bc);
+    }
+    if let Some(ic) = ic {
+        r = r.child(icon_el(ic, 14.0, style.fg));
+    }
+    crate::ui::apply_press_feel(r.child(label(title, 13.0, 500.0, style.fg))).on_press(
+        move |_: &mut State, tx: &mut Tx| {
+            let _ = tx.open_url(url);
+        },
+    )
+}
+
+fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
+    let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
+    let keycap = |value: &str| {
+        el().px(10.0)
+            .py(5.0)
+            .radius(7.0)
+            .fill(palette.active_tint_bg())
+            .child(label(value, 12.0, 600.0, palette.accent_fg))
+    };
+
+    let bg_img = about_backdrop(&s.img_cache, palette.is_dark);
+    let badge_bg = if palette.is_dark {
+        Color::srgba_u8(35, 35, 33, 214)
+    } else {
+        Color::srgba_u8(250, 249, 246, 224)
+    };
+    let badge_border = Color::srgba_u8(
+        if palette.is_dark { 240 } else { 35 },
+        if palette.is_dark { 237 } else { 35 },
+        if palette.is_dark { 230 } else { 33 },
+        if palette.is_dark { 36 } else { 28 },
+    );
+
+    let hero = el()
+        .key("about-hero")
+        .w_full()
+        .h(206.0)
+        .radius(14.0)
+        .continuous_corners()
+        .clip_rounded(14.0)
+        .fill(Color::srgb(palette.surface))
+        .border(1.0, Color::srgb(palette.border_subtle))
+        .child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pixels_fit(bg_img.pixels(), rune::SurfaceFit::Fill),
+        )
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .center()
+                .gap(8.0)
+                .px(20.0)
+                .child(
+                    el().size(64.0, 64.0)
+                        .radius(16.0)
+                        .continuous_corners()
+                        .fill(badge_bg)
+                        .border(1.0, badge_border)
+                        .shadow(4.0, 14.0, Color::srgba_u8(0, 0, 0, if palette.is_dark { 82 } else { 24 }))
+                        .center()
+                        .child(crate::brand::Mark::Symbol.view(palette)),
+                )
+                .child(
+                    row()
+                        .items_center()
+                        .gap(8.0)
+                        .child(label("Rplayer", 20.0, 700.0, palette.text))
+                        .child(badge(
+                            concat!("v", env!("CARGO_PKG_VERSION")),
+                            palette.accent_soft(0.18),
+                            palette.accent_fg,
+                            None,
+                        )),
+                )
+                .child(
+                    label(
+                        tr(
+                            "原生跨平台 Rust + Rune 音乐播放器 · 本地无损与云端曲库",
+                            "Native Rust + Rune music player for local & cloud libraries",
+                        ),
+                        13.0,
+                        400.0,
+                        palette.muted,
+                    )
+                    .wrap(),
+                ),
+        );
+
+    let (update_desc, available_url): (String, Option<String>) = match &s.updater.status {
+        UpdateStatus::Checking => (
+            tr("正在检查新版本…", "Checking for updates…").into(),
+            None,
+        ),
+        UpdateStatus::Latest => (
+            tr("当前已是最新版本", "You're up to date").into(),
+            None,
+        ),
+        UpdateStatus::Available(info) => {
+            let kind = if info.is_prerelease {
+                tr("发现 Beta 测试版", "Beta update available")
+            } else {
+                tr("发现新版本", "Update available")
+            };
+            (format!("{kind} {}", info.tag), Some(info.url.clone()))
+        }
+        UpdateStatus::Error(err) => (
+            format!("{}: {err}", tr("检查失败", "Update check failed")),
+            None,
+        ),
+        UpdateStatus::Idle if updater::UpdateState::supported() => (
+            tr(
+                "通过 GitHub Releases 检测更新，安全跳转官方下载页",
+                "Checks GitHub Releases and links safely to the download page",
+            )
+            .into(),
+            None,
+        ),
+        UpdateStatus::Idle => (
+            tr(
+                "当前平台请在官网或发布页查看新版本",
+                "Visit the website or releases page for updates",
+            )
+            .into(),
+            None,
+        ),
+    };
+
+    let check_btn = if let Some(url) = available_url {
+        let style = palette.primary_pill();
+        let text = tr("前往下载", "Download");
+        crate::ui::apply_press_feel(
+            row()
+                .key("about-check-updates")
+                .role("button")
+                .label(text.to_owned())
+                .focusable(true)
+                .h(32.0)
+                .px(12.0)
+                .gap(6.0)
+                .radius(16.0)
+                .items_center()
+                .justify_center()
+                .fill(style.bg)
+                .hover_brightness(1.06)
+                .child(icon_el(&icons::DOWNLOAD, 14.0, style.fg))
+                .child(label(text, 13.0, 500.0, style.fg)),
+        )
+        .on_press(move |_: &mut State, tx: &mut Tx| {
+            let _ = tx.open_url(&url);
+        })
+    } else {
+        let text = if s.updater.checking {
+            tr("检查中…", "Checking…")
+        } else {
+            tr("检查更新", "Check for Updates")
+        };
+        pill_btn(
+            "about-check-updates",
+            Some(&icons::REFRESH),
+            text,
+            32.0,
+            12.0,
+            palette.secondary_pill(),
+            |state: &mut State| {
+                if let Some(s) = state
+                    && !s.updater.checking
+                {
+                    s.updater
+                        .start_check(s.include_beta_updates, true, s.wake.clone());
+                }
+            },
+        )
+    };
+
+    let updates_card = setting_card(
+        tr("软件更新", "Software Updates"),
+        vec![
+            setting_row(
+                &format!("{} v{}", tr("版本", "Version"), env!("CARGO_PKG_VERSION")),
+                &update_desc,
+                check_btn,
+                palette,
+            ),
+            setting_row(
+                tr("接收 Beta 测试版更新", "Receive Beta Updates"),
+                tr(
+                    "提前体验新功能，包含预发布测试版本",
+                    "Get early access to prerelease builds before stable release",
+                ),
+                switch_btn(
+                    "include_beta_updates",
+                    s.include_beta_updates,
+                    tr("接收 Beta 测试版更新", "Receive Beta Updates"),
+                    palette,
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.set_include_beta_updates(!s.include_beta_updates);
+                        }
+                    },
+                ),
+                palette,
+            ),
+        ],
+        palette,
+    );
+
+    let site_url = updater::website_url(zh);
+    let resources_card = setting_card(
+        tr("官网与帮助", "Website & Resources"),
+        vec![
+            setting_row(
+                tr("官方网站", "Official Website"),
+                "2716190547.github.io/Rplayer",
+                about_url_btn(
+                    "about-open-website",
+                    Some(&icons::GLOBE),
+                    tr("访问官网", "Visit Website"),
+                    site_url,
+                    palette.secondary_pill(),
+                ),
+                palette,
+            ),
+            setting_row(
+                tr("发行说明与下载", "Releases & Downloads"),
+                "github.com/2716190547/Rplayer/releases",
+                about_url_btn(
+                    "about-open-releases",
+                    Some(&icons::DOWNLOAD),
+                    tr("发布页", "Releases"),
+                    updater::RELEASES_URL,
+                    palette.secondary_pill(),
+                ),
+                palette,
+            ),
+            setting_row(
+                tr("使用引导", "Getting Started"),
+                tr("重新查看初次使用说明与核心功能。", "Review the first-run guide."),
+                pill_btn(
+                    "about-open-guide",
+                    Some(&icons::SPARKLES),
+                    tr("打开", "Open"),
+                    32.0,
+                    12.0,
+                    palette.secondary_pill(),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.pages.onboarding_step = 0;
+                            s.pages.navigate(PageId::Onboarding);
+                        }
+                    },
+                ),
+                palette,
+            ),
+        ],
+        palette,
+    );
+
+    let oss_card = setting_card(
+        tr("开源与致谢", "Open Source & Credits"),
+        vec![
+            setting_row(
+                tr("源代码", "Source Code"),
+                tr(
+                    "github.com/2716190547/Rplayer · 演进自 SPlayer-Tauri，参考 SPlayer-Next（@imsyy）",
+                    "github.com/2716190547/Rplayer · Evolved from SPlayer-Tauri, inspired by SPlayer-Next (@imsyy)",
+                ),
+                about_url_btn(
+                    "about-open-github",
+                    Some(&icons::ARROW_UP_RIGHT),
+                    "GitHub",
+                    updater::REPO_URL,
+                    palette.secondary_pill(),
+                ),
+                palette,
+            ),
+            setting_row(
+                tr("运行环境", "Platform"),
+                std::env::consts::ARCH,
+                keycap(std::env::consts::OS),
+                palette,
+            ),
+            setting_row(
+                tr("开源许可", "License"),
+                tr(
+                    "完整保留原始版权与修改说明，修改与分发须同样采用 AGPL-3.0。",
+                    "Preserves original notices; modifications and redistribution require AGPL-3.0.",
+                ),
+                about_url_btn(
+                    "about-open-license",
+                    None,
+                    "AGPL-3.0",
+                    updater::LICENSE_URL,
+                    PillStyle {
+                        bg: palette.active_tint_bg(),
+                        fg: palette.accent_fg,
+                        border: None,
+                    },
+                ),
+                palette,
+            ),
+            setting_row(
+                tr("核心依赖", "Dependencies"),
+                "Rune (MIT) · roxmltree (MIT / Apache-2.0) · Lucide (ISC) · OpenCC",
+                keycap("Rust"),
+                palette,
+            ),
+        ],
+        palette,
+    );
+
+    col()
+        .w(right_w)
+        .gap(16.0)
+        .child(hero)
+        .child(updates_card)
+        .child(resources_card)
+        .child(oss_card)
+}
+
 #[cfg(all(
     test,
     not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
@@ -966,7 +1310,98 @@ mod tests {
         s.lines = splayer_core::lyrics::parse("[00:00.00]开始");
         assert_eq!(s.lyric_index_at(499), None);
         assert_eq!(s.lyric_index_at(500), Some(0));
-        assert!(s.record_history && s.bar_lyrics && !s.show_translation && !s.shortcuts);
+        assert!(
+            s.record_history
+                && s.bar_lyrics
+                && !s.show_translation
+                && !s.shortcuts
+                && !s.include_beta_updates
+        );
         assert_eq!(s.close_behavior, CloseBehavior::Background);
+    }
+
+    #[test]
+    fn about_tab_opens_localized_website_and_toggles_beta_updates() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Settings);
+        s.pages.settings_tab = SettingsTab::About;
+        s.include_beta_updates = false;
+        let mut rt = rune::Runtime::new(
+            Some(s),
+            crate::view,
+            (1240.0, 820.0),
+            rune::Env::new(false, 2.0),
+        );
+        rt.frame(0.0);
+
+        assert!(rt.presented("about-hero").is_some());
+        assert!(rt.presented("about-open-website").is_some());
+        assert!(rt.presented("include_beta_updates").is_some());
+        rt.click("about-open-website");
+        assert_eq!(rt.take_url_requests(), vec![splayer_core::update::WEBSITE_ZH_CN]);
+
+        rt.update(|state, _| {
+            let s = state.as_mut().unwrap();
+            s.locale = crate::ui::Locale::EnUs;
+        });
+        rt.click("about-open-website");
+        assert_eq!(rt.take_url_requests(), vec![splayer_core::update::WEBSITE_EN]);
+
+        rt.click("about-open-releases");
+        rt.update(|_, tx| tx.scroll_into_view("about-open-github"));
+        rt.frame(0.0);
+        rt.click("about-open-github");
+        rt.update(|_, tx| tx.scroll_into_view("about-open-license"));
+        rt.frame(0.0);
+        rt.click("about-open-license");
+        assert_eq!(
+            rt.take_url_requests(),
+            vec![
+                updater::RELEASES_URL,
+                updater::REPO_URL,
+                updater::LICENSE_URL
+            ]
+        );
+        rt.update(|_, tx| tx.scroll_into_view("include_beta_updates"));
+        rt.frame(0.0);
+
+        // 注入测试版候选后，关闭 Beta 开关必须立即清除候选。
+        rt.click("include_beta_updates");
+        assert!(rt.state.as_ref().unwrap().include_beta_updates);
+        rt.update(|state, _| {
+            let s = state.as_mut().unwrap();
+            s.updater.status = UpdateStatus::Available(updater::ReleaseInfo {
+                tag: "v9.9.9-beta.1".into(),
+                version: "9.9.9-beta.1".into(),
+                url: format!("{}/tag/v9.9.9-beta.1", updater::RELEASES_URL),
+                is_prerelease: true,
+            });
+        });
+        rt.click("about-check-updates");
+        assert_eq!(
+            rt.take_url_requests(),
+            vec![format!("{}/tag/v9.9.9-beta.1", updater::RELEASES_URL)]
+        );
+        rt.click("include_beta_updates");
+        let s = rt.state.as_ref().unwrap();
+        assert!(!s.include_beta_updates);
+        assert_eq!(s.updater.status, UpdateStatus::Idle);
+
+        // 窄屏 360px 下关键入口仍在视口宽度内。
+        let mut narrow = Session::open("missing.wav".into(), Arc::new(|| {}));
+        narrow.pages.navigate(PageId::Settings);
+        narrow.pages.settings_tab = SettingsTab::About;
+        let mut narrow_rt = rune::Runtime::new(
+            Some(narrow),
+            crate::view,
+            (360.0, 820.0),
+            rune::Env::new(false, 2.0),
+        );
+        narrow_rt.frame(0.0);
+        for key in ["about-hero", "about-check-updates", "include_beta_updates", "about-open-website"] {
+            let ([x, _, width, _], _) =
+                narrow_rt.presented(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!(x >= 0.0 && x + width <= 360.0, "{key} {x} {width}");
+        }
     }
 }

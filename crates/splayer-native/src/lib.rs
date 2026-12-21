@@ -19,4 +19,6 @@ pub mod tag_editor;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod unm;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod update;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod zh;
