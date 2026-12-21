@@ -1,0 +1,34 @@
+---
+import '../styles/landing.css';
+const rawBase = import.meta.env.BASE_URL || '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+---
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="color-scheme" content="light dark" />
+		<meta name="robots" content="noindex" />
+		<link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+		<title>Page not found · Rplayer</title>
+	</head>
+	<body>
+		<div class="rp-nav-wrap">
+			<header class="rp-container rp-nav">
+				<a class="rp-brand" href={base}><span>Rplayer</span></a>
+			</header>
+		</div>
+		<main class="rp-container rp-hero">
+			<div class="rp-hero-head">
+				<h1 class="rp-hero-title">404</h1>
+				<p class="rp-hero-sub">This page could not be found. / 找不到这个页面，可能是地址有误或文档已移动。</p>
+				<div class="rp-hero-actions">
+					<a class="rp-btn-primary" href={base}>Home</a>
+					<a class="rp-btn-secondary" href={`${base}zh-cn/`}>中文首页</a>
+					<a class="rp-btn-secondary" href={`${base}download/`}>Download</a>
+				</div>
+			</div>
+		</main>
+	</body>
+</html>

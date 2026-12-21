@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+# AI & LLM discovery summary
+# https://2716190547.github.io/Rplayer/llms.txt
+# https://2716190547.github.io/Rplayer/llms-full.txt
+
+Sitemap: https://2716190547.github.io/Rplayer/sitemap-index.xml

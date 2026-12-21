@@ -1,0 +1,446 @@
+---
+import { getLatestRelease, RELEASES_API_URL, RELEASES_URL } from '../lib/release';
+
+interface Props {
+	zh?: boolean;
+}
+
+const { zh = false } = Astro.props;
+const release = await getLatestRelease();
+
+const rows = [
+	{
+		os: 'macOS 13+',
+		arch: 'Apple Silicon (arm64)',
+		status: zh ? '本机已验证' : 'Verified locally',
+		packages: [
+			{ key: 'macos-dmg', label: 'DMG', suffix: '-macos-arm64.dmg' },
+			{ key: 'macos-zip', label: 'ZIP', suffix: '-macos-arm64.zip' },
+		],
+	},
+	{
+		os: 'Windows',
+		arch: 'x86_64',
+		status: zh ? 'CI 已打包 · 待实机验收' : 'CI packaged · pending test',
+		packages: [
+			{ key: 'win-setup', label: 'Setup EXE', suffix: '-windows-x86_64-setup.exe' },
+			{ key: 'win-zip', label: 'ZIP', suffix: '-windows-x86_64.zip' },
+		],
+	},
+	{
+		os: 'Linux (x86_64)',
+		arch: 'x86_64 · Ubuntu 24.04',
+		status: zh ? 'CI 已打包 · 待实机验收' : 'CI packaged · pending test',
+		packages: [
+			{ key: 'linux-x64-deb', label: 'DEB', suffix: '-linux-x86_64.deb' },
+			{ key: 'linux-x64-tar', label: 'tar.gz', suffix: '-linux-x86_64.tar.gz' },
+		],
+	},
+	{
+		os: 'Linux (ARM64)',
+		arch: 'aarch64 · Ubuntu 24.04',
+		status: zh ? 'CI 已打包 · 待实机验收' : 'CI packaged · pending test',
+		packages: [
+			{ key: 'linux-arm64-deb', label: 'DEB', suffix: '-linux-aarch64.deb' },
+			{ key: 'linux-arm64-tar', label: 'tar.gz', suffix: '-linux-aarch64.tar.gz' },
+		],
+	},
+	{
+		os: 'Android 8+',
+		arch: 'arm64-v8a / x86_64',
+		status: zh ? '测试签名 · 待真机验收' : 'Test signed · pending test',
+		packages: [
+			{ key: 'android-arm64', label: 'arm64-v8a APK', suffix: '-android-arm64-v8a-test.apk' },
+			{ key: 'android-x64', label: 'x86_64 APK', suffix: '-android-x86_64-test.apk' },
+		],
+	},
+	{
+		os: 'iOS 15+',
+		arch: 'arm64 / Simulator',
+		status: zh ? '未签名 · 待真机验收' : 'Unsigned · pending test',
+		packages: [
+			{ key: 'ios-ipa', label: 'IPA (unsigned)', suffix: '-ios-arm64-unsigned.ipa' },
+			{ key: 'ios-sim', label: 'Simulator ZIP', suffix: '-ios-simulator-arm64.zip' },
+		],
+	},
+	{
+		os: 'Web (WASM)',
+		arch: 'wasm32-unknown-unknown',
+		status: zh ? 'Chromium 156 已验证' : 'Verified in Chromium 156',
+		packages: [{ key: 'web-wasm', label: 'ZIP', suffix: '-web-wasm.zip' }],
+	},
+] as const;
+
+const caption = zh ? 'Rplayer 全平台下载矩阵（共 13 个安装包）' : 'Rplayer download matrix (13 packages)';
+const colLabels = zh
+	? ['平台', '架构', '验证状态', '安装包']
+	: ['Platform', 'Architecture', 'Status', 'Packages'];
+---
+
+<div class="rp-dl-wrap" data-rp-dl>
+	<div class="rp-dl-rec">
+		<div>
+			<div class="rp-dl-rec-kicker">{zh ? '推荐下载' : 'Recommended'}</div>
+			<div class="rp-dl-rec-title" id="rp-rec-os">macOS (Apple Silicon) · DMG</div>
+			<div class="rp-dl-rec-meta">
+				<a id="rp-version" href={release.tagUrl} target="_blank" rel="noopener noreferrer">
+					{release.tag}
+				</a>
+				<span>{release.prerelease ? (zh ? '预览测试版' : 'Pre-release') : (zh ? '正式版' : 'Release')}</span>
+			</div>
+		</div>
+		<div class="rp-dl-rec-actions">
+			<a class="rp-dl-primary" id="rp-rec-btn" href={release.assets['macos-dmg']}>
+				{zh ? '下载 macOS (DMG)' : 'Download for macOS (DMG)'}
+			</a>
+			<a class="rp-dl-mirror" id="rp-sha-btn" href={release.assets.checksums}>SHA256SUMS</a>
+		</div>
+	</div>
+
+	<div tabindex="0" role="region" aria-labelledby="rp-dl-caption" class="rp-table-wrapper">
+		<table
+			class="rp-dl-table"
+			style={`--label-2:"${colLabels[1]}";--label-3:"${colLabels[2]}";--label-4:"${colLabels[3]}";`}
+		>
+			<caption id="rp-dl-caption">{caption}</caption>
+			<thead>
+				<tr>
+					<th scope="col">{colLabels[0]}</th>
+					<th scope="col">{colLabels[1]}</th>
+					<th scope="col">{colLabels[2]}</th>
+					<th scope="col" class="rp-dl-col-action">{colLabels[3]}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{rows.map((row) => (
+					<tr>
+						<th scope="row">{row.os}</th>
+						<td class="rp-dl-arch">{row.arch}</td>
+						<td class="rp-dl-status">{row.status}</td>
+						<td class="rp-dl-col-action">
+							<div class="rp-dl-packages">
+								{row.packages.map((pkg) => (
+									<a
+										class="rp-dl-link"
+										data-key={pkg.key}
+										data-suffix={pkg.suffix}
+										href={release.assets[pkg.key]}
+									>
+										{pkg.label}
+									</a>
+								))}
+							</div>
+						</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<style>
+	.rp-dl-wrap {
+		margin-block: 1.5rem;
+	}
+
+	.rp-dl-rec {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 1.25rem 1.35rem;
+		margin-bottom: 1.25rem;
+		border: 1px solid var(--rp-border-strong);
+		border-radius: 0.9rem;
+		background: var(--rp-surface);
+	}
+
+	.rp-dl-rec-kicker {
+		font-size: 0.78rem;
+		font-weight: 600;
+		color: var(--sl-color-text-accent);
+	}
+
+	.rp-dl-rec-title {
+		margin-top: 0.2rem;
+		font-size: 1.15rem;
+		font-weight: 650;
+		color: var(--sl-color-white);
+	}
+
+	.rp-dl-rec-meta {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.25rem;
+		font-size: 0.85rem;
+		color: var(--sl-color-gray-3);
+	}
+
+	.rp-dl-rec-meta a {
+		font-family: var(--sl-font-mono);
+		font-weight: 600;
+		color: var(--sl-color-text-accent);
+		text-decoration: none;
+	}
+
+	.rp-dl-rec-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.rp-dl-primary {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.55rem 1.05rem;
+		border-radius: 0.5rem;
+		background: var(--sl-color-accent);
+		color: var(--sl-color-text-invert);
+		font-size: 0.9rem;
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	.rp-dl-mirror {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.55rem 0.9rem;
+		border-radius: 0.5rem;
+		border: 1px solid var(--rp-border-strong);
+		background: var(--rp-canvas);
+		color: var(--sl-color-text);
+		font-family: var(--sl-font-mono);
+		font-size: 0.82rem;
+		text-decoration: none;
+	}
+
+	.rp-table-wrapper {
+		overflow: auto;
+		max-inline-size: 100%;
+		container-type: inline-size;
+		border: 1px solid var(--rp-border);
+		border-radius: 0.75rem;
+	}
+
+	.rp-dl-table {
+		width: 100%;
+		margin: 0;
+		border-collapse: separate;
+		border-spacing: 0;
+		font-size: 0.9rem;
+	}
+
+	.rp-dl-table caption {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.rp-dl-table thead {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 1;
+	}
+
+	.rp-dl-table thead th {
+		background: var(--rp-code-bg);
+		color: var(--sl-color-white);
+		font-weight: 600;
+		text-align: left;
+		padding: 0.65rem 0.9rem;
+		border-bottom: 1px solid var(--rp-border);
+	}
+
+	.rp-dl-table tbody th,
+	.rp-dl-table tbody td {
+		padding: 0.65rem 0.9rem;
+		border-bottom: 1px solid var(--rp-border);
+		background: var(--rp-surface);
+		vertical-align: middle;
+	}
+
+	.rp-dl-table tbody th {
+		position: sticky;
+		inset-inline-start: 0;
+		font-weight: 600;
+		text-align: left;
+		color: var(--sl-color-white);
+	}
+
+	.rp-dl-table tbody tr:last-child th,
+	.rp-dl-table tbody tr:last-child td {
+		border-bottom: none;
+	}
+
+	.rp-dl-col-action {
+		text-align: right;
+	}
+
+	.rp-dl-arch {
+		font-family: var(--sl-font-mono);
+		font-size: 0.8rem;
+		color: var(--sl-color-gray-3);
+	}
+
+	.rp-dl-status {
+		font-size: 0.82rem;
+		color: var(--sl-color-gray-2);
+	}
+
+	.rp-dl-packages {
+		display: flex;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.rp-dl-link {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.22rem 0.6rem;
+		border: 1px solid var(--rp-border);
+		border-radius: 0.375rem;
+		background: var(--rp-canvas);
+		color: var(--rp-link);
+		font-family: var(--sl-font-mono);
+		font-size: 0.78rem;
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.rp-dl-link:hover {
+		border-color: var(--sl-color-accent);
+	}
+
+	@container (width < 580px) {
+		.rp-table-wrapper {
+			border: none;
+		}
+		.rp-dl-table,
+		.rp-dl-table thead,
+		.rp-dl-table tbody,
+		.rp-dl-table tr,
+		.rp-dl-table th,
+		.rp-dl-table td {
+			display: block;
+		}
+		.rp-dl-table thead {
+			display: none;
+		}
+		.rp-dl-table tbody tr {
+			margin-block-end: 0.85rem;
+			border: 1px solid var(--rp-border);
+			border-radius: 0.7rem;
+			overflow: hidden;
+		}
+		.rp-dl-table tbody th {
+			position: static;
+			background: var(--rp-code-bg);
+		}
+		.rp-dl-col-action {
+			text-align: left;
+		}
+		.rp-dl-packages {
+			justify-content: flex-start;
+			margin-top: 0.35rem;
+		}
+		.rp-dl-table td:nth-child(2)::before {
+			content: var(--label-2) ': ';
+			font-weight: 600;
+			color: var(--sl-color-gray-3);
+		}
+		.rp-dl-table td:nth-child(3)::before {
+			content: var(--label-3) ': ';
+			font-weight: 600;
+			color: var(--sl-color-gray-3);
+		}
+		.rp-dl-table td:nth-child(4)::before {
+			content: var(--label-4) ': ';
+			font-weight: 600;
+			color: var(--sl-color-gray-3);
+		}
+	}
+</style>
+
+<script define:vars={{ zh, releasesUrl: RELEASES_URL, apiUrl: RELEASES_API_URL, initialTag: release.tag }}>
+	const ua = navigator.userAgent || '';
+	const plat = navigator.platform || '';
+	const system = /Android/i.test(ua)
+		? 'Android'
+		: /iPhone|iPad|iPod/i.test(ua)
+			? 'iOS'
+			: /Win/i.test(plat) || /Windows/i.test(ua)
+				? 'Windows'
+				: /Linux/i.test(plat)
+					? 'Linux'
+					: 'macOS';
+
+	const keyMap = {
+		macOS: ['macos-dmg', 'macOS (Apple Silicon) · DMG'],
+		Windows: ['win-setup', 'Windows x86_64 · Setup EXE'],
+		Linux: ['linux-x64-deb', 'Linux x86_64 · DEB'],
+		Android: ['android-arm64', 'Android arm64-v8a · APK'],
+		iOS: ['ios-ipa', 'iOS arm64 · Unsigned IPA'],
+	};
+
+	const links = [...document.querySelectorAll('.rp-dl-link')];
+	const recommend = () => {
+		const [targetKey, label] = keyMap[system] || keyMap.macOS;
+		const link = links.find((a) => a.dataset.key === targetKey);
+		if (!link) return;
+		const osEl = document.getElementById('rp-rec-os');
+		const btn = document.getElementById('rp-rec-btn');
+		if (osEl) osEl.textContent = label;
+		if (btn instanceof HTMLAnchorElement) {
+			btn.textContent = (zh ? '下载 ' : 'Download ') + system + ' (' + link.textContent?.trim() + ')';
+			btn.href = link.href;
+		}
+	};
+	recommend();
+
+	const parseVer = (tag) => {
+		const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(tag || '').trim());
+		if (!m) return null;
+		return { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] || '' };
+	};
+	const isNewer = (cand, base) => {
+		const a = parseVer(cand);
+		const b = parseVer(base);
+		if (!a || !b) return false;
+		for (let i = 0; i < 3; i += 1) {
+			if (a.nums[i] > b.nums[i]) return true;
+			if (a.nums[i] < b.nums[i]) return false;
+		}
+		if (!a.pre && b.pre) return true;
+		if (a.pre && !b.pre) return false;
+		return a.pre > b.pre;
+	};
+
+	fetch(apiUrl)
+		.then((r) => (r.ok ? r.json() : Promise.reject()))
+		.then((list) => {
+			if (!Array.isArray(list)) return;
+			const valid = list.filter((x) => !x.draft && parseVer(x.tag_name) && Array.isArray(x.assets));
+			const picked = valid.find((x) => !x.prerelease) || valid[0];
+			if (!picked || !isNewer(picked.tag_name, initialTag)) return;
+			const sha = picked.assets.find((a) => a.name === 'SHA256SUMS');
+			if (!sha) return;
+			links.forEach((a) => {
+				const hit = picked.assets.find((f) => f.name?.endsWith(a.dataset.suffix));
+				if (hit?.browser_download_url) a.href = hit.browser_download_url;
+			});
+			const shaBtn = document.getElementById('rp-sha-btn');
+			if (shaBtn instanceof HTMLAnchorElement) shaBtn.href = sha.browser_download_url;
+			const v = document.getElementById('rp-version');
+			if (v instanceof HTMLAnchorElement) {
+				v.textContent = picked.tag_name;
+				v.href = `${releasesUrl}/tag/${picked.tag_name}`;
+			}
+			recommend();
+		})
+		.catch(() => {});
+</script>

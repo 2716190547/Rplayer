@@ -1,0 +1,101 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+const origin = Astro.site?.origin ?? 'https://2716190547.github.io';
+const ogImage = new URL(`${base}og-cover.png`, origin).href;
+const pageUrl = Astro.url.href;
+
+const appSchema = {
+	'@context': 'https://schema.org',
+	'@type': 'SoftwareApplication',
+	name: 'Rplayer',
+	applicationCategory: 'MultimediaApplication',
+	operatingSystem: 'macOS, Windows, Linux, iOS, Android, Web',
+	softwareVersion: '0.2.0',
+	license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+	url: new URL(base, origin).href,
+	downloadUrl: 'https://github.com/2716190547/Rplayer/releases',
+	codeRepository: 'https://github.com/2716190547/Rplayer',
+	description:
+		'Cross-platform, GPU-native music player built with Rust and Rune featuring local SQLite library, multi-format word-by-word lyrics, and optional NetEase Cloud Music integration.',
+};
+---
+
+<Default {...Astro.props}><slot /></Default>
+<meta property="og:image" content={ogImage} />
+<meta property="og:url" content={pageUrl} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content={ogImage} />
+<link rel="alternate" type="text/plain" title="llms.txt" href={`${base}llms.txt`} />
+<script type="application/ld+json" set:html={JSON.stringify(appSchema)} />
+
+<script is:inline define:vars={{ base }}>
+	(() => {
+		document.addEventListener(
+			'change',
+			(e) => {
+				const sel = e.target;
+				if (!(sel instanceof HTMLSelectElement) || !sel.closest('starlight-lang-select')) return;
+				const val = sel.value || '';
+				const isZhTarget =
+					val.startsWith(base + 'zh-cn/') || val === base + 'zh-cn' || val.includes('/zh-cn/');
+				try {
+					localStorage.setItem('rp-lang', isZhTarget ? 'zh-cn' : 'en');
+				} catch {}
+			},
+			true
+		);
+
+		const path = window.location.pathname;
+		if (
+			!path.startsWith(base) ||
+			path.startsWith(base + 'zh-cn/') ||
+			path === base + 'zh-cn' ||
+			path.endsWith('/404.html') ||
+			path.endsWith('/404')
+		) {
+			return;
+		}
+
+		let stored = null;
+		try {
+			stored = typeof localStorage !== 'undefined' ? localStorage.getItem('rp-lang') : null;
+		} catch {}
+		if (stored === 'en') return;
+
+		if (!stored && document.referrer) {
+			try {
+				const ref = new URL(document.referrer);
+				if (ref.origin === window.location.origin && ref.pathname.startsWith(base + 'zh-cn/')) {
+					return;
+				}
+			} catch {}
+		}
+
+		let preferZh = stored === 'zh-cn';
+		if (!stored) {
+			const langs =
+				Array.isArray(navigator.languages) && navigator.languages.length
+					? navigator.languages
+					: [navigator.language || ''];
+			for (const raw of langs) {
+				const lang = String(raw || '').toLowerCase();
+				if (lang.startsWith('zh')) {
+					preferZh = true;
+					break;
+				}
+				if (lang.startsWith('en')) {
+					preferZh = false;
+					break;
+				}
+			}
+		}
+
+		if (preferZh) {
+			const tail = path.slice(base.length).replace(/^\/+/, '');
+			window.location.replace(base + 'zh-cn/' + tail + window.location.search + window.location.hash);
+		}
+	})();
+</script>

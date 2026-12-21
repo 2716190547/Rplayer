@@ -1,0 +1,476 @@
+---
+interface Props {
+	lang: 'en' | 'zh';
+}
+
+const { lang } = Astro.props;
+const zh = lang === 'zh';
+
+const copy = zh
+	? {
+			label: 'Rplayer 桌面工作台交互预览',
+			tabs: ['首页', '曲库', '歌词', '队列'],
+			heroTitle: '晨曦低频测试 · 440Hz',
+			heroSub: 'Rplayer 声学实验室 · P0 离线基准辑',
+			play: '播放 / 暂停',
+			lyrics: [
+				'晨光照过安静的暖纸桌面',
+				'逐字高亮随播放时钟自然推进',
+				'零 Electron 开销，保留原生响应速度',
+				'本地曲库与可选云端服务统一管理',
+			],
+			queue: [
+				{ title: '晨曦低频测试 · 440Hz', artist: 'Rplayer 声学实验室', dur: '00:20' },
+				{ title: '暮光高频测试 · 660Hz', artist: 'Rplayer 声学实验室', dur: '00:20' },
+				{ title: '午后雨声 · FLAC 24-bit', artist: '本地文件夹', dur: '03:42' },
+			],
+			note: '以上为官网交互演示数据，非真实在线曲库或音频流。',
+		}
+	: {
+			label: 'Interactive preview of the Rplayer desktop workbench',
+			tabs: ['Home', 'Library', 'Lyrics', 'Queue'],
+			heroTitle: 'Morning Warmth · 440Hz',
+			heroSub: 'Rplayer Acoustic Lab · Offline Sample Pack',
+			play: 'Play / Pause',
+			lyrics: [
+				'Warm paper canvas with calm cerulean ink',
+				'Word-by-word timing follows the playback clock',
+				'Zero Electron overhead, pure Rust and Rune UI',
+				'Local SQLite library with optional cloud sync',
+			],
+			queue: [
+				{ title: 'Morning Warmth · 440Hz', artist: 'Rplayer Acoustic Lab', dur: '00:20' },
+				{ title: 'Dusk Harmonic · 660Hz', artist: 'Rplayer Acoustic Lab', dur: '00:20' },
+				{ title: 'Quiet Rain · FLAC 24-bit', artist: 'Local Folder', dur: '03:42' },
+			],
+			note: 'Interactive demo data shown on this website; no audio stream is fetched.',
+		};
+---
+
+<section class="rp-demo" aria-label={copy.label} data-rp-demo>
+	<div class="rp-demo-frame">
+		<div class="rp-demo-sidebar" role="tablist" aria-label={zh ? '工作台视图' : 'Workbench views'}>
+			<div class="rp-demo-dots" aria-hidden="true">
+				<span></span><span></span><span></span>
+			</div>
+			{copy.tabs.map((name, idx) => (
+				<button
+					type="button"
+					role="tab"
+					class:list={['rp-demo-tab', { 'is-active': idx === 0 }]}
+					aria-selected={idx === 0 ? 'true' : 'false'}
+					data-demo-tab={idx}
+				>
+					{name}
+				</button>
+			))}
+		</div>
+
+		<div class="rp-demo-main">
+			<div class="rp-demo-panel is-active" data-demo-panel="0">
+				<div class="rp-demo-hero-row">
+					<div class="rp-demo-cover" aria-hidden="true">
+						<span class="rp-demo-disc"></span>
+					</div>
+					<div>
+						<div class="rp-demo-title">{copy.heroTitle}</div>
+						<div class="rp-demo-sub">{copy.heroSub}</div>
+						<div class="rp-demo-tags">
+							<span>FLAC</span>
+							<span>TTML</span>
+							<span>Rust + Rune</span>
+						</div>
+					</div>
+				</div>
+				<div class="rp-demo-list">
+					{copy.queue.map((t, i) => (
+						<div class:list={['rp-demo-track', { 'is-active': i === 0 }]} data-demo-track={i}>
+							<span class="rp-demo-track-name">{t.title}</span>
+							<span class="rp-demo-track-meta">{t.artist}</span>
+							<span class="rp-demo-track-dur">{t.dur}</span>
+						</div>
+					))}
+				</div>
+			</div>
+
+			<div class="rp-demo-panel" data-demo-panel="1" hidden>
+				<div class="rp-demo-sub" style="margin-bottom:0.75rem;">
+					{zh ? 'SQLite 本地曲库 · CUE 分轨 · 标签编辑' : 'Local SQLite Library · CUE Sheets · Tag Editor'}
+				</div>
+				<div class="rp-demo-list">
+					{copy.queue.map((t) => (
+						<div class="rp-demo-track">
+							<span class="rp-demo-track-name">{t.title}</span>
+							<span class="rp-demo-track-meta">{t.artist}</span>
+							<span class="rp-demo-track-dur">{t.dur}</span>
+						</div>
+					))}
+				</div>
+			</div>
+
+			<div class="rp-demo-panel" data-demo-panel="2" hidden>
+				<div class="rp-demo-lyrics">
+					{copy.lyrics.map((line, i) => (
+						<p class:list={['rp-demo-lyric', { 'is-now': i === 1 }]} data-demo-lyric={i}>{line}</p>
+					))}
+				</div>
+			</div>
+
+			<div class="rp-demo-panel" data-demo-panel="3" hidden>
+				<div class="rp-demo-sub" style="margin-bottom:0.75rem;">
+					{zh ? '播放队列 · 3 首曲目' : 'Up Next · 3 Tracks'}
+				</div>
+				<div class="rp-demo-list">
+					{copy.queue.map((t, i) => (
+						<div class:list={['rp-demo-track', { 'is-active': i === 0 }]}>
+							<span class="rp-demo-track-name">{`${i + 1}. ${t.title}`}</span>
+							<span class="rp-demo-track-dur">{t.dur}</span>
+						</div>
+					))}
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<div class="rp-demo-bar">
+		<div class="rp-demo-bar-meta">
+			<span class="rp-demo-bar-title" data-demo-now>{copy.heroTitle}</span>
+			<span class="rp-demo-bar-sub">{copy.heroSub}</span>
+		</div>
+		<button type="button" class="rp-demo-play" data-demo-play aria-label={copy.play}>
+			<span data-demo-play-text>{zh ? '模拟播放' : 'Play'}</span>
+		</button>
+		<div class="rp-demo-progress" aria-hidden="true">
+			<span class="rp-demo-progress-fill" data-demo-fill></span>
+		</div>
+	</div>
+	<p class="rp-demo-note">{copy.note}</p>
+</section>
+
+<style>
+	.rp-demo {
+		margin-inline: auto;
+		max-width: 960px;
+	}
+
+	.rp-demo-frame {
+		display: grid;
+		grid-template-columns: 1fr;
+		border: 1px solid var(--rp-border);
+		border-bottom: none;
+		border-radius: 1.15rem 1.15rem 0 0;
+		background: var(--rp-surface);
+		overflow: hidden;
+		box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.28);
+	}
+
+	@media (min-width: 720px) {
+		.rp-demo-frame {
+			grid-template-columns: 176px minmax(0, 1fr);
+		}
+	}
+
+	.rp-demo-sidebar {
+		background: var(--rp-chrome);
+		border-bottom: 1px solid var(--rp-border);
+		padding: 0.75rem;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.35rem;
+		overflow-x: auto;
+	}
+
+	@media (min-width: 720px) {
+		.rp-demo-sidebar {
+			border-bottom: none;
+			border-right: 1px solid var(--rp-border);
+			flex-direction: column;
+			align-items: stretch;
+			padding: 0.9rem 0.75rem;
+		}
+	}
+
+	.rp-demo-dots {
+		display: none;
+		gap: 0.4rem;
+		padding: 0.15rem 0.35rem 0.65rem;
+	}
+
+	@media (min-width: 720px) {
+		.rp-demo-dots {
+			display: flex;
+		}
+	}
+
+	.rp-demo-dots span {
+		width: 10px;
+		height: 10px;
+		border-radius: 999px;
+		background: var(--rp-border-strong);
+	}
+
+	.rp-demo-tab {
+		appearance: none;
+		border: none;
+		background: transparent;
+		color: var(--rp-muted);
+		font: inherit;
+		font-size: 0.88rem;
+		font-weight: 500;
+		padding: 0.45rem 0.75rem;
+		border-radius: 0.5rem;
+		text-align: left;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.rp-demo-tab:hover {
+		background: var(--rp-selection);
+		color: var(--rp-text);
+	}
+
+	.rp-demo-tab.is-active {
+		background: var(--rp-accent-soft);
+		color: var(--rp-accent-text);
+		font-weight: 600;
+	}
+
+	.rp-demo-main {
+		padding: 1.35rem 1.5rem;
+		min-height: 224px;
+	}
+
+	.rp-demo-hero-row {
+		display: flex;
+		align-items: center;
+		gap: 1.15rem;
+		margin-bottom: 1.15rem;
+	}
+
+	.rp-demo-cover {
+		width: 72px;
+		height: 72px;
+		border-radius: 0.9rem;
+		background: linear-gradient(135deg, #3d6599 0%, #5c998f 100%);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+	}
+
+	.rp-demo-disc {
+		width: 44px;
+		height: 44px;
+		border-radius: 999px;
+		background: radial-gradient(circle, #faf9f6 0 18%, #1b1b1a 20% 100%);
+		border: 2px solid rgba(255, 255, 255, 0.25);
+	}
+
+	.rp-demo-title {
+		font-size: 1.15rem;
+		font-weight: 650;
+		color: var(--rp-text);
+	}
+
+	.rp-demo-sub {
+		font-size: 0.85rem;
+		color: var(--rp-muted);
+		margin-top: 0.15rem;
+	}
+
+	.rp-demo-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		margin-top: 0.5rem;
+	}
+
+	.rp-demo-tags span {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.72rem;
+		padding: 0.1rem 0.45rem;
+		border-radius: 999px;
+		background: var(--rp-code-bg);
+		color: var(--rp-text-body);
+	}
+
+	.rp-demo-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.rp-demo-track {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.5rem 0.75rem;
+		border-radius: 0.55rem;
+		background: var(--rp-canvas);
+		border: 1px solid var(--rp-border);
+		font-size: 0.86rem;
+	}
+
+	.rp-demo-track.is-active {
+		border-color: var(--rp-accent);
+		background: var(--rp-accent-soft);
+		color: var(--rp-accent-text);
+	}
+
+	.rp-demo-track-name {
+		font-weight: 550;
+	}
+
+	.rp-demo-track-meta {
+		color: var(--rp-muted);
+		font-size: 0.8rem;
+		margin-left: auto;
+	}
+
+	.rp-demo-track-dur {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.78rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--rp-muted);
+	}
+
+	.rp-demo-lyrics {
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+		padding-block: 0.5rem;
+	}
+
+	.rp-demo-lyric {
+		margin: 0;
+		font-size: 1.05rem;
+		color: var(--rp-muted);
+		transition: color 0.2s ease, transform 0.2s ease;
+	}
+
+	.rp-demo-lyric.is-now {
+		font-size: 1.25rem;
+		font-weight: 650;
+		color: var(--rp-accent-text);
+	}
+
+	.rp-demo-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem 1rem;
+		padding: 0.8rem 1.25rem;
+		border: 1px solid var(--rp-border);
+		border-radius: 0 0 1.15rem 1.15rem;
+		background: var(--rp-chrome);
+	}
+
+	.rp-demo-bar-meta {
+		display: flex;
+		flex-direction: column;
+		min-width: 160px;
+	}
+
+	.rp-demo-bar-title {
+		font-size: 0.88rem;
+		font-weight: 600;
+		color: var(--rp-text);
+	}
+
+	.rp-demo-bar-sub {
+		font-size: 0.76rem;
+		color: var(--rp-muted);
+	}
+
+	.rp-demo-play {
+		appearance: none;
+		border: none;
+		border-radius: 999px;
+		padding: 0.42rem 1rem;
+		background: var(--rp-accent);
+		color: var(--rp-accent-invert);
+		font: inherit;
+		font-size: 0.82rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.rp-demo-progress {
+		flex: 1;
+		min-width: 140px;
+		height: 5px;
+		border-radius: 999px;
+		background: var(--rp-border-strong);
+		overflow: hidden;
+	}
+
+	.rp-demo-progress-fill {
+		display: block;
+		height: 100%;
+		width: 34%;
+		background: var(--rp-accent);
+		transition: width 0.25s linear;
+	}
+
+	.rp-demo-note {
+		margin: 0.65rem 0 0;
+		text-align: center;
+		font-size: 0.78rem;
+		color: var(--rp-muted);
+	}
+</style>
+
+<script define:vars={{ zh }}>
+	document.querySelectorAll('[data-rp-demo]').forEach((root) => {
+		const tabs = [...root.querySelectorAll('[data-demo-tab]')];
+		const panels = [...root.querySelectorAll('[data-demo-panel]')];
+		const lyrics = [...root.querySelectorAll('[data-demo-lyric]')];
+		const playBtn = root.querySelector('[data-demo-play]');
+		const playText = root.querySelector('[data-demo-play-text]');
+		const fill = root.querySelector('[data-demo-fill]');
+
+		tabs.forEach((tab) => {
+			tab.addEventListener('click', () => {
+				const target = tab.getAttribute('data-demo-tab');
+				tabs.forEach((t) => {
+					const active = t === tab;
+					t.classList.toggle('is-active', active);
+					t.setAttribute('aria-selected', active ? 'true' : 'false');
+				});
+				panels.forEach((p) => {
+					const active = p.getAttribute('data-demo-panel') === target;
+					p.classList.toggle('is-active', active);
+					p.hidden = !active;
+				});
+			});
+		});
+
+		let timer = 0;
+		let pct = 34;
+		let lyricIdx = 1;
+		const setPlaying = (on) => {
+			if (playText) {
+				playText.textContent = on ? (zh ? '暂停演示' : 'Pause') : zh ? '模拟播放' : 'Play';
+			}
+		};
+		playBtn?.addEventListener('click', () => {
+			if (timer) {
+				clearInterval(timer);
+				timer = 0;
+				setPlaying(false);
+				return;
+			}
+			setPlaying(true);
+			timer = window.setInterval(() => {
+				pct = pct >= 100 ? 0 : pct + 4;
+				if (fill instanceof HTMLElement) fill.style.width = `${pct}%`;
+				if (pct % 24 === 0 && lyrics.length) {
+					lyricIdx = (lyricIdx + 1) % lyrics.length;
+					lyrics.forEach((l, i) => l.classList.toggle('is-now', i === lyricIdx));
+				}
+			}, 450);
+		});
+	});
+</script>

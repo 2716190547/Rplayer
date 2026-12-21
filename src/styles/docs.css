@@ -1,0 +1,80 @@
+/* Rplayer Warm Paper × Calm Cerulean palette for Starlight docs */
+:root,
+:root[data-theme='dark'] {
+	--rp-chrome: #161615;
+	--rp-canvas: #1b1b1a;
+	--rp-surface: #232321;
+	--rp-code-bg: #2a2926;
+	--rp-border: #31302d;
+	--rp-border-strong: #45433e;
+	--rp-accent: #729bd1;
+	--rp-accent-low: #212e3d;
+	--rp-accent-high: #b6d0ee;
+	--rp-link: #82abe0;
+
+	--sl-color-white: #f0ede6;
+	--sl-color-gray-1: #dfdcd3;
+	--sl-color-gray-2: #c4c0b6;
+	--sl-color-gray-3: #b8b5ac;
+	--sl-color-gray-4: #6c6961;
+	--sl-color-gray-5: #383632;
+	--sl-color-gray-6: #262523;
+	--sl-color-black: #161615;
+
+	--sl-color-accent-low: var(--rp-accent-low);
+	--sl-color-accent: var(--rp-accent);
+	--sl-color-accent-high: var(--rp-accent-high);
+	--sl-color-text: #dfdcd3;
+	--sl-color-text-accent: var(--rp-link);
+	--sl-color-text-invert: #1b1b1a;
+	--sl-color-bg: var(--rp-canvas);
+	--sl-color-bg-nav: var(--rp-chrome);
+	--sl-color-bg-sidebar: var(--rp-chrome);
+	--sl-color-bg-inline-code: var(--rp-code-bg);
+	--sl-color-hairline-light: var(--rp-border);
+	--sl-color-hairline: var(--rp-border);
+	--sl-color-hairline-shade: var(--rp-border);
+
+	--sl-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+		'Noto Sans SC', 'Segoe UI', sans-serif;
+	--sl-font-mono: 'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+	--sl-content-width: 48rem;
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	--rp-chrome: #f3f2ee;
+	--rp-canvas: #f4f2ed;
+	--rp-surface: #faf9f6;
+	--rp-code-bg: #ebe8e0;
+	--rp-border: #dfdcd3;
+	--rp-border-strong: #cec9bc;
+	--rp-accent: #3d6599;
+	--rp-accent-low: #e6eef6;
+	--rp-accent-high: #26456e;
+	--rp-link: #315b91;
+
+	--sl-color-white: #232321;
+	--sl-color-gray-1: #2f2e2b;
+	--sl-color-gray-2: #413f3a;
+	--sl-color-gray-3: #5d5a53;
+	--sl-color-gray-4: #868279;
+	--sl-color-gray-5: #d4d0c5;
+	--sl-color-gray-6: #ebe8e0;
+	--sl-color-gray-7: #f3f2ee;
+	--sl-color-black: #f4f2ed;
+
+	--sl-color-accent-low: var(--rp-accent-low);
+	--sl-color-accent: var(--rp-accent);
+	--sl-color-accent-high: var(--rp-accent-high);
+	--sl-color-text: #232321;
+	--sl-color-text-accent: var(--rp-link);
+	--sl-color-text-invert: #faf9f6;
+	--sl-color-bg: var(--rp-canvas);
+	--sl-color-bg-nav: var(--rp-chrome);
+	--sl-color-bg-sidebar: var(--rp-chrome);
+	--sl-color-bg-inline-code: var(--rp-code-bg);
+	--sl-color-hairline-light: var(--rp-border);
+	--sl-color-hairline: var(--rp-border);
+	--sl-color-hairline-shade: var(--rp-border);
+}

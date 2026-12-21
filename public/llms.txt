@@ -1,0 +1,25 @@
+# Rplayer
+
+> Cross-platform, GPU-native music player built with Rust 1.100.0 and Rune (no Electron), targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. AGPL-3.0 licensed.
+
+Rplayer evolved from SPlayer-Tauri (UI inspired by SPlayer-Next / @imsyy) into a unified Rust + Rune workspace with a local SQLite music library, multi-format word-by-word lyrics (`.json`, `.ttml`, `.yrc`, plain `.qrc`, `.lrc`, `.trans.lrc`, `.roma.lrc`), optional NetEase Cloud Music integration, and a Warm Paper x Calm Cerulean interface.
+
+## Official Pages
+
+- [Home (English)](https://2716190547.github.io/Rplayer/): Overview, interactive workbench demo, core architecture, and FAQ.
+- [首页（简体中文）](https://2716190547.github.io/Rplayer/zh-cn/): 中文官网与交互演示。
+- [Download (EN)](https://2716190547.github.io/Rplayer/download/): All 6 platform targets (13 packages) and SHA256SUMS verification.
+- [下载（中文）](https://2716190547.github.io/Rplayer/zh-cn/download/): 多平台安装包矩阵与校验说明。
+- [Quickstart](https://2716190547.github.io/Rplayer/guide/quickstart/): Installation, local playback, and optional NetEase sign-in.
+- [Features](https://2716190547.github.io/Rplayer/guide/features/): Full capability matrix and honest status boundaries.
+- [Lyrics Engine](https://2716190547.github.io/Rplayer/guide/lyrics/): Supported lyric formats, sidecar matching, offset, and export.
+- [Build from Source](https://2716190547.github.io/Rplayer/guide/build/): Toolchain and packaging instructions.
+- [FAQ](https://2716190547.github.io/Rplayer/guide/faq/): Common questions and troubleshooting.
+- [Changelog](https://2716190547.github.io/Rplayer/changelog/): Release history.
+- [Full AI Context](https://2716190547.github.io/Rplayer/llms-full.txt): Consolidated technical reference in one Markdown file.
+
+## Repository & Releases
+
+- [GitHub Repository](https://github.com/2716190547/Rplayer)
+- [GitHub Releases](https://github.com/2716190547/Rplayer/releases)
+- [License (AGPL-3.0)](https://github.com/2716190547/Rplayer/blob/main/LICENSE)

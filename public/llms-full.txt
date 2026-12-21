@@ -1,0 +1,57 @@
+# Rplayer — Full Technical Reference for AI Assistants
+
+## Identity
+
+- **Name**: Rplayer
+- **Category**: Open-source, cross-platform desktop/mobile/Web music player
+- **License**: GNU Affero General Public License v3.0 (AGPL-3.0)
+- **Repository**: https://github.com/2716190547/Rplayer
+- **Official Website**: https://2716190547.github.io/Rplayer/ (EN) · https://2716190547.github.io/Rplayer/zh-cn/ (ZH-CN)
+- **Origin & Attribution**: Evolved from SPlayer-Tauri; UI inspired by SPlayer-Next (@imsyy). Preserves original copyright and AGPL-3.0 obligations. Legacy Vue 3 + Tauri 2 baseline remains in Git history at commit `a484fb2`.
+- **Latest Release**: `v0.2.0`
+
+## Tech Stack
+
+- **Language & Toolchain**: Rust `1.100.0` (Cargo workspace, resolver 3)
+- **UI Framework**: Rune (GPU-native rendering, pinned commit `4434ae9f6e82bdee833be66cec7bae3db52e33b3`), no Electron or bundled Chromium on desktop, compiles to WebAssembly for browser deployment.
+- **Shared Core (`crates/splayer-core`)**: Pure host-independent playback clock, queue state, lyric parsers (`.json`, `.ttml`, `.yrc`, plain `.qrc`, `.lrc`, `.trans.lrc`, `.roma.lrc`), request sequence guards, cache policy, sanitized NetEase models, and SemVer 2.0 update channel logic (opt-in Beta support).
+- **Native Services (`crates/splayer-native`)**: SQLite (`rusqlite`) music library, `walkdir` directory scanner, CUE sheet parser, `lofty` tag editor, local audio proxy, UnblockNeteaseMusic-inspired source resolver, offline cache, read-only legacy SPlayer-Tauri credential migration, EAPI client, OpenCC Simplified/Traditional conversion (`zh.rs`), and GitHub Releases update checker (`reqwest`).
+- **Icons**: Lucide icon set (ISC) extracted into `apps/splayer/src/icons.rs`.
+
+## Platforms & Verification Status
+
+| Platform | Formats | Verification Status | Notes |
+| --- | --- | --- | --- |
+| macOS 13+ (Apple Silicon) | `macos-arm64.dmg`, `macos-arm64.zip` | Verified locally | Installs to `/Applications/Rplayer.app` without touching `/Applications/SPlayer.app`. Ad-hoc signed, not notarized. |
+| Windows x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Cross-built & CI-packaged; awaiting device test | Fused Rune titlebar, 10-frame ICO embedded in EXE. Unsigned. |
+| Linux x86_64 / ARM64 | `linux-{x86_64,aarch64}.{deb,tar.gz}` | CI-packaged on Ubuntu 24.04; awaiting device test | Requires desktop graphics and GStreamer plugins. |
+| Android 8+ | `android-{arm64-v8a,x86_64}-test.apk` | CI-packaged; awaiting device test | Temporary test signature. |
+| iOS 15+ | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | CI-packaged; awaiting device test | Device IPA is unsigned. |
+| Web (WASM) | `web-wasm.zip` | Verified in Chromium 156 | Serve over HTTP static server. |
+
+## Feature Summary
+
+- Local playback + offline synthetic benchmark samples (`low.wav`, `high.wav`).
+- Multi-format word-by-word lyrics (`.json`, `.ttml`, `.yrc`, plain `.qrc`, `.lrc`) with `.trans.lrc` and `.roma.lrc` pairing (UTF-8, max 4 MiB), `-10s` to `+10s` timing offset, player-bar lyric line, temporary import, and `.lrc` export.
+- Optional NetEase Cloud Music integration: desktop QR login, Cookie login, read-only legacy SPlayer-Tauri migration (`0600` credential storage in isolated Rplayer data dir), deduplicated local vs. online Liked tabs, playlists, daily recommendations, cloud disk view, artist top-song pagination, album tracks, and hot/latest song comments (comments also available on native mobile).
+- Three-state theme (`System`, `Light`, `Dark`), Warm Paper x Calm Cerulean default palette (`#F4F2ED`/`#FAF9F6`/`#3D6599` light, `#1B1B1A`/`#232321`/`#729BD1` dark), user accent presets, adaptive cover palette with contrast verification, in-app brand middle-leaf tinting.
+- Three layouts (`Default`, `Full Sidebar`, `Floating Dock`), linked fullscreen open/close animation honoring reduced motion, macOS menu bar tray lightweight background mode, optional desktop global playback hotkeys with conflict rollback.
+- Settings -> About includes localized official website link, Releases/GitHub/License links, GitHub Releases update checker, and an opt-in **Receive Beta Updates** toggle (`include_beta_updates`).
+
+## Explicit Limitations
+
+- Subsonic, Navidrome, and Jellyfin streaming servers are **not yet available**.
+- Online audio downloads are **unavailable** in the current version (only `.lrc` lyrics export is supported).
+- Native mobile targets currently focus on sample playback, online search, and comments (no account sync yet).
+- Ed25519 update signing keys are not yet configured, so in-app update checks open the official GitHub Release page rather than auto-replacing binaries.
+
+## Keyboard Shortcuts
+
+- `Space`: Play / Pause
+- `ArrowLeft` / `ArrowRight`: Seek -5s / +5s
+- `Shift + ArrowLeft` / `Shift + ArrowRight`: Previous / Next track
+- `ArrowDown` / `ArrowUp`: Volume -5% / +5%
+- `M`: Mute / Unmute
+- `Q`: Toggle queue
+- `F`: Toggle fullscreen player
+- `Esc`: Dismiss topmost panel or modal

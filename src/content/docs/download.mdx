@@ -1,0 +1,36 @@
+---
+title: Download & Install
+description: Download Rplayer packages for macOS, Windows, Linux, Android, iOS, and WebAssembly with SHA256SUMS verification.
+tableOfContents: false
+---
+import DownloadTable from '../../components/DownloadTable.astro';
+
+<DownloadTable />
+
+All releases and checksums are published on [GitHub Releases](https://github.com/2716190547/Rplayer/releases). Always verify downloaded archives against `SHA256SUMS`:
+
+```sh
+# macOS
+shasum -a 256 Rplayer-v0.2.0-macos-arm64.dmg
+
+# Linux
+sha256sum Rplayer-v0.2.0-linux-x86_64.deb
+
+# Windows (PowerShell)
+Get-FileHash Rplayer-v0.2.0-windows-x86_64-setup.exe -Algorithm SHA256
+```
+
+## Platform Notes
+
+| Platform | Install & Signing Notes |
+| --- | --- |
+| **macOS 13+ (Apple Silicon)** | Drag `Rplayer.app` into `/Applications`. Does not overwrite `/Applications/SPlayer.app`. Ad-hoc signed (not Apple-notarized). |
+| **Windows x86_64** | Run the per-user installer or extract the ZIP and start `Rplayer/bin/Rplayer.exe`. Currently unsigned. |
+| **Linux x86_64 / ARM64** | Built on Ubuntu 24.04. Install the `.deb` or run `Rplayer/bin/splayer` (requires desktop graphics and GStreamer plugins). |
+| **Android 8+** | Use `arm64-v8a` for phones or `x86_64` for emulators. Signed with a temporary test key. |
+| **iOS 15+** | Device IPA is unsigned and requires your own Apple signing & provisioning profile. Simulator ZIP installs via `xcrun simctl install booted Rplayer.app`. |
+| **Web (WASM)** | Extract and serve over HTTP, e.g. `python3 -m http.server 8080`, then open `http://localhost:8080/`. |
+
+:::note
+Mac and Web (Chromium 156) builds are verified locally. Windows, Linux, Android, and iOS packages are built in CI and awaiting physical device verification.
+:::

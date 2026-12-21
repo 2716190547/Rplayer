@@ -1,0 +1,599 @@
+---
+import { Image } from 'astro:assets';
+import heroLight from '../assets/art/hero-light.webp';
+import heroDark from '../assets/art/hero-dark.webp';
+import logoLight from '../assets/logo-light.svg';
+import logoDark from '../assets/logo-dark.svg';
+import PlayerDemo from './PlayerDemo.astro';
+import { getLatestRelease, RELEASES_API_URL, RELEASES_URL, REPO_URL } from '../lib/release';
+import '../styles/landing.css';
+
+interface Props {
+	lang: 'en' | 'zh';
+}
+
+const { lang } = Astro.props;
+const zh = lang === 'zh';
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+const zhHome = `${base}zh-cn/`;
+const prefix = zh ? zhHome : base;
+const switchHref = zh ? base : zhHome;
+const origin = Astro.site?.origin ?? 'https://2716190547.github.io';
+const canonicalUrl = new URL(prefix, origin).href;
+const enUrl = new URL(base, origin).href;
+const zhUrl = new URL(zhHome, origin).href;
+const ogImage = new URL(`${base}og-cover.png`, origin).href;
+const release = await getLatestRelease();
+
+const copy = zh
+	? {
+			htmlLang: 'zh-CN',
+			title: 'Rplayer — Rust + Rune 原生跨平台音乐播放器',
+			description:
+				'基于 Rust 与 Rune 构建的轻量原生音乐播放器，无 Electron 开销，支持 SQLite 本地曲库、TTML/YRC/QRC/LRC 逐字歌词、可选网易云扫码登录与歌曲评论，覆盖 macOS、Windows、Linux、iOS、Android 与 WebAssembly。',
+			navDownload: '下载',
+			navGuides: '使用文档',
+			navChangelog: '更新日志',
+			navOtherLang: 'English',
+			toggleTheme: '切换浅色或深色主题',
+			heroTitleLines: ['Rplayer 音乐播放器', '为原生速度而生'],
+			heroSub:
+				'采用 Rust 1.100.0 与 Rune GPU 原生界面框架构建，无 Electron 开销。统一本地无损曲库、多格式逐字歌词与可选云端服务。',
+			heroPrimary: '下载 Rplayer',
+			heroSecondary: '快速上手',
+			heroMeta: 'macOS · Windows · Linux · iOS · Android · Web · AGPL-3.0',
+			bands: [
+				{
+					title: '本地 SQLite 曲库与无损元数据管理',
+					body: '围绕本机音频文件构建高速索引，内置 CUE 分轨解析、lofty 标签读写、音频代理与离线缓存，让大曲库浏览保持流畅跟手。',
+					points: [
+						'支持目录扫描与虚拟滚动万首曲库列表，响应零卡顿',
+						'原生 CUE 分轨与标签编辑，配合 OpenCC 简繁映射',
+						'独立于旧版 SPlayer.app 保存数据与凭据，互不覆盖',
+					],
+				},
+				{
+					title: '多格式逐字歌词与克制的播放体验',
+					body: '支持 .json（P0 时间轴）、.ttml、.yrc、明文 .qrc 与 .lrc 歌词解析，自动配对 .trans.lrc 译文与 .roma.lrc 音译。',
+					points: [
+						'支持 −10s 至 +10s 实时时间偏移、播放栏歌词与 LRC 导出',
+						'全屏播放器联动开合动画，自动尊重系统减弱动态效果偏好',
+						'封面主色动态提取与对比度校验，浅色与深色封面同样清晰',
+					],
+				},
+				{
+					title: '可选网易云集成与 Beta 更新通道',
+					body: '桌面端支持扫码登录、Cookie 登录与只读导入旧版凭据，红心计数按本地与在线来源独立去重，并支持热评与最新评论浏览。',
+					points: [
+						'桌面与原生移动端支持匿名搜索与只读歌曲评论',
+						'macOS 菜单栏托盘轻量后台模式与桌面全局播放快捷键',
+						'设置 → 关于 内置官网入口、Release 检测与 Beta 测试版开关',
+					],
+				},
+			],
+			specs: [
+				{ label: '界面引擎', val: 'Rust + Rune', desc: 'GPU 原生渲染，无 Electron / Chromium 桌面运行时' },
+				{ label: '歌词格式', val: 'TTML · YRC · QRC · LRC', desc: '逐字时间轴、译文/音译配对、偏移调节与 LRC 导出' },
+				{ label: '视觉体系', val: '暖纸 × 霁蓝', desc: '三态主题、三种布局、封面取色与对比度校验' },
+				{ label: '开源许可', val: 'AGPL-3.0', desc: '演进自 SPlayer-Tauri，保留原始版权与全部源码' },
+			],
+			faqs: [
+				{
+					q: 'Rplayer 是 Electron 应用吗？',
+					a: '不是。Rplayer 使用 Rust 1.100.0 和 Rune GPU 原生框架构建，桌面端不包含 Electron 或 Chromium；Web 端编译为独立的 WebAssembly 静态站。',
+				},
+				{
+					q: 'Rplayer 支持哪些歌词格式？',
+					a: '按顺序解析 .json（P0 时间轴）、.ttml、.yrc、明文 .qrc 与 .lrc，并可配对同名的 .trans.lrc 译文和 .roma.lrc 音译（UTF-8，单个上限 4 MiB）。',
+				},
+				{
+					q: '如何开启 Beta 测试版更新？',
+					a: '进入「设置 → 关于」，开启「接收 Beta 测试版更新」。开启后会按 SemVer 规则比较正式版与预发布版；关闭时仅提示更高的正式版。',
+				},
+				{
+					q: '安装 Rplayer 会覆盖旧版 SPlayer.app 吗？',
+					a: '不会。macOS 安装包独立安装到 /Applications/Rplayer.app，保留 /Applications/SPlayer.app，配置与账号凭据存储在独立目录，旧版迁移为只读操作。',
+				},
+				{
+					q: '目前支持 Subsonic / Navidrome / Jellyfin 吗？',
+					a: '暂不支持。流媒体服务器连接与在线音频下载在当前版本中标记为不可用，但支持将当前歌词导出为 .lrc。',
+				},
+			],
+			ctaTitle: '更轻、更安静地听你的音乐',
+			ctaSub: '下载对应平台的安装包并核对 SHA256SUMS，或直接从源码构建。',
+			footerCopy: 'AGPL-3.0 开源 · 演进自 SPlayer-Tauri',
+		}
+	: {
+			htmlLang: 'en',
+			title: 'Rplayer — Native cross-platform music player in Rust & Rune',
+			description:
+				'A lightweight, GPU-native music player built with Rust and Rune — no Electron. Features a local SQLite library, word-by-word TTML/YRC/QRC/LRC lyrics, optional NetEase Cloud Music sign-in & comments, targeting macOS, Windows, Linux, iOS, Android, and WebAssembly.',
+			navDownload: 'Download',
+			navGuides: 'Docs',
+			navChangelog: 'Changelog',
+			navOtherLang: '简体中文',
+			toggleTheme: 'Toggle light or dark theme',
+			heroTitleLines: ['Rplayer Music Player', 'Built for Native Speed'],
+			heroSub:
+				'Built with Rust 1.100.0 and Rune GPU-native UI — zero Electron overhead. Unifying local lossless libraries, word-by-word lyrics, and optional cloud sync.',
+			heroPrimary: 'Download Rplayer',
+			heroSecondary: 'Quickstart',
+			heroMeta: 'macOS · Windows · Linux · iOS · Android · Web · AGPL-3.0',
+			bands: [
+				{
+					title: 'Local SQLite Library & Lossless Metadata',
+					body: 'Index your folders natively with CUE sheet parsing, lofty tag editing, a local audio proxy, and offline caching — keeping large collections crisp and responsive.',
+					points: [
+						'Directory scanning paired with virtual scrolling for 10,000+ track lists',
+						'Built-in CUE sheet splitting, tag reading/writing, and OpenCC conversion',
+						'Isolated data directory that leaves legacy SPlayer.app installations intact',
+					],
+				},
+				{
+					title: 'Word-by-Word Lyrics & Calm Playback',
+					body: 'Parses .json (P0 timeline), .ttml, .yrc, plain-text .qrc, and .lrc lyrics with paired .trans.lrc translations and .roma.lrc romanizations.',
+					points: [
+						'Live −10s to +10s timing offset, player-bar lyric line, and LRC export',
+						'Linked fullscreen open/close animation that respects reduced-motion preferences',
+						'Adaptive cover-color palettes checked for contrast across light and dark art',
+					],
+				},
+				{
+					title: 'Optional NetEase Integration & Beta Updates',
+					body: 'Desktop builds add QR code login, Cookie login, read-only legacy credential migration, deduplicated local/online Liked tabs, and hot/latest song comments.',
+					points: [
+						'Anonymous search and read-only song comments on desktop and native mobile',
+						'macOS menu bar tray lightweight background mode & global playback hotkeys',
+						'Settings → About links this website, GitHub Releases, and opt-in Beta updates',
+					],
+				},
+			],
+			specs: [
+				{ label: 'UI Engine', val: 'Rust + Rune', desc: 'GPU-native rendering with zero Electron or Chromium runtime' },
+				{ label: 'Lyric Formats', val: 'TTML · YRC · QRC · LRC', desc: 'Word-level timing, translation/romanization, offset & export' },
+				{ label: 'Design System', val: 'Warm Paper × Cerulean', desc: '3-state theme, 3 layouts, adaptive cover colors & contrast checks' },
+				{ label: 'License', val: 'AGPL-3.0', desc: 'Evolved from SPlayer-Tauri with full source & attribution preserved' },
+			],
+			faqs: [
+				{
+					q: 'Is Rplayer an Electron app?',
+					a: 'No. Rplayer is built with Rust 1.100.0 and Rune using GPU-native rendering with no Electron or Chromium bundled on desktop, and compiles to standalone WebAssembly for the web.',
+				},
+				{
+					q: 'Which lyric formats does Rplayer support?',
+					a: 'Rplayer parses .json (P0 timeline), .ttml, .yrc, plain-text .qrc, and .lrc files (UTF-8, up to 4 MiB each) with optional .trans.lrc translations and .roma.lrc romanizations.',
+				},
+				{
+					q: 'How do I opt into Beta prerelease updates?',
+					a: 'Open Settings → About and enable Receive Beta Updates. Rplayer compares SemVer tags on GitHub Releases, includes prerelease builds when enabled, and still notifies you about newer stable releases.',
+				},
+				{
+					q: 'Will Rplayer overwrite my existing SPlayer.app or data?',
+					a: 'No. On macOS it installs to /Applications/Rplayer.app while leaving /Applications/SPlayer.app untouched, stores preferences separately, and migrates legacy credentials read-only.',
+				},
+				{
+					q: 'Are Subsonic, Navidrome, or Jellyfin supported?',
+					a: 'Not yet. Streaming server connectors and online audio downloads are currently unavailable, though exporting lyrics to .lrc is supported.',
+				},
+			],
+			ctaTitle: 'A calmer, lighter way to play your music',
+			ctaSub: 'Grab the package for your platform and verify SHA256SUMS, or build straight from source.',
+			footerCopy: 'AGPL-3.0 · Evolved from SPlayer-Tauri',
+		};
+
+const appSchema = {
+	'@context': 'https://schema.org',
+	'@type': 'SoftwareApplication',
+	name: 'Rplayer',
+	applicationCategory: 'MultimediaApplication',
+	operatingSystem: 'macOS, Windows, Linux, iOS, Android, Web',
+	softwareVersion: release.tag.replace(/^v/, ''),
+	license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+	url: canonicalUrl,
+	downloadUrl: RELEASES_URL,
+	codeRepository: REPO_URL,
+	description: copy.description,
+};
+
+const faqSchema = {
+	'@context': 'https://schema.org',
+	'@type': 'FAQPage',
+	mainEntity: copy.faqs.map((item) => ({
+		'@type': 'Question',
+		name: item.q,
+		acceptedAnswer: { '@type': 'Answer', text: item.a },
+	})),
+};
+---
+
+<!doctype html>
+<html lang={copy.htmlLang}>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="color-scheme" content="light dark" />
+		<script is:inline>
+			try {
+				const s = localStorage.getItem('color-scheme');
+				if (s === 'light' || s === 'dark') {
+					document.querySelector('meta[name="color-scheme"]').content = s;
+				}
+			} catch {}
+		</script>
+		<title>{copy.title}</title>
+		<meta name="description" content={copy.description} />
+		<link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+		<link rel="canonical" href={canonicalUrl} />
+		<link rel="alternate" hreflang="en" href={enUrl} />
+		<link rel="alternate" hreflang="zh-CN" href={zhUrl} />
+		<link rel="alternate" hreflang="x-default" href={enUrl} />
+		<link rel="alternate" type="text/plain" title="llms.txt" href={`${base}llms.txt`} />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={copy.title} />
+		<meta property="og:description" content={copy.description} />
+		<meta property="og:url" content={canonicalUrl} />
+		<meta property="og:image" content={ogImage} />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content={copy.title} />
+		<meta name="twitter:description" content={copy.description} />
+		<meta name="twitter:image" content={ogImage} />
+		<script type="application/ld+json" set:html={JSON.stringify(appSchema)} />
+		<script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
+		<script is:inline define:vars={{ zh, base, zhHome }}>
+			(() => {
+				if (zh) return;
+				let stored = null;
+				try { stored = localStorage.getItem('rp-lang'); } catch {}
+				if (stored === 'en') return;
+				if (!stored && document.referrer) {
+					try {
+						const ref = new URL(document.referrer);
+						if (ref.origin === window.location.origin && ref.pathname.startsWith(zhHome)) return;
+					} catch {}
+				}
+				let preferZh = stored === 'zh-cn';
+				if (!stored) {
+					const langs = Array.isArray(navigator.languages) && navigator.languages.length
+						? navigator.languages
+						: [navigator.language || ''];
+					for (const raw of langs) {
+						const l = String(raw || '').toLowerCase();
+						if (l.startsWith('zh')) { preferZh = true; break; }
+						if (l.startsWith('en')) { preferZh = false; break; }
+					}
+				}
+				if (preferZh) window.location.replace(zhHome + window.location.search + window.location.hash);
+			})();
+		</script>
+	</head>
+	<body>
+		<a class="rp-skip-link visually-hidden" href="#main-content">
+			{zh ? '跳转到主内容' : 'Skip to main content'}
+		</a>
+
+		<div class="rp-nav-wrap">
+			<header class="rp-container rp-nav">
+				<a class="rp-brand" href={prefix}>
+					<span>Rplayer</span>
+				</a>
+				<nav class="rp-nav-links" aria-label={zh ? '主导航' : 'Primary'}>
+					<a href={`${prefix}download/`}>{copy.navDownload}</a>
+					<a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a>
+					<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
+					<a href={`${prefix}guide/faq/`}>{zh ? '常见问题' : 'FAQ'}</a>
+				</nav>
+				<div class="rp-nav-tools">
+					<a class="rp-icon-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+							<path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.288-.6-1.175-1.025-1.413-.35-.187-.85-.65-.013-.662.788-.013 1.35.725 1.538 1.025.9 1.512 2.338 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.688-.1-.25-.45-1.275.1-2.65 0 0 .837-.262 2.75 1.026a9.28 9.28 0 0 1 2.5-.338c.85 0 1.7.112 2.5.337 1.912-1.3 2.75-1.024 2.75-1.024.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z" />
+						</svg>
+					</a>
+					<button type="button" class="rp-icon-btn" id="rp-theme-toggle" title={copy.toggleTheme}>
+						<svg class="rp-theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+						</svg>
+						<svg class="rp-theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<circle cx="12" cy="12" r="4" />
+							<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+						</svg>
+						<span class="visually-hidden rp-theme-label-dark">{zh ? '切换到深色主题' : 'Switch to dark theme'}</span>
+						<span class="visually-hidden rp-theme-label-light">{zh ? '切换到浅色主题' : 'Switch to light theme'}</span>
+					</button>
+					<a class="rp-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a>
+					<button
+						type="button"
+						class="rp-icon-btn rp-drawer-open"
+						id="rp-drawer-open"
+						aria-label={zh ? '打开导航菜单' : 'Open navigation menu'}
+						aria-expanded="false"
+						aria-controls="rp-mobile-drawer"
+					>
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+							<path d="M4 7h16M4 12h16M4 17h16" />
+						</svg>
+					</button>
+				</div>
+			</header>
+		</div>
+
+		<dialog class="rp-drawer" id="rp-mobile-drawer" aria-label={zh ? '导航菜单' : 'Navigation menu'}>
+			<div class="rp-drawer-scroller">
+				<nav class="rp-drawer-sheet" aria-label={zh ? '移动端导航' : 'Mobile'}>
+					<div class="rp-drawer-head">
+						<a class="rp-brand" href={prefix}><span>Rplayer</span></a>
+						<button type="button" class="rp-icon-btn" id="rp-drawer-close" aria-label={zh ? '关闭导航菜单' : 'Close navigation menu'} autofocus>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+								<path d="M18 6 6 18M6 6l12 12" />
+							</svg>
+						</button>
+					</div>
+					<ul class="rp-drawer-list">
+						<li><a href={`${prefix}download/`}>{copy.navDownload}</a></li>
+						<li><a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a></li>
+						<li><a href={`${prefix}changelog/`}>{copy.navChangelog}</a></li>
+						<li><a href={`${prefix}guide/faq/`}>{zh ? '常见问题' : 'FAQ'}</a></li>
+						<li class="rp-drawer-sep" aria-hidden="true"></li>
+						<li><a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">{zh ? '发布记录' : 'Releases'}</a></li>
+						<li><a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a></li>
+						<li><a class="rp-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a></li>
+					</ul>
+				</nav>
+			</div>
+		</dialog>
+
+		<main class="rp-container">
+			<section class="rp-hero">
+				<div class="rp-hero-backdrop">
+					<Image src={heroLight} alt="" class="rp-hero-art rp-hero-art-light" widths={[720, 1280]} sizes="(max-width: 1120px) 100vw, 1120px" fetchpriority="high" />
+					<Image src={heroDark} alt="" class="rp-hero-art rp-hero-art-dark" widths={[720, 1280]} sizes="(max-width: 1120px) 100vw, 1120px" fetchpriority="high" />
+					<div class="rp-hero-head">
+						<div class="rp-hero-mark" aria-hidden="true">
+							<img src={logoLight.src} alt="" class="rp-mark-light" width="40" height="40" />
+							<img src={logoDark.src} alt="" class="rp-mark-dark" width="40" height="40" />
+						</div>
+						<h1 class="rp-hero-title" id="main-content" tabindex="-1">
+							{copy.heroTitleLines[0]}<br />{copy.heroTitleLines[1]}
+						</h1>
+						<p class="rp-hero-sub">{copy.heroSub}</p>
+						<div class="rp-hero-actions">
+							<a class="rp-btn-primary" href={`${prefix}download/`}>{copy.heroPrimary}</a>
+							<a class="rp-btn-secondary" href={`${prefix}guide/quickstart/`}>{copy.heroSecondary}</a>
+						</div>
+						<p class="rp-hero-meta">
+							<a class="rp-hero-ver-pill" id="rp-hero-ver" href={release.tagUrl} target="_blank" rel="noopener noreferrer">{release.tag}</a>
+							<span>{copy.heroMeta}</span>
+							<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
+						</p>
+					</div>
+				</div>
+
+				<PlayerDemo lang={lang} />
+			</section>
+
+			<section class="rp-bands" aria-label={zh ? '核心能力' : 'Core capabilities'}>
+				<div class="rp-band rp-reveal">
+					<div class="rp-band-copy">
+						<h2>{copy.bands[0].title}</h2>
+						<p>{copy.bands[0].body}</p>
+						<ul class="rp-band-points">{copy.bands[0].points.map((pt) => <li>{pt}</li>)}</ul>
+					</div>
+					<div class="rp-band-visual" aria-hidden="true">
+						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<div class="rp-vis-card">
+							<div class="rp-vis-head">
+								<span>{zh ? '原生曲库管线' : 'Native Library Pipeline'}</span>
+								<div class="rp-vis-pills"><span class="is-on">SQLite</span><span>CUE</span><span>lofty</span></div>
+							</div>
+							<div class="rp-vis-row is-active"><span class="rp-vis-mono">library.db</span><span>10,000+ tracks</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">album.cue</span><span>{zh ? '无损分轨映射' : 'Lossless cue sheet'}</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">zh.rs</span><span>{zh ? 'OpenCC 简繁检索' : 'OpenCC CJK indexing'}</span></div>
+						</div>
+					</div>
+				</div>
+
+				<div class="rp-band rp-band--flip rp-reveal">
+					<div class="rp-band-copy">
+						<h2>{copy.bands[1].title}</h2>
+						<p>{copy.bands[1].body}</p>
+						<ul class="rp-band-points">{copy.bands[1].points.map((pt) => <li>{pt}</li>)}</ul>
+					</div>
+					<div class="rp-band-visual" aria-hidden="true">
+						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<div class="rp-vis-card">
+							<div class="rp-vis-head">
+								<span>{zh ? '歌词格式匹配顺序' : 'Lyric Matching Order'}</span>
+								<div class="rp-vis-pills"><span class="is-on">.ttml</span><span>.yrc</span><span>.qrc</span><span>.lrc</span></div>
+							</div>
+							<div class="rp-vis-row is-active"><span class="rp-vis-mono">track.ttml</span><span>{zh ? '逐字时间轴' : 'Word timing'}</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">track.trans.lrc</span><span>{zh ? '同步译文' : 'Translation'}</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">track.roma.lrc</span><span>{zh ? '同步音译' : 'Romanization'}</span></div>
+						</div>
+					</div>
+				</div>
+
+				<div class="rp-band rp-reveal">
+					<div class="rp-band-copy">
+						<h2>{copy.bands[2].title}</h2>
+						<p>{copy.bands[2].body}</p>
+						<ul class="rp-band-points">{copy.bands[2].points.map((pt) => <li>{pt}</li>)}</ul>
+					</div>
+					<div class="rp-band-visual" aria-hidden="true">
+						<Image src={heroLight} alt="" class="rp-band-art rp-hero-art-light" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<Image src={heroDark} alt="" class="rp-band-art rp-hero-art-dark" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						<div class="rp-vis-card">
+							<div class="rp-vis-head">
+								<span>{zh ? '更新通道策略' : 'Update Channel Policy'}</span>
+								<div class="rp-vis-pills"><span class="is-on">Stable</span><span>Beta Opt-in</span></div>
+							</div>
+							<div class="rp-vis-row is-active"><span class="rp-vis-mono">include_beta = false</span><span>{zh ? '仅正式版' : 'Stable only'}</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">include_beta = true</span><span>{zh ? '含预发布测试版' : 'Includes prereleases'}</span></div>
+							<div class="rp-vis-row"><span class="rp-vis-mono">Settings → About</span><span>{zh ? '直达官网与 Releases' : 'Website & Releases'}</span></div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="rp-specs" aria-label={zh ? '技术规格' : 'Specifications'}>
+				{copy.specs.map((spec) => (
+					<div class="rp-spec">
+						<div class="rp-spec-label">{spec.label}</div>
+						<div class="rp-spec-val">{spec.val}</div>
+						<p>{spec.desc}</p>
+					</div>
+				))}
+			</section>
+
+			<section class="rp-faq" aria-labelledby="rp-faq-title">
+				<h2 id="rp-faq-title">{zh ? '常见问题' : 'Frequently Asked Questions'}</h2>
+				<div class="rp-faq-list">
+					{copy.faqs.map((item) => (
+						<details name="faq">
+							<summary>{item.q}</summary>
+							<p>{item.a}</p>
+						</details>
+					))}
+				</div>
+			</section>
+
+			<section class="rp-cta">
+				<h2>{copy.ctaTitle}</h2>
+				<p>{copy.ctaSub}</p>
+				<div class="rp-hero-actions">
+					<a class="rp-btn-primary" href={`${prefix}download/`}>{copy.heroPrimary}</a>
+					<a class="rp-btn-secondary" href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+				</div>
+			</section>
+		</main>
+
+		<footer class="rp-footer">
+			<div class="rp-container rp-footer-inner">
+				<span>{copy.footerCopy}</span>
+				<div class="rp-footer-links">
+					<a href={`${prefix}download/`}>{copy.navDownload}</a>
+					<a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a>
+					<a href={`${base}llms.txt`}>llms.txt</a>
+					<a href={`${base}llms-full.txt`}>llms-full.txt</a>
+					<a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+					<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">Releases</a>
+				</div>
+			</div>
+		</footer>
+
+		<script is:inline define:vars={{ releaseApiUrl: RELEASES_API_URL, releasesUrl: RELEASES_URL, initialTag: release.tag }}>
+			// Language switch preference
+			document.querySelectorAll('[data-lang-switch]').forEach((el) => {
+				el.addEventListener('click', () => {
+					try { localStorage.setItem('rp-lang', el.getAttribute('data-lang-switch') || 'en'); } catch {}
+				});
+			});
+
+			// Two-state color-scheme toggle backed by <meta name="color-scheme">
+			const meta = document.querySelector('meta[name="color-scheme"]');
+			const themeBtn = document.getElementById('rp-theme-toggle');
+			const mq = window.matchMedia('(prefers-color-scheme: dark)');
+			const getSystem = () => (mq.matches ? 'dark' : 'light');
+			const getRendered = () => {
+				const c = meta?.getAttribute('content');
+				return c === 'light' || c === 'dark' ? c : getSystem();
+			};
+			themeBtn?.addEventListener('click', () => {
+				const target = getRendered() === 'dark' ? 'light' : 'dark';
+				const next = target === getSystem() ? null : target;
+				try {
+					if (next) localStorage.setItem('color-scheme', next);
+					else localStorage.removeItem('color-scheme');
+				} catch {}
+				if (meta) meta.setAttribute('content', next ?? 'light dark');
+			});
+			window.addEventListener('storage', (e) => {
+				if (e.key !== 'color-scheme' || !meta) return;
+				const v = e.newValue;
+				meta.setAttribute('content', v === 'light' || v === 'dark' ? v : 'light dark');
+			});
+
+			// Accessible <dialog> navigation drawer with fallbacks
+			const drawer = document.getElementById('rp-mobile-drawer');
+			const openBtn = document.getElementById('rp-drawer-open');
+			const closeBtn = document.getElementById('rp-drawer-close');
+			if (drawer instanceof HTMLDialogElement && openBtn && closeBtn) {
+				const scroller = drawer.querySelector('.rp-drawer-scroller');
+				const sheet = drawer.querySelector('.rp-drawer-sheet');
+				if (scroller && sheet) {
+					const openDrawer = async () => {
+						drawer.showModal();
+						if (!CSS.supports('scroll-initial-target', 'nearest')) {
+							scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+							await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+						}
+						scroller.scrollTo({ left: 0, behavior: 'auto' });
+					};
+					const closeDrawer = () => {
+						scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+					};
+					if (!CSS.supports('animation-timeline: scroll()')) {
+						scroller.addEventListener('scroll', () => {
+							const ratio = 1 - scroller.scrollLeft / Math.max(1, sheet.offsetWidth);
+							drawer.style.setProperty('--drawer-backdrop', String(Math.max(0, Math.min(1, ratio))));
+						});
+					}
+					const visibleThreshold = 1 / Math.max(1, window.innerWidth);
+					new IntersectionObserver(
+						(entries) => {
+							const entry = entries.at(-1);
+							if (!entry) return;
+							if (entry.intersectionRatio < visibleThreshold && drawer.open) {
+								drawer.close();
+								openBtn.setAttribute('aria-expanded', 'false');
+							} else if (entry.intersectionRatio === 1) {
+								openBtn.setAttribute('aria-expanded', 'true');
+							}
+						},
+						{ root: drawer, threshold: [visibleThreshold, 1] }
+					).observe(sheet);
+					openBtn.addEventListener('click', openDrawer);
+					closeBtn.addEventListener('click', closeDrawer);
+					drawer.addEventListener('click', (e) => { if (!sheet.contains(e.target)) closeDrawer(); });
+					drawer.addEventListener('cancel', (e) => {
+						if (e.cancelable) { e.preventDefault(); closeDrawer(); }
+					});
+				}
+			}
+
+			// Live release pill update
+			const parseVer = (tag) => {
+				const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(tag || '').trim());
+				return m ? { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] || '' } : null;
+			};
+			const isNewer = (c, b) => {
+				const x = parseVer(c), y = parseVer(b);
+				if (!x || !y) return false;
+				for (let i = 0; i < 3; i += 1) {
+					if (x.nums[i] > y.nums[i]) return true;
+					if (x.nums[i] < y.nums[i]) return false;
+				}
+				if (!x.pre && y.pre) return true;
+				if (x.pre && !y.pre) return false;
+				return x.pre > y.pre;
+			};
+			fetch(releaseApiUrl)
+				.then((r) => (r.ok ? r.json() : Promise.reject()))
+				.then((list) => {
+					if (!Array.isArray(list)) return;
+					const valid = list.filter((x) => !x.draft && parseVer(x.tag_name));
+					const picked = valid.find((x) => !x.prerelease) || valid[0];
+					if (picked && isNewer(picked.tag_name, initialTag)) {
+						const pill = document.getElementById('rp-hero-ver');
+						if (pill instanceof HTMLAnchorElement) {
+							pill.textContent = picked.tag_name;
+							pill.href = `${releasesUrl}/tag/${picked.tag_name}`;
+						}
+					}
+				})
+				.catch(() => {});
+		</script>
+	</body>
+</html>
