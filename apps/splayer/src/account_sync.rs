@@ -1294,6 +1294,56 @@ mod imp {
         }
 
         #[test]
+        fn row_unlike_and_failed_sync_preserve_playback_and_the_next_click() {
+            let (mut s, _, mut commands) = fixture();
+            let current = s
+                .active_online_track
+                .as_ref()
+                .unwrap()
+                .online_track
+                .clone()
+                .unwrap();
+            let other = OnlineTrack {
+                id: "41".into(),
+                ..(*current).clone()
+            };
+            let ids = vec![other.id.clone(), current.id.clone()];
+            let tracks = vec![other, (*current).clone()];
+            s.load_online_likes(ids.clone(), tracks.clone());
+            s.pages.navigate(PageId::Liked);
+            let mut rt = Runtime::new(Some(s), view, (1180.0, 760.0), Env::new(false, 2.0));
+            rt.click("oliked-row-41-0-like");
+            let s = rt.state.as_ref().unwrap();
+            assert_eq!(s.current_track_id(), "42");
+            assert!(s.pending_online_play_id.is_none());
+            assert!(s.tray_snapshot().liked);
+            assert_eq!(s.pages.playlists[0].track_ids, ["42"]);
+
+            rt.click("oliked-row-42-0-like");
+            for id in ["41", "42"] {
+                let AccountCmd::ToggleLike(change) = commands.try_recv().unwrap() else {
+                    panic!("行尾红心不应触发播放");
+                };
+                assert_eq!(change.track.id, id);
+                assert!(!change.like);
+            }
+            assert!(commands.try_recv().is_err());
+            let s = rt.state.as_mut().unwrap();
+            assert!(!s.current_track_liked());
+            assert!(!s.hub.liked);
+            s.apply_account_event(AccountEvent::LikedTracksLoaded {
+                ids,
+                tracks,
+                failed_change: Some("网络错误".into()),
+            });
+            assert_eq!(s.pages.playlists[0].track_ids, ["41"]);
+            assert_eq!(s.pages.online_liked_tracks[0].id, "41");
+            assert!(!s.tray_snapshot().liked);
+            assert_eq!(s.current_track_id(), "42");
+            assert_eq!(s.pages.liked_tab, LikedTab::Online);
+        }
+
+        #[test]
         fn heart_click_updates_both_views_and_persists_track_details() {
             let (session, mut cache, mut commands) = fixture();
             let mut rt = Runtime::new(Some(session), view, (1180.0, 760.0), Env::new(false, 2.0));

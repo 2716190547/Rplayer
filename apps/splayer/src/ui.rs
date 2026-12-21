@@ -874,15 +874,16 @@ pub struct SongRowProps<'a> {
     pub image: Option<&'a rune::Image>,
     pub active: bool,
     pub liked: bool,
-    pub show_album: bool,
+    pub zh: bool,
     pub width: f32,
 }
 
-/// 表格式曲目行：序号 / 封面+标题+歌手 / 专辑 / 格式徽章 / 时长。
+/// 播放区和行尾红心是并列按钮，避免点击红心时同时触发播放。
 pub fn song_row<S: 'static>(
     props: SongRowProps<'_>,
     palette: Palette,
     on_press: impl Fn(&mut S) + 'static,
+    on_like: impl Fn(&mut S) + 'static,
 ) -> El {
     let bg = if props.active {
         palette.active_row_bg()
@@ -895,22 +896,19 @@ pub fn song_row<S: 'static>(
         palette.text
     };
     let compact_row = props.width < 460.0;
+    let gap = if compact_row { 9.0 } else { 12.0 };
     let mut r = row()
-        .key(props.key)
         .role("button")
         .label(format!("{} - {}", props.title, props.artist))
         .focusable(true)
-        .w(props.width)
-        .h(if compact_row { 56.0 } else { 52.0 })
-        .px(if compact_row { 8.0 } else { 12.0 })
-        .gap(if compact_row { 9.0 } else { 12.0 })
-        .radius(8.0)
-        .continuous_corners()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .pl(if compact_row { 8.0 } else { 12.0 })
+        .gap(gap)
         .items_center()
         .press_scale(0.992)
-        .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-        .fill(bg)
-        .hover_fill(if props.active { bg } else { palette.hover_bg() });
+        .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP);
 
     // 序号 / 律动等化指示
     let idx_w = if compact_row { 20.0 } else { 26.0 };
@@ -952,7 +950,7 @@ pub fn song_row<S: 'static>(
                 ),
         );
 
-    if props.show_album && props.width >= 560.0 {
+    if props.width >= 560.0 {
         let album_w = (props.width * 0.24).clamp(110.0, 210.0);
         r = r.child(
             el().w(album_w).clip_rounded(0.0).child(
@@ -972,29 +970,54 @@ pub fn song_row<S: 'static>(
         ));
     }
 
-    if props.liked {
-        r = r.child(
-            el().w(if compact_row { 18.0 } else { 22.0 })
-                .center()
-                .child(icon_el(
-                    &crate::icons::HEART_FILLED,
-                    14.0,
-                    palette.accent_fg,
-                )),
-        );
-    } else if !compact_row {
-        r = r.child(el().w(22.0));
-    }
+    let action = match (props.zh, props.liked) {
+        (true, true) => "取消喜欢",
+        (true, false) => "喜欢",
+        (false, true) => "Unlike",
+        (false, false) => "Like",
+    };
+    let heart = icon_btn(
+        format!("{}-like", props.key),
+        if props.liked {
+            &crate::icons::HEART_FILLED
+        } else {
+            &crate::icons::HEART
+        },
+        format!("{action} · {}", props.title),
+        36.0,
+        16.0,
+        if props.liked {
+            palette.accent_fg
+        } else {
+            palette.muted
+        },
+        palette.accent_soft(0.12),
+        on_like,
+    );
+    let play = r
+        .child(el().w(if compact_row { 38.0 } else { 44.0 }).child(
+            row().w_full().justify_end().child(tabular_label(
+                &timestamp(props.duration_ms / 1000),
+                if compact_row { 11.0 } else { 12.0 },
+                500.0,
+                palette.subtle,
+            )),
+        ))
+        .on_press(on_press);
 
-    r.child(el().w(if compact_row { 38.0 } else { 44.0 }).child(
-        row().w_full().justify_end().child(tabular_label(
-            &timestamp(props.duration_ms / 1000),
-            if compact_row { 11.0 } else { 12.0 },
-            500.0,
-            palette.subtle,
-        )),
-    ))
-    .on_press(on_press)
+    row()
+        .key(props.key)
+        .w(props.width)
+        .h(if compact_row { 56.0 } else { 52.0 })
+        .pr(if compact_row { 4.0 } else { 8.0 })
+        .gap(gap)
+        .radius(8.0)
+        .continuous_corners()
+        .items_center()
+        .fill(bg)
+        .hover_fill(if props.active { bg } else { palette.hover_bg() })
+        .child(play)
+        .child(heart)
 }
 
 /// 精致进度条：保留 `key("timeline")` 和 `live_width(progress)`，悬停时浮现柔和滑块指示。

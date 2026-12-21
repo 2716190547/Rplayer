@@ -66,6 +66,8 @@ fn catalog_song_row(
     w: f32,
 ) -> El {
     let online = item.online_track.clone();
+    let like_track = online.clone();
+    let id = item.id.clone();
     let local = online.is_none().then(|| item.clone());
     visible_cover(s, key, item.cover_url.as_deref(), 48.0, |key, image| {
         song_row(
@@ -81,8 +83,8 @@ fn catalog_song_row(
                 active: item.online_track.is_some() == s.active_online_track.is_some()
                     && item.id == s.current_track_id(),
                 liked: s.pages.is_liked(item),
-                show_album: true,
-                width: w - 18.0,
+                zh: s.locale == crate::ui::Locale::ZhCn,
+                width: w,
             },
             palette,
             move |state: &mut State| {
@@ -91,6 +93,15 @@ fn catalog_song_row(
                         s.play_catalog_row(crate::pages::catalog_row_from_online(track.clone()));
                     } else if let Some(row) = &local {
                         s.play_catalog_row(row.clone());
+                    }
+                }
+            },
+            move |state: &mut State| {
+                if let Some(s) = state {
+                    if let Some(track) = &like_track {
+                        s.toggle_online_like(track.clone());
+                    } else {
+                        s.toggle_local_like(&id);
                     }
                 }
             },
@@ -958,7 +969,6 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         } else {
             el()
         })
-        .child(if compact_tbl { el() } else { el().w(22.0) })
         .child(
             el().w(if compact_tbl { 38.0 } else { 44.0 }).child(
                 row()
@@ -966,7 +976,8 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                     .justify_end()
                     .child(icon_el(&icons::CLOCK, 13.0, palette.subtle)),
             ),
-        );
+        )
+        .child(el().w(36.0));
 
     let mut table = col()
         .w_full()
@@ -1014,7 +1025,14 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                     move |state: &State, idx| {
                         let s = state.as_ref().expect("曲库已初始化");
                         let item = s.pages.library_row(idx);
-                        catalog_song_row(s, item, idx, format!("lib-row-{}", item.id), palette, w)
+                        catalog_song_row(
+                            s,
+                            item,
+                            idx,
+                            format!("lib-row-{}", item.id),
+                            palette,
+                            w - 18.0,
+                        )
                     },
                 )
                 .virtual_rows_version((s.pages.demo_loaded, s.pages.sort_order as u8)),
@@ -1290,29 +1308,13 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         );
 
     for (idx, item) in matched.iter().enumerate() {
-        let id = item.id.clone();
-        right = right.child(song_row(
-            SongRowProps {
-                key: format!("fld-row-{id}"),
-                index: idx,
-                title: &item.title,
-                artist: &item.artist,
-                album: &item.album,
-                format: &item.format,
-                duration_ms: item.duration_ms,
-                image: None,
-                active: item.online_track.is_some() == s.active_online_track.is_some()
-                    && item.id == s.current_track_id(),
-                liked: s.pages.is_liked(item),
-                show_album: right_w >= 540.0,
-                width: right_w - 28.0,
-            },
+        right = right.child(catalog_song_row(
+            s,
+            item,
+            idx,
+            format!("fld-row-{}", item.id),
             palette,
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.play_track_id(&id);
-                }
-            },
+            right_w - 28.0,
         ));
     }
 
@@ -2010,7 +2012,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                     idx,
                                     format!("oliked-row-{}-{idx}", item.id),
                                     palette,
-                                    w,
+                                    w - 18.0,
                                 )
                             },
                         ),
@@ -2054,7 +2056,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     idx,
                     format!("liked-row-{}", item.id),
                     palette,
-                    w,
+                    w - 18.0,
                 ));
             }
             card
@@ -2432,7 +2434,7 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             idx,
             format!("daily-row-{}-{idx}", item.id),
             palette,
-            w,
+            w - 18.0,
         ));
     }
 
@@ -2571,7 +2573,7 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 idx,
                 format!("cloud-row-{}-{idx}", item.id),
                 palette,
-                w,
+                w - 18.0,
             ));
         }
         card
@@ -2824,7 +2826,7 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 idx,
                 format!("hist-row-{}-{idx}", item.id),
                 palette,
-                w,
+                w - 18.0,
             ));
         }
         card
@@ -3027,36 +3029,20 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                 count,
                 format!("col-row-{}-{count}", item.id),
                 palette,
-                w,
+                w - 18.0,
             ));
             count += 1;
         }
     } else {
         for tid in &pl.track_ids {
             if let Some(item) = s.pages.library.iter().find(|r| r.id == *tid) {
-                let id = item.id.clone();
-                list = list.child(song_row(
-                    SongRowProps {
-                        key: format!("col-row-{id}-{count}"),
-                        index: count,
-                        title: &item.title,
-                        artist: &item.artist,
-                        album: &item.album,
-                        format: &item.format,
-                        duration_ms: item.duration_ms,
-                        image: None,
-                        active: item.online_track.is_some() == s.active_online_track.is_some()
-                            && item.id == s.current_track_id(),
-                        liked: s.pages.is_liked(item),
-                        show_album: true,
-                        width: w - 18.0,
-                    },
+                list = list.child(catalog_song_row(
+                    s,
+                    item,
+                    count,
+                    format!("col-row-{}-{count}", item.id),
                     palette,
-                    move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.play_track_id(&id);
-                        }
-                    },
+                    w - 18.0,
                 ));
                 count += 1;
             }
@@ -3221,29 +3207,13 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         ));
     } else {
         for (idx, item) in matches.iter().take(25).enumerate() {
-            let id = item.id.clone();
-            list = list.child(song_row(
-                SongRowProps {
-                    key: format!("search-row-{id}"),
-                    index: idx,
-                    title: &item.title,
-                    artist: &item.artist,
-                    album: &item.album,
-                    format: &item.format,
-                    duration_ms: item.duration_ms,
-                    image: None,
-                    active: item.online_track.is_some() == s.active_online_track.is_some()
-                        && item.id == s.current_track_id(),
-                    liked: s.pages.is_liked(item),
-                    show_album: true,
-                    width: w - 18.0,
-                },
+            list = list.child(catalog_song_row(
+                s,
+                item,
+                idx,
+                format!("search-row-{}", item.id),
                 palette,
-                move |state: &mut State| {
-                    if let Some(s) = state {
-                        s.play_track_id(&id);
-                    }
-                },
+                w - 18.0,
             ));
         }
         for (idx, item) in s.pages.online_search_results.iter().take(40).enumerate() {
@@ -3253,7 +3223,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 matches.len() + idx,
                 format!("search-ol-{}-{idx}", item.id),
                 palette,
-                w,
+                w - 18.0,
             ));
         }
     }
@@ -3333,6 +3303,7 @@ fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
             .map(|m| m.artist.as_str())
             .unwrap_or(strings.local_file);
         let id = tid.clone();
+        let like_id = tid.clone();
         card = card.child(song_row(
             SongRowProps {
                 key: format!("queue-row-{idx}"),
@@ -3345,13 +3316,18 @@ fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                 image: None,
                 active: cur == Some(idx),
                 liked: s.pages.liked_ids.contains(tid),
-                show_album: true,
+                zh: strings.zh,
                 width: w - 18.0,
             },
             palette,
             move |state: &mut State| {
                 if let Some(s) = state {
                     s.play_track_id(&id);
+                }
+            },
+            move |state: &mut State| {
+                if let Some(s) = state {
+                    s.toggle_local_like(&like_id);
                 }
             },
         ));

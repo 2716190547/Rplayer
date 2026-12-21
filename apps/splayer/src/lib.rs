@@ -666,35 +666,51 @@ impl Session {
 
     pub fn toggle_current_like(&mut self) {
         if let Some(row) = &self.active_online_track {
-            if !self.pages.is_logged_in() {
-                self.modal = Some(("喜欢歌曲".into(), "请先登录网易云账号".into()));
-                return;
-            }
             let Some(track) = row.online_track.clone() else {
                 self.modal = Some(("喜欢歌曲".into(), "缺少在线曲目信息，请重新加载歌曲".into()));
                 return;
             };
-            let change = LikeChange {
-                track,
-                like: !self.current_track_liked(),
-            };
-            if !self
-                .account
-                .as_ref()
-                .is_some_and(|handle| handle.send(AccountCmd::ToggleLike(change.clone())))
-            {
-                self.modal = Some((
-                    "红心同步失败".into(),
-                    "账号同步服务不可用，请重启应用".into(),
-                ));
-                return;
-            }
-            self.pages.apply_online_like(&change);
-            self.pending_likes.push_back(change);
+            self.toggle_online_like(track);
         } else {
-            let id = self.current_track_id().to_string();
-            self.pages.toggle_like(&id);
+            self.toggle_local_like(&self.current_track_id().to_owned());
         }
+    }
+
+    fn toggle_local_like(&mut self, id: &str) {
+        self.pages.toggle_like(id);
+        if self.active_online_track.is_none() && self.current_track_id() == id {
+            self.notify_current_like();
+        }
+    }
+
+    fn toggle_online_like(&mut self, track: std::sync::Arc<OnlineTrack>) {
+        if !self.pages.is_logged_in() {
+            self.modal = Some(("喜欢歌曲".into(), "请先登录网易云账号".into()));
+            return;
+        }
+        let change = LikeChange {
+            like: !self.pages.online_liked_ids.contains(&track.id),
+            track,
+        };
+        if !self
+            .account
+            .as_ref()
+            .is_some_and(|handle| handle.send(AccountCmd::ToggleLike(change.clone())))
+        {
+            self.modal = Some((
+                "红心同步失败".into(),
+                "账号同步服务不可用，请重启应用".into(),
+            ));
+            return;
+        }
+        self.pages.apply_online_like(&change);
+        if self.active_online_track.is_some() && self.current_track_id() == change.track.id {
+            self.notify_current_like();
+        }
+        self.pending_likes.push_back(change);
+    }
+
+    fn notify_current_like(&mut self) {
         self.hub.dispatch(ControlCommand::ToggleLike);
         self.hub.liked = self.current_track_liked();
     }
@@ -1715,11 +1731,35 @@ mod tests {
         let id = item.id.clone();
         let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(false, 2.0));
         rt.frame(0.0);
+        rt.click(&format!("{key}-like"));
+        let s = rt.state.as_ref().unwrap();
+        assert!(s.pages.liked_ids.contains(&id));
+        assert_eq!(s.current_track_id(), "low");
+        assert_eq!(s.hub.queue.current().unwrap(), "low");
+        assert!(s.pages.history.is_empty());
         rt.click(&key);
         rt.frame(0.016);
         let s = rt.state.as_ref().unwrap();
         assert_eq!(s.current_track_id(), id);
         assert_eq!(s.hub.queue.current(), Some(&id));
+    }
+
+    #[test]
+    fn touching_local_heart_removes_only_the_row_without_playing() {
+        use rune::TouchPhase;
+        let mut s = Session::open("high.wav".into(), Arc::new(|| {}));
+        s.pages.navigate(PageId::Liked);
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("liked-row-low-like").unwrap();
+        rt.touch(1, TouchPhase::Started, x, y, 0.0);
+        rt.touch(1, TouchPhase::Ended, x, y, 0.05);
+        rt.frame(0.06);
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.current_track_id(), "high");
+        assert!(s.modal.is_none());
+        assert!(s.pages.liked_ids.is_empty());
+        assert!(rt.find("liked-row-low").is_none());
     }
 
     #[test]
