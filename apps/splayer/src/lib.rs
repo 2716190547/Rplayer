@@ -3,7 +3,6 @@ mod audio;
 mod brand;
 pub mod color;
 pub mod desktop;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod hotkeys;
 pub mod icons;
 mod lyrics;
@@ -107,7 +106,6 @@ pub struct Session {
     pub eq_preset: EqPreset,
     pub sleep_timer_min: Option<u32>,
     pub lyric_offset_ms: i64,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     hotkeys: hotkeys::Hotkeys,
     pub shortcuts: bool,
     pub show_translation: bool,
@@ -297,7 +295,6 @@ impl Session {
             eq_preset: EqPreset::Flat,
             sleep_timer_min: None,
             lyric_offset_ms: 0,
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             hotkeys: hotkeys::Hotkeys::default(),
             shortcuts: true,
             show_translation: true,
@@ -365,6 +362,7 @@ impl Session {
 
     /// 进入后台托盘轻量模式：关闭主窗口（由 Rune 释放 GPU 与交换链），保留音频与托盘。
     pub fn enter_background_mode(&mut self, tx: &mut Tx) {
+        self.hotkeys.cancel();
         self.background_mode = true;
         self.visible = false;
         self.cancel_qr();
@@ -1114,37 +1112,6 @@ impl Session {
         true
     }
 
-    fn shortcut(&mut self, event: &rune::KeyEvent, repeat: bool) -> bool {
-        use rune::{Key, Mods};
-        if !self.shortcuts
-            || self.modal.is_some()
-            || self.modal_kind.is_some()
-            || self.mobile_drawer_open
-        {
-            return false;
-        }
-        match (&event.key, event.mods) {
-            (Key::Left, Mods::NONE) => self.audio.seek(self.audio.media_ms().saturating_sub(5000)),
-            (Key::Right, Mods::NONE) => self.audio.seek(self.audio.media_ms().saturating_add(5000)),
-            (Key::Up, Mods::NONE) => self.set_volume(self.volume + 0.05),
-            (Key::Down, Mods::NONE) => self.set_volume(self.volume - 0.05),
-            (Key::Left, Mods::SHIFT) if !repeat => self.prev_track(),
-            (Key::Right, Mods::SHIFT) if !repeat => self.next_track(),
-            (Key::Text(key), Mods::NONE) if !repeat => match key.as_str() {
-                " " => self.press(),
-                "m" => self.toggle_mute(),
-                "q" => self.toggle_queue(),
-                "f" => {
-                    self.close_comments();
-                    self.fullscreen = !self.fullscreen;
-                }
-                _ => return false,
-            },
-            _ => return false,
-        }
-        true
-    }
-
     pub fn lyric_index_at(&self, ms: u64) -> Option<usize> {
         lyrics::current(&self.lines, ms, self.lyric_offset_ms)
     }
@@ -1861,6 +1828,9 @@ pub fn on_reopen(state: &mut State, _has_visible_windows: bool, _tx: &mut Tx) ->
 /// 窗口显隐切换时同步轻量模式可见性标志。
 pub fn on_visibility(state: &mut State, visible: bool, _tx: &mut Tx) {
     if let Some(s) = state {
+        if !visible {
+            s.hotkeys.cancel();
+        }
         s.visible = visible;
         s.hub.set_visible(SurfaceId::Main, visible);
         if visible {
@@ -1890,7 +1860,7 @@ pub fn app() -> AppSpec<State> {
             if event.key == rune::Key::Escape {
                 return s.dismiss(tx, cfg!(target_os = "android"));
             }
-            s.shortcut(event, tx.key_repeat())
+            s.shortcut(event, tx)
         }),
         ..AppSpec::new("Rplayer", (1240.0, 820.0), || None, view)
     }
@@ -1934,7 +1904,7 @@ mod tests {
         assert!(!s.muted);
         assert_eq!(s.search_input.text, "m");
         s.shortcuts = false;
-        assert!(!s.shortcut(&up, false));
+        assert!(!s.shortcut(&up, &Tx::default()));
     }
 
     #[test]

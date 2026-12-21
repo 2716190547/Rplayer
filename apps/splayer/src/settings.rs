@@ -47,6 +47,7 @@ impl Session {
         {
             self.hotkeys.enabled = prefs["global_shortcuts"].as_bool().unwrap_or(false);
         }
+        self.hotkeys.load(&prefs["shortcut_bindings"]);
         self.shortcuts = prefs["shortcuts"].as_bool().unwrap_or(true);
         self.show_translation = prefs["show_translation"].as_bool().unwrap_or(true);
         self.bar_lyrics = prefs["bar_lyrics"].as_bool().unwrap_or(true);
@@ -332,29 +333,77 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         ]),
         SettingsTab::Services => services(s, zh, palette, right_w),
         SettingsTab::Hotkeys => {
-            let mut rows = vec![toggle("shortcuts", tr("启用应用内快捷键", "Enable shortcuts"),
-                tr("在窗口内生效，输入文字时自动暂停。", "Suspended while editing text."), s.shortcuts, |s| &mut s.shortcuts)];
+            let mut rows = vec![toggle(
+                "shortcuts",
+                tr("启用应用内快捷键", "Enable in-app shortcuts"),
+                tr(
+                    "在窗口内生效，输入文字时自动暂停。",
+                    "Suspended while editing text.",
+                ),
+                s.shortcuts,
+                |s| &mut s.shortcuts,
+            )];
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             {
                 let title = tr("启用全局快捷键", "Enable global shortcuts");
-                rows.push(setting_row(title, &s.hotkeys.description(zh),
-                    switch_btn("global-shortcuts", s.hotkeys.enabled, title, palette, |state: &mut State| {
-                        if let Some(s) = state { s.hotkeys.change(!s.hotkeys.enabled, true); }
-                    }), palette));
+                rows.push(setting_row(
+                    title,
+                    &s.hotkeys.description(zh),
+                    switch_btn(
+                        "global-shortcuts",
+                        s.hotkeys.enabled,
+                        title,
+                        palette,
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.hotkeys.change(!s.hotkeys.enabled, true);
+                            }
+                        },
+                    )
+                    .disabled(s.hotkeys.pending),
+                    palette,
+                ));
             }
-            for (title, keys) in [
-                (tr("播放或暂停", "Play or pause"), tr("空格", "Space")),
-                (tr("后退或前进 5 秒", "Seek 5 seconds"), "←   /   →"),
-                (tr("上一首或下一首", "Previous or next track"), "Shift + ←   /   →"),
-                (tr("音量调节 5%", "Adjust volume by 5%"), "↓   /   ↑"),
-                (tr("静音或恢复声音", "Mute or unmute"), "M"),
-                (tr("展开或收起播放队列", "Toggle queue"), "Q"),
-                (tr("展开或收起全屏播放器", "Toggle full player"), "F"),
-                (tr("关闭最上层窗口或面板", "Dismiss topmost panel"), "Esc"),
-            ] {
-                rows.push(setting_row(title, "", keycap(keys), palette));
+            rows.push(setting_row(
+                tr("自定义按键", "Customize shortcuts"),
+                tr(
+                    "点击键位后按下新组合。退格清空，Esc 取消。",
+                    "Click a key, then press a shortcut. Backspace clears, Esc cancels.",
+                ),
+                button(
+                    "reset-shortcuts",
+                    tr("全部恢复默认", "Restore defaults"),
+                    |s, _| s.hotkeys.reset(),
+                )
+                .disabled(s.hotkeys.pending),
+                palette,
+            ));
+            let mut cards = col().w(right_w).gap(16.0).child(setting_card(
+                tr("播放控制", "Playback controls"),
+                rows,
+                palette,
+            ));
+            let local = shortcut_card(s, false, zh, palette);
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            {
+                let global = shortcut_card(s, true, zh, palette);
+                if right_w >= 704.0 {
+                    let width = (right_w - 16.0) * 0.5;
+                    cards = cards.child(
+                        row()
+                            .gap(16.0)
+                            .child(col().w(width).child(local))
+                            .child(col().w(width).child(global)),
+                    );
+                } else {
+                    cards = cards.child(local).child(global);
+                }
             }
-            panel(tr("播放控制", "Playback controls"), rows)
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+            {
+                cards = cards.child(local);
+            }
+            cards
         }
         SettingsTab::Lyric => {
             let mut offsets = row().items_center().gap(6.0);
@@ -485,6 +534,104 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
             palette,
         ))
         .child(body)
+}
+
+fn shortcut_card(s: &Session, global: bool, zh: bool, palette: Palette) -> El {
+    let title = match (global, zh) {
+        (true, true) => "全局快捷键",
+        (true, false) => "Global shortcuts",
+        (false, true) => "应用内快捷键",
+        (false, false) => "In-app shortcuts",
+    };
+    let h = &s.hotkeys;
+    let mut rows = Vec::new();
+    for (index, binding) in h
+        .bindings
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.global == global)
+    {
+        let active = h.recording == Some(index);
+        let name = binding.title(zh);
+        let value = if active {
+            if zh { "请按键…" } else { "Press keys…" }.to_string()
+        } else if let Some(key) = &binding.key {
+            let mut caps = key.keycaps();
+            if zh && key.physical_key() == rune::PhysicalKeyCode::Space {
+                *caps.last_mut().unwrap() = "空格".into();
+            }
+            caps.join(if cfg!(target_os = "macos") { " " } else { "+" })
+        } else {
+            if zh { "未设置" } else { "Unset" }.to_string()
+        };
+        let hint = if active {
+            h.warning.as_deref().unwrap_or(if zh {
+                "退格清空，Esc 取消"
+            } else {
+                "Backspace clears, Esc cancels"
+            })
+        } else {
+            ""
+        };
+        let style = if active {
+            palette.primary_pill()
+        } else {
+            palette.secondary_pill()
+        };
+        let control = crate::ui::apply_press_feel(
+            el().key(binding.id.clone())
+                .role("button")
+                .label(format!("{title} {name} {value}"))
+                .focusable(true)
+                .focus_on_press()
+                .disabled(h.pending)
+                .min_w(68.0)
+                .h(30.0)
+                .px(12.0)
+                .radius(8.0)
+                .center()
+                .fill(style.bg)
+                .hover_fill(if active { style.bg } else { palette.active_tint_bg() })
+                .child(label(&value, 13.0, 600.0, style.fg)),
+        )
+        .on_press(move |state: &mut State, tx: &mut Tx| {
+            if let Some(s) = state {
+                s.hotkeys.begin(index);
+                if s.hotkeys.recording.is_some() {
+                    tx.focus(s.hotkeys.bindings[index].id.clone(), true);
+                } else {
+                    tx.blur();
+                }
+            }
+        })
+        .on_focus_change(move |state: &mut State, focused, _| {
+            if !focused
+                && let Some(s) = state
+                && s.hotkeys.recording == Some(index)
+            {
+                s.hotkeys.cancel();
+            }
+        })
+        .on_physical_input(move |state: &mut State, event, tx| {
+            state
+                .as_mut()
+                .is_some_and(|s| s.hotkeys.record(index, event, tx, zh))
+        });
+        rows.push(setting_row(name, hint, control, palette));
+    }
+    if !global {
+        rows.push(setting_row(
+            if zh {
+                "关闭最上层窗口或面板"
+            } else {
+                "Dismiss topmost panel"
+            },
+            "",
+            label("Esc", 13.0, 600.0, palette.muted).px(20.0),
+            palette,
+        ));
+    }
+    setting_card(title, rows, palette)
 }
 
 fn appearance(s: &Session, strings: &Strings, palette: Palette, right_w: f32) -> El {
