@@ -142,7 +142,15 @@ pub struct OnlineLyricPayload {
     pub romalrc: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioError {
+    Network,
+    Credentials,
+    Restricted,
+}
+
 pub struct SongAudio {
+    pub quality: Option<&'static str>,
     pub url: String,
     pub trial: bool,
 }
@@ -154,9 +162,28 @@ impl SongAudio {
             return None;
         }
         // 试听片段同样返回 200 和有效 URL，不能凭时长判断，短曲也可能只有 30 秒。
+        let trial = item["freeTrialInfo"].is_object()
+            || ["freeTimeTrialPrivilege", "freeTrialPrivilege"]
+                .iter()
+                .any(|key| {
+                    item[*key]["remainTime"]
+                        .as_i64()
+                        .is_some_and(|time| time > 0)
+                });
         Some(Self {
             url: normalize_https_url(url),
-            trial: item["freeTrialInfo"].is_object(),
+            trial,
+            quality: match item["level"].as_str() {
+                Some("standard") => Some("标准"),
+                Some("higher") => Some("较高"),
+                Some("exhigh") => Some("HQ"),
+                Some("lossless") => Some("SQ"),
+                Some("hires") => Some("Hi-Res"),
+                Some("jyeffect") => Some("高清环绕声"),
+                Some("sky") => Some("沉浸环绕声"),
+                Some("jymaster") => Some("超清母带"),
+                _ => None,
+            },
         })
     }
 }
@@ -377,11 +404,11 @@ impl NeteaseClient {
         Ok(out)
     }
 
-    /// 拉取歌单详情，并按原始 `trackIds` 顺序补拉缺失歌曲详情（默认最多 600 首以控制首屏耗时）。
+    /// 在打开歌单或同步红心时，按缺失 ID 分页请求，不向播放器发布乱序的中间结果。
     pub async fn playlist_detail(
         &self,
         id: &str,
-        max_missing_fetch: usize,
+        mut progress: impl FnMut(usize, usize),
     ) -> Result<Option<PlaylistDetail>, String> {
         let mut params = Map::new();
         let pid: Value = id
@@ -395,22 +422,14 @@ impl NeteaseClient {
         let Some(mut detail) = parse_playlist_detail(&body.to_string())? else {
             return Ok(None);
         };
-        if !detail.missing_track_ids.is_empty() && max_missing_fetch > 0 {
-            let take_ids: Vec<String> = detail
-                .missing_track_ids
-                .iter()
-                .take(max_missing_fetch)
-                .cloned()
-                .collect();
-            let extra = self.song_details(&take_ids).await.unwrap_or_default();
-            if !extra.is_empty() {
-                detail.tracks.extend(extra);
-                let have: std::collections::HashSet<&str> =
-                    detail.tracks.iter().map(|t| t.id.as_str()).collect();
-                detail
-                    .missing_track_ids
-                    .retain(|id| !have.contains(id.as_str()));
+        let total = detail.track_ids.len();
+        if !detail.missing_track_ids.is_empty() {
+            progress(detail.tracks.len(), total);
+            for ids in detail.missing_track_ids.chunks(200) {
+                detail.tracks.extend(self.song_details(ids).await?);
+                progress(detail.tracks.len().min(total), total);
             }
+            detail.order_tracks();
         }
         Ok(Some(detail))
     }
@@ -597,7 +616,11 @@ impl NeteaseClient {
         )
     }
 
-    pub async fn song_url(&self, song_id: &str, level: &str) -> Result<Option<SongAudio>, String> {
+    pub async fn song_url(
+        &self,
+        song_id: &str,
+        level: &str,
+    ) -> Result<Option<SongAudio>, AudioError> {
         let mut params = Map::new();
         let ids_json = match song_id.parse::<i64>() {
             Ok(num) => format!("[{num}]"),
@@ -608,12 +631,28 @@ impl NeteaseClient {
         params.insert("encodeType".into(), json!("flac"));
         let body = self
             .request_eapi("/api/song/enhance/player/url/v1", params)
-            .await?;
-        ensure_ok_code(
-            body.get("code").and_then(Value::as_i64),
-            body.get("message").and_then(Value::as_str),
-            body.get("msg").and_then(Value::as_str),
-        )?;
+            .await
+            .map_err(|_| AudioError::Network)?;
+        if splayer_core::netease::is_explicit_auth_failure(
+            None,
+            body["code"].as_i64(),
+            body["msg"].as_str(),
+            body["message"].as_str(),
+            None,
+        ) {
+            return Err(AudioError::Credentials);
+        }
+        for code in [
+            body["code"].as_i64(),
+            body.pointer("/data/0/code").and_then(Value::as_i64),
+        ] {
+            match code {
+                Some(301 | 401 | -101) => return Err(AudioError::Credentials),
+                Some(403 | 404 | -110) => return Err(AudioError::Restricted),
+                Some(200) | None => {}
+                _ => return Err(AudioError::Network),
+            }
+        }
         Ok(body.pointer("/data/0").and_then(SongAudio::parse))
     }
 
@@ -878,6 +917,11 @@ mod tests {
         let short = SongAudio::parse(&item).unwrap();
         assert!(!short.trial);
         assert_eq!(short.url, "https://example.test/a");
+        assert_eq!(short.quality, None);
+        item["level"] = json!("exhigh");
+        assert_eq!(SongAudio::parse(&item).unwrap().quality, Some("HQ"));
+        item["freeTimeTrialPrivilege"] = json!({"remainTime":20});
+        assert!(SongAudio::parse(&item).unwrap().trial);
         item["url"] = json!(" ");
         assert!(SongAudio::parse(&item).is_none());
     }

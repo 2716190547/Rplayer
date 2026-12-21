@@ -286,6 +286,7 @@ pub struct PlaylistSummary {
 pub struct PlaylistDetail {
     pub meta: PlaylistSummary,
     pub tracks: Vec<OnlineTrack>,
+    pub track_ids: Vec<String>,
     pub missing_track_ids: Vec<String>,
 }
 
@@ -681,20 +682,42 @@ pub fn parse_playlist_detail(body: &str) -> Result<Option<PlaylistDetail>, Strin
         .into_iter()
         .map(convert_song)
         .collect();
-    let have: std::collections::HashSet<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
-    let missing_track_ids = playlist
+    let mut track_ids: Vec<_> = playlist
         .track_ids
         .unwrap_or_default()
         .into_iter()
         .map(|item| item.id.to_string())
-        .filter(|id| !have.contains(id.as_str()))
         .collect();
-
-    Ok(Some(PlaylistDetail {
+    if track_ids.is_empty() {
+        track_ids = tracks.iter().map(|t| t.id.clone()).collect();
+    }
+    let mut detail = PlaylistDetail {
         meta,
+        track_ids,
         tracks,
-        missing_track_ids,
-    }))
+        missing_track_ids: Vec::new(),
+    };
+    detail.order_tracks();
+    Ok(Some(detail))
+}
+
+impl PlaylistDetail {
+    /// 服务端补查可能乱序、漏项，且同一首歌可在原列表中出现多次。
+    pub fn order_tracks(&mut self) {
+        let by_id: std::collections::HashMap<_, _> = self
+            .tracks
+            .drain(..)
+            .map(|track| (track.id.clone(), track))
+            .collect();
+        self.missing_track_ids.clear();
+        for id in &self.track_ids {
+            if let Some(track) = by_id.get(id) {
+                self.tracks.push(track.clone());
+            } else {
+                self.missing_track_ids.push(id.clone());
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

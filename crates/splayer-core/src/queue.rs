@@ -48,6 +48,18 @@ impl<T> Queue<T> {
         self.current
     }
 
+    pub fn is_shuffled(&self) -> bool {
+        self.order.is_some()
+    }
+
+    pub fn current_slot(&self) -> Option<usize> {
+        self.current.map(|index| self.slot(index))
+    }
+
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
     fn slot(&self, index: usize) -> usize {
         self.order.as_ref().map_or(index, |order| order[index])
     }
@@ -192,7 +204,11 @@ impl<T> Queue<T> {
             .find(|&i| cached(&self.items[self.slot(i)]))
     }
 
-    pub fn navigate(&mut self, command: Navigation, pick: impl FnMut(usize) -> usize) -> Action {
+    pub fn navigate(
+        &mut self,
+        command: Navigation,
+        mut pick: impl FnMut(usize) -> usize,
+    ) -> Action {
         if self.fm {
             return if command == Navigation::Previous {
                 Action::Stay
@@ -208,8 +224,11 @@ impl<T> Queue<T> {
             Navigation::Previous => current.checked_sub(1).unwrap_or(self.len() - 1),
             _ if current + 1 < self.len() => current + 1,
             _ if self.order.is_some() && self.len() > 1 => {
-                self.shuffle(pick);
-                1
+                // 新一轮也要播放所有位置。上一轮末项可落在除首项以外的任意位置。
+                self.shuffle(&mut pick);
+                let shift = 1 + pick(self.len() - 1);
+                self.order.as_mut().unwrap().rotate_left(shift);
+                0
             }
             _ => 0,
         };

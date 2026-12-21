@@ -1291,7 +1291,7 @@ pub fn song_row<S: 'static>(
         );
     }
 
-    if props.width >= 460.0 {
+    if props.width >= 460.0 && !props.format.is_empty() {
         r = r.child(badge(
             props.format,
             Color::srgb(palette.surface_alt),

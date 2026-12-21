@@ -66,7 +66,12 @@ fn check(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
             }
         }
         let visible = tx.window_visible();
-        tx.wake_after(Duration::from_millis(40));
+        // 隐藏时只设超时保护，确认音频后端能自行唤醒并推进队列。
+        tx.wake_after(if test.step == 10 {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(40)
+        });
         if test.step == 0 && !test.repaired && matches!(phase, PlayerState::Failed(_)) {
             println!("bad-file {phase:?}");
             fs::copy(fixture().join("low.wav"), directory().join("low.wav")).unwrap();
@@ -76,11 +81,7 @@ fn check(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         }
         let window = test.window.as_ref().unwrap();
         match test.step {
-            0 if test.repaired && phase == PlayerState::Ready && s.audio.duration_ms == 20000 => {
-                if test.lrc {
-                    s.audio.set_volume(0.001);
-                }
-                s.press()
+            0 if test.repaired && phase == PlayerState::Playing && s.audio.duration_ms == 20000 => {
             }
             1 if media >= 1250 && phase == PlayerState::Playing => s.press(),
             2 if phase == PlayerState::Ready => test.paused = position,
@@ -117,8 +118,21 @@ fn check(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
                 window.open();
             }
             8 if visible && position.abs_diff(media) < 50 => s.audio.seek(19100),
-            9 if phase == PlayerState::Ended && position == 20000 => s.press(),
-            10 if phase == PlayerState::Playing && (300..1500).contains(&media) => {
+            9 if phase == PlayerState::Playing
+                && s.current_track_id() == "high"
+                && media >= 300 =>
+            {
+                assert_eq!(s.hub.queue.current_index(), Some(1));
+                s.audio.seek(19000);
+                window.hide();
+            }
+            10 if !visible && phase == PlayerState::Playing && s.current_track_id() == "low" => {
+                assert!(elapsed < 4500, "后台切歌必须由媒体事件唤醒");
+                assert_eq!(s.hub.queue.current_index(), Some(0));
+                window.open();
+            }
+            11 if visible && phase == PlayerState::Playing && (300..2500).contains(&media) => {
+                assert_eq!(s.pages.history.len(), 2);
                 test.offsets.sort_unstable();
                 println!(
                     "samples={} clock_p95_ms={}",
@@ -148,7 +162,7 @@ fn main() {
     );
     fs::create_dir(directory()).unwrap();
     fs::write(directory().join("low.wav"), b"invalid wave").unwrap();
-    for name in ["low.json", "low.png"] {
+    for name in ["low.json", "low.png", "high.wav", "high.json", "high.png"] {
         fs::copy(fixture().join(name), directory().join(name))
             .expect("先运行 node scripts/generate_p0_samples.mjs");
     }
@@ -160,8 +174,14 @@ fn main() {
         )
         .unwrap();
     }
-    spec.setup =
-        Some(|state, wake| *state = Some(Session::open(directory().join("low.wav"), wake)));
+    spec.setup = Some(|state, wake| {
+        let mut session = Session::open(directory().join("low.wav"), wake);
+        session.muted = std::env::args().any(|arg| arg == "--muted");
+        if std::env::args().any(|arg| arg == "--lrc") {
+            session.volume = 0.001;
+        }
+        *state = Some(session);
+    });
     spec.poll = Some(check);
     let app = rune::App::new(spec);
     CHECK.with_borrow_mut(|test| {

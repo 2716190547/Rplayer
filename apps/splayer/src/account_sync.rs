@@ -88,6 +88,20 @@ pub struct DetailRequest {
     pub serial: u64,
 }
 
+#[derive(Clone)]
+pub struct PlayRequest {
+    pub request: splayer_core::requests::Request,
+    pub track_id: String,
+    pub cloud_id: Option<String>,
+}
+
+pub struct ResolvedAudio {
+    pub url: String,
+    pub source: AudioSource,
+    pub quality: Option<&'static str>,
+    pub lines: Vec<lyrics::Line>,
+}
+
 pub enum AccountCmd {
     LoadDetail(DetailRequest),
     StartQr(u64),
@@ -98,10 +112,6 @@ pub enum AccountCmd {
     SyncAll,
     LoadPlaylistDetail(String),
     ToggleLike(LikeChange),
-    PlayOnlineTrack {
-        track_id: String,
-        cloud_id: Option<String>,
-    },
     SearchOnline(String),
     Logout,
 }
@@ -120,8 +130,9 @@ pub enum AudioSource {
     Trial,
 }
 
-#[derive(Debug)]
 pub enum AccountEvent {
+    PlaylistProgress(String, usize, usize),
+    PlaylistFailed(String),
     Detail(DetailRequest, Result<(Vec<OnlineTrack>, bool), String>),
     Comments(CommentRequest, Result<CommentPage, String>),
     Qr(u64, QrState),
@@ -140,16 +151,10 @@ pub enum AccountEvent {
         query: String,
         tracks: Vec<OnlineTrack>,
     },
-    OnlinePlayReady {
-        track_id: String,
-        url: String,
-        source: AudioSource,
-        lines: Vec<lyrics::Line>,
-    },
-    OnlinePlayFailed {
-        track_id: String,
-        reason: String,
-    },
+    OnlinePlay(
+        splayer_core::requests::Request,
+        Result<ResolvedAudio, &'static str>,
+    ),
     LikeSaved,
     LikedTracksLoaded {
         ids: Vec<String>,
@@ -188,6 +193,7 @@ mod imp {
 
     pub struct AccountHandle {
         tx: UnboundedSender<AccountCmd>,
+        pub(super) playback: tokio::sync::watch::Sender<Option<PlayRequest>>,
         pub(super) comments: tokio::sync::watch::Sender<Option<CommentRequest>>,
         active_qr: Arc<AtomicU64>,
         rx: Receiver<AccountEvent>,
@@ -264,13 +270,12 @@ mod imp {
 
     fn replace_liked_detail(cache: &mut AccountCache, detail: PlaylistDetail, fresh_ids: bool) {
         // 优先使用本轮获取的完整红心列表。单独刷新歌单时也要保留未加载详情的 ID。
-        if !fresh_ids {
-            cache.liked_ids = detail
-                .tracks
-                .iter()
-                .map(|t| t.id.clone())
-                .chain(detail.missing_track_ids)
-                .collect();
+        let ids: HashSet<_> = cache.liked_ids.iter().collect();
+        if !fresh_ids
+            || (ids.len() == detail.track_ids.len()
+                && detail.track_ids.iter().all(|id| ids.contains(id)))
+        {
+            cache.liked_ids = detail.track_ids;
         }
         // 刚取消最后一首时，歌单接口可能仍返回旧曲目。
         if cache.liked_ids.is_empty() {
@@ -284,9 +289,9 @@ mod imp {
     }
 
     fn liked_details_stale(cache: &AccountCache) -> bool {
-        // 旧版本可能已写入新 ID，却保留了旧详情。大歌单允许只缓存部分曲目。
+        // 旧版本可能已写入新 ID，却仍保留过期或截断的详情。
         let mut ids: HashSet<_> = cache.liked_ids.iter().collect();
-        cache.liked_tracks.len() < ids.len().min(600)
+        cache.liked_tracks.len() < ids.len()
             || cache.liked_tracks.iter().any(|t| !ids.remove(&t.id))
     }
 
@@ -302,7 +307,31 @@ mod imp {
         }
     }
 
-    /// 启动时自动执行的轻量增量同步：仅拉取发生变化的红心详情、云盘增量、过期日推与订阅列表。
+    async fn load_playlist(
+        client: &NeteaseClient,
+        id: &str,
+        tx: &Sender<AccountEvent>,
+        wake: &Waker,
+    ) -> Result<PlaylistDetail, String> {
+        send_event(tx, wake, AccountEvent::PlaylistProgress(id.into(), 0, 0));
+        let result = client
+            .playlist_detail(id, |shown, total| {
+                send_event(
+                    tx,
+                    wake,
+                    AccountEvent::PlaylistProgress(id.into(), shown, total),
+                );
+            })
+            .await;
+        match result {
+            Ok(Some(detail)) if detail.missing_track_ids.is_empty() => Ok(detail),
+            _ => {
+                send_event(tx, wake, AccountEvent::PlaylistFailed(id.into()));
+                Err("歌单详情未完整加载，请重试".into())
+            }
+        }
+    }
+
     async fn sync_incremental(
         client: &NeteaseClient,
         data_dir: &Option<PathBuf>,
@@ -396,12 +425,11 @@ mod imp {
             updated_parts.push("红心");
         }
         if liked_changed && let Some(liked_pid) = cache.playlists.first().map(|p| p.id.clone()) {
-            match client.playlist_detail(&liked_pid, 600).await {
-                Ok(Some(detail)) => {
+            match load_playlist(client, &liked_pid, tx, wake).await {
+                Ok(detail) => {
                     replace_liked_detail(cache, detail, fresh_ids);
                     changed = true;
                 }
-                Ok(None) => {}
                 Err(e) => errors.push(format!("喜欢歌单：{e}")),
             }
         }
@@ -653,11 +681,10 @@ mod imp {
 
         // 自动拉取「我喜欢的音乐」歌单详情，保证红心页与首页立即可用。
         if let Some(liked_pid) = cache.playlists.first().map(|p| p.id.clone()) {
-            match client.playlist_detail(&liked_pid, 600).await {
-                Ok(Some(detail)) => {
+            match load_playlist(client, &liked_pid, tx, wake).await {
+                Ok(detail) => {
                     replace_liked_detail(cache, detail, fresh_ids);
                 }
-                Ok(None) => {}
                 Err(e) => errors.push(format!("喜欢歌单：{e}")),
             }
         }
@@ -810,6 +837,7 @@ mod imp {
         pub fn start(wake: Waker) -> Self {
             let (cmd_tx, mut cmd_rx) = unbounded_channel::<AccountCmd>();
             let (evt_tx, evt_rx) = mpsc::channel::<AccountEvent>();
+            let (playback, audio_requests) = tokio::sync::watch::channel(None);
             let (comments, requests) = tokio::sync::watch::channel(None);
 
             let covers = Arc::new(OnceLock::new());
@@ -846,6 +874,7 @@ mod imp {
                     }
 
                     rt.block_on(async move {
+                        tokio::spawn(online::playback(client.clone(), audio_requests, evt_tx.clone(), wake.clone()));
                         tokio::spawn(online::comments(client.clone(), requests, evt_tx.clone(), wake.clone()));
                         let (qr_tx, mut qr_rx) = unbounded_channel::<(u64, String, UserProfile)>();
                         let mut qr_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -981,8 +1010,8 @@ mod imp {
                                     sync_all(&client, &data_dir, &mut cache, &evt_tx, &wake, None).await;
                                 }
                                 AccountCmd::LoadPlaylistDetail(pid) => {
-                                    match client.playlist_detail(&pid, 400).await {
-                                        Ok(Some(detail)) => {
+                                    match load_playlist(&client, &pid, &evt_tx, &wake).await {
+                                        Ok(detail) => {
                                             if cache.playlists.first().is_some_and(|p| p.id == pid) {
                                                 replace_liked_detail(&mut cache, detail, false);
                                                 if let Some(dir) = &data_dir {
@@ -1004,7 +1033,6 @@ mod imp {
                                                 },
                                             );
                                         }
-                                        Ok(None) => {}
                                         Err(e) => {
                                             send_event(
                                                 &evt_tx,
@@ -1040,9 +1068,6 @@ mod imp {
                                     };
                                     send_event(&evt_tx, &wake, event);
                                 }
-                                AccountCmd::PlayOnlineTrack { track_id, cloud_id } => {
-                                    send_event(&evt_tx, &wake, online::play(&client, track_id, cloud_id).await);
-                                }
                                 AccountCmd::LoadDetail(req) => {
                                     let tx = evt_tx.clone();
                                     let wake = wake.clone();
@@ -1072,6 +1097,7 @@ mod imp {
 
             Self {
                 tx: cmd_tx,
+                playback,
                 comments,
                 active_qr,
                 rx: evt_rx,
@@ -1157,6 +1183,7 @@ mod imp {
             session.account = Some(AccountHandle {
                 tx,
                 rx: mpsc::channel().1,
+                playback: tokio::sync::watch::channel(None).0,
                 comments: tokio::sync::watch::channel(None).0,
                 active_qr: Default::default(),
                 covers: Default::default(),
@@ -1166,6 +1193,207 @@ mod imp {
                 detail.tracks.into_iter().next().unwrap(),
             ));
             (session, cache, commands)
+        }
+
+        fn playlist_session(
+            count: usize,
+        ) -> (Session, tokio::sync::watch::Receiver<Option<PlayRequest>>) {
+            let (mut s, _, _) = fixture();
+            s.motion_enabled = false;
+            let base = s.active_online_track.take().unwrap().online_track.unwrap();
+            let tracks: Vec<_> = (42..42 + count)
+                .map(|i| OnlineTrack {
+                    id: i.to_string(),
+                    title: format!("歌曲 {i}"),
+                    ..(*base).clone()
+                })
+                .collect();
+            let ids = tracks.iter().map(|t| t.id.clone()).collect();
+            s.load_online_likes(ids, tracks.into_iter().rev().collect());
+            let requests = s.account.as_ref().unwrap().playback.subscribe();
+            (s, requests)
+        }
+
+        fn trial() -> ResolvedAudio {
+            ResolvedAudio {
+                url: "file:///rplayer-test-preview.wav".into(),
+                source: AudioSource::Trial,
+                quality: None,
+                lines: vec![],
+            }
+        }
+
+        #[test]
+        fn playlist_and_likes_click_build_queue_and_navigate_across_screens() {
+            for liked in [true, false] {
+                let (mut s, requests) = playlist_session(3);
+                if liked {
+                    s.pages.navigate(PageId::Liked);
+                } else {
+                    s.open_playlist("7");
+                }
+                let mut rt = Runtime::new(Some(s), view, (1120.0, 820.0), Env::new(false, 2.0));
+                rt.on_key = crate::app().on_key;
+                rt.frame(0.0);
+                rt.click(if liked {
+                    "oliked-row-43-1"
+                } else {
+                    "col-row-43-1"
+                });
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "43");
+                let s = rt.state.as_mut().unwrap();
+                assert_eq!(s.hub.queue.current_index(), Some(1));
+                assert_eq!(s.hub.queue.len(), 3);
+                assert!(s.pages.history.is_empty());
+                s.pages.liked_tab = LikedTab::Local;
+                s.queue_open = true;
+                rt.invalidate();
+                rt.frame(0.1);
+                assert!(rt.find("drawer-q-2").is_some());
+                rt.click("drawer-q-2");
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "44");
+                let s = rt.state.as_mut().unwrap();
+                s.queue_open = false;
+                s.pages.liked_tab = LikedTab::Online;
+                rt.invalidate();
+                rt.frame(0.1);
+                rt.click(if liked {
+                    "liked-play-all"
+                } else {
+                    "col-play-all"
+                });
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "42");
+                rt.key_with(
+                    rune::KeyEvent {
+                        key: rune::Key::Right,
+                        mods: rune::Mods::SHIFT,
+                    },
+                    rune::PhysicalKeyCode::ArrowRight,
+                    None,
+                );
+                rt.frame(0.016);
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "43");
+                let s = rt.state.as_mut().unwrap();
+                s.pages.navigate(PageId::Queue);
+                s.pages.online_liked_tracks.clear();
+                s.pages.playlists.clear();
+                s.handle_tray_command(TrayCommand::Next);
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "44");
+                rt.invalidate();
+                rt.frame(0.1);
+                rt.click("queue-row-0");
+                assert_eq!(requests.borrow().as_ref().unwrap().track_id, "42");
+            }
+        }
+
+        #[test]
+        fn playlist_scroll_past_150_refresh_and_shuffle_preserve_selection() {
+            let (mut s, requests) = playlist_session(10000);
+            s.open_playlist("7");
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            assert!(rt.find("col-row-192-150").is_none());
+            rt.click("col-shuffle");
+            assert!(rt.state.as_ref().unwrap().hub.queue.is_shuffled());
+            rt.update(|_, tx| tx.scroll_into_view("col-row-192-150"));
+            for _ in 0..16 {
+                rt.frame(0.05);
+            }
+            assert!(rt.find("col-row-42-0").is_none());
+            rt.click("col-row-192-150");
+            let s = rt.state.as_mut().unwrap();
+            assert_eq!(requests.borrow().as_ref().unwrap().track_id, "192");
+            s.toggle_shuffle();
+            assert_eq!(s.hub.queue.current_index(), Some(150));
+            s.load_online_likes(vec![], vec![]);
+            s.next_track();
+            assert_eq!(requests.borrow().as_ref().unwrap().track_id, "193");
+        }
+
+        #[test]
+        fn aba_stale_result_trial_skip_logout_and_failure_limit() {
+            let (mut s, requests) = playlist_session(7);
+            s.pages.navigate(PageId::Liked);
+            s.play_list(crate::playback::ListAction::All);
+            let first = s.playback.request;
+            s.next_track();
+            s.prev_track();
+            let latest = s.playback.request;
+            assert_ne!(first, latest);
+            s.apply_account_event(AccountEvent::OnlinePlay(first, Ok(trial())));
+            s.apply_account_event(AccountEvent::OnlinePlay(first, Err("旧失败")));
+            assert!(s.playback.resolving && s.modal_kind.is_none() && s.modal.is_none());
+            s.apply_account_event(AccountEvent::OnlinePlay(latest, Ok(trial())));
+            assert_eq!(s.modal_kind, Some(crate::ModalKind::Trial));
+            assert!(s.online_source.is_none());
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            rt.click("trial-next");
+            let s = rt.state.as_mut().unwrap();
+            assert_eq!(requests.borrow().as_ref().unwrap().track_id, "43");
+            for n in 0..5 {
+                let result = if n == 0 {
+                    Err("网络失败")
+                } else {
+                    Ok(trial())
+                };
+                s.apply_account_event(AccountEvent::OnlinePlay(s.playback.request, result));
+                assert!(s.modal_kind.is_none());
+                s.playback.now += 1000;
+                assert_eq!(s.update_playback(), n < 4);
+            }
+            assert_eq!(s.current_track_id(), "47");
+            assert!(s.pages.history.is_empty());
+            s.next_track();
+            let pending = s.playback.request;
+            s.send_account_cmd(AccountCmd::Logout);
+            assert!(requests.borrow().is_none());
+            s.apply_account_event(AccountEvent::OnlinePlay(pending, Ok(trial())));
+            assert!(s.modal_kind.is_none() && s.active_online_track.is_none());
+        }
+
+        #[test]
+        fn retry_incomplete_playlist_keeps_origin_and_trial_requires_confirmation() {
+            let (mut s, _, mut commands) = fixture();
+            let audio = s.account.as_ref().unwrap().playback.subscribe();
+            let track = s.active_online_track.take().unwrap().online_track.unwrap();
+            s.load_online_likes(vec!["42".into()], vec![]);
+            s.open_playlist("7");
+            assert!(matches!(
+                commands.try_recv(),
+                Ok(AccountCmd::LoadPlaylistDetail(_))
+            ));
+            s.apply_account_event(AccountEvent::PlaylistFailed("7".into()));
+            let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            rt.click("col-play-all");
+            assert!(audio.borrow().is_none());
+            rt.click("col-refresh");
+            assert!(matches!(
+                commands.try_recv(),
+                Ok(AccountCmd::LoadPlaylistDetail(_))
+            ));
+            let s = rt.state.as_mut().unwrap();
+            s.apply_account_event(AccountEvent::LikedTracksLoaded {
+                ids: vec!["42".into()],
+                tracks: vec![(*track).clone()],
+                failed_change: None,
+            });
+            assert!(s.playlist_loads.is_empty());
+            s.play_list(crate::playback::ListAction::All);
+            s.apply_account_event(AccountEvent::OnlinePlay(s.playback.request, Ok(trial())));
+            assert!(s.online_source.is_none() && s.pages.history.is_empty());
+            s.accept_trial();
+            assert_eq!(s.online_source, Some(AudioSource::Trial));
+            assert!(s.playback.quality.is_none());
+            s.audio.state = rune::PlayerState::Playing;
+            s.update_playback();
+            assert_eq!(s.pages.history.len(), 1);
+            let mut local = s.pages.library[0].clone();
+            local.id = "42".into();
+            assert!(!s.is_current_row(&local));
+            s.pages.record_history(local);
+            assert_eq!(s.pages.history.len(), 2);
         }
 
         #[test]
@@ -1333,10 +1561,17 @@ mod imp {
                     })
             });
             rt.frame(0.1);
+            let audio = rt
+                .state
+                .as_ref()
+                .unwrap()
+                .account
+                .as_ref()
+                .unwrap()
+                .playback
+                .subscribe();
             rt.click("search-ol-42-0");
-            assert!(
-                matches!(commands.try_recv(), Ok(AccountCmd::PlayOnlineTrack {track_id, ..}) if track_id == "42")
-            );
+            assert_eq!(audio.borrow().as_ref().unwrap().track_id, "42");
             rt.click("mobile-bar-open-full");
             rt.click("full-comments-btn");
             assert_eq!(requests.borrow_and_update().as_ref().unwrap().song_id, "42");
@@ -1483,21 +1718,17 @@ mod imp {
 
         #[test]
         fn retry_online_media_keeps_account_and_ignores_stale_failures() {
-            let (mut s, _, mut commands) = fixture();
+            let (mut s, _, _) = fixture();
+            let mut audio = s.account.as_ref().unwrap().playback.subscribe();
             s.audio.state = rune::PlayerState::Failed("播放地址过期".into());
+            let old = s.playback.request;
             s.press();
+            assert_eq!(audio.borrow_and_update().as_ref().unwrap().track_id, "42");
             s.press();
-            let AccountCmd::PlayOnlineTrack { track_id, .. } = commands.try_recv().unwrap() else {
-                panic!("应重新获取在线地址");
-            };
-            assert_eq!(track_id, "42");
-            assert!(commands.try_recv().is_err());
-            s.apply_account_event(AccountEvent::OnlinePlayFailed {
-                track_id: "41".into(),
-                reason: "上一首失败".into(),
-            });
+            assert!(!audio.has_changed().unwrap());
+            s.apply_account_event(AccountEvent::OnlinePlay(old, Err("上一首失败")));
             assert!(s.modal.is_none());
-            assert_eq!(s.pending_online_play_id.as_deref(), Some("42"));
+            assert!(s.playback.resolving);
             assert!(s.pages.is_logged_in());
         }
 
@@ -1569,6 +1800,7 @@ mod imp {
             let detail = PlaylistDetail {
                 meta: cache.playlists[0].clone(),
                 tracks: vec![(*track).clone()],
+                track_ids: vec!["42".into(), "43".into()],
                 missing_track_ids: vec!["43".into()],
             };
             replace_liked_detail(&mut cache, detail, true);
@@ -1599,7 +1831,7 @@ mod imp {
             assert_eq!(s.pages.playlists[0].track_ids, ["42", "43"]);
             assert_eq!(s.pages.playlists[0].tracks.len(), 1);
             assert_eq!(s.pages.playlists[0].tracks[0].id, "42");
-            assert_eq!(s.pages.local_liked_rows().len(), 1);
+            assert_eq!(s.pages.local_liked_indices().len(), 1);
             assert!(!s.pages.is_liked(&s.pages.library[1]));
             assert!(s.current_track_liked());
             s.pages.toggle_like("42");
@@ -1734,7 +1966,7 @@ mod imp {
             rt.click("oliked-row-41-0-like");
             let s = rt.state.as_ref().unwrap();
             assert_eq!(s.current_track_id(), "42");
-            assert!(s.pending_online_play_id.is_none());
+            assert!(!s.playback.resolving);
             assert!(s.tray_snapshot().liked);
             assert_eq!(s.pages.playlists[0].track_ids, ["42"]);
 
@@ -1938,59 +2170,133 @@ mod online {
         }
     }
 
-    async fn resolve_audio(
-        client: &NeteaseClient,
-        id: &str,
-        cloud_id: Option<&str>,
-    ) -> Option<(String, AudioSource)> {
+    use splayer_native::netease_client::{AudioError, SongAudio};
+
+    async fn resolve_audio<'a, F: Future<Output = Result<Option<SongAudio>, AudioError>>>(
+        id: &'a str,
+        cloud_id: Option<&'a str>,
+        fetch: impl Fn(&'a str, &'static str) -> F,
+    ) -> Result<ResolvedAudio, &'static str> {
         let mut trial = None;
-        let candidates = [
+        let mut error = AudioError::Restricted;
+        for (candidate, level) in [
             (Some(id), "exhigh"),
             (cloud_id, "lossless"),
             (Some(id), "standard"),
             (Some(id), "lossless"),
-        ];
-        for (candidate, level) in candidates {
+        ] {
             let Some(candidate) = candidate else { continue };
-            let Ok(Some(audio)) = client.song_url(candidate, level).await else {
-                continue;
+            let audio = match fetch(candidate, level).await {
+                Ok(Some(audio)) => audio,
+                Ok(None) => continue,
+                Err(e) => {
+                    if e == AudioError::Credentials || error == AudioError::Restricted {
+                        error = e;
+                    }
+                    continue;
+                }
             };
-            if !audio.trial {
+            if audio.trial {
+                if candidate == id && trial.is_none() {
+                    trial = Some(ResolvedAudio {
+                        url: audio.url,
+                        source: AudioSource::Trial,
+                        quality: None,
+                        lines: vec![],
+                    });
+                }
+            } else {
                 let source = if candidate == id {
                     AudioSource::Original
                 } else {
                     AudioSource::Cloud
                 };
-                return Some((audio.url, source));
-            }
-            if candidate == id && trial.is_none() {
-                trial = Some((audio.url, AudioSource::Trial));
+                return Ok(ResolvedAudio {
+                    url: audio.url,
+                    source,
+                    quality: audio.quality,
+                    lines: vec![],
+                });
             }
         }
-        trial
+        trial.ok_or(match error {
+            AudioError::Network => "音频请求失败，请检查网络",
+            AudioError::Credentials => "登录凭据已失效，请重新登录",
+            AudioError::Restricted => "暂无可用播放地址，请检查播放权限",
+        })
     }
 
-    pub async fn play(
-        client: &NeteaseClient,
-        track_id: String,
-        cloud_id: Option<String>,
-    ) -> AccountEvent {
+    #[tokio::test]
+    async fn resolve_complete_before_trial_and_distinguish_errors() {
+        let song = |trial| SongAudio {
+            url: "redacted".into(),
+            trial,
+            quality: Some("HQ"),
+        };
+        let result = resolve_audio("42", Some("99"), |id, _| {
+            std::future::ready(Ok(Some(song(id == "42"))))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            (result.source, result.quality),
+            (AudioSource::Cloud, Some("HQ"))
+        );
+        let result = resolve_audio("42", None, |_, _| std::future::ready(Ok(Some(song(true)))))
+            .await
+            .unwrap();
+        assert_eq!((result.source, result.quality), (AudioSource::Trial, None));
+        for (error, reason) in [
+            (None, "权限"),
+            (Some(AudioError::Network), "网络"),
+            (Some(AudioError::Credentials), "登录"),
+        ] {
+            let err = resolve_audio("42", None, |_, _| {
+                std::future::ready(error.map_or(Ok(None), Err))
+            })
+            .await
+            .err()
+            .unwrap();
+            assert!(err.contains(reason));
+        }
+    }
+
+    async fn play(client: &NeteaseClient, req: PlayRequest) -> AccountEvent {
         // 云盘只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
         let (audio, lyrics) = tokio::join!(
-            resolve_audio(client, &track_id, cloud_id.as_deref()),
-            client.song_lyric(&track_id),
+            resolve_audio(&req.track_id, req.cloud_id.as_deref(), |id, level| client
+                .song_url(id, level)),
+            client.song_lyric(&req.track_id),
         );
-        if let Some((url, source)) = audio {
-            return AccountEvent::OnlinePlayReady {
-                track_id,
-                url,
-                source,
-                lines: lyrics.map(parse_online_lyrics).unwrap_or_default(),
+        AccountEvent::OnlinePlay(
+            req.request,
+            audio.map(|mut audio| {
+                audio.lines = lyrics.map(parse_online_lyrics).unwrap_or_default();
+                audio
+            }),
+        )
+    }
+
+    pub async fn playback(
+        client: NeteaseClient,
+        mut requests: tokio::sync::watch::Receiver<Option<PlayRequest>>,
+        events: std::sync::mpsc::Sender<AccountEvent>,
+        wake: rune::Waker,
+    ) {
+        while requests.changed().await.is_ok() {
+            let Some(req) = requests.borrow_and_update().clone() else {
+                continue;
             };
-        }
-        AccountEvent::OnlinePlayFailed {
-            track_id,
-            reason: "未获取到可播放地址（可能为 VIP 曲目、版权受限或凭据已过期）".into(),
+            tokio::select! {
+                changed = requests.changed() => {
+                    if changed.is_err() { break; }
+                    requests.mark_changed();
+                },
+                result = play(&client, req) => {
+                    if events.send(result).is_err() { break; }
+                    wake();
+                }
+            }
         }
     }
 
@@ -2028,6 +2334,7 @@ mod imp {
     pub struct AccountHandle {
         tx: mpsc::UnboundedSender<AccountCmd>,
         rx: std::sync::mpsc::Receiver<AccountEvent>,
+        pub(super) playback: tokio::sync::watch::Sender<Option<PlayRequest>>,
         pub(super) comments: watch::Sender<Option<CommentRequest>>,
         covers: Arc<std::sync::OnceLock<(NeteaseClient, tokio::runtime::Handle)>>,
     }
@@ -2036,6 +2343,7 @@ mod imp {
         pub fn start(wake: rune::Waker) -> Self {
             let (tx, mut cmds) = mpsc::unbounded_channel();
             let (events, rx) = std::sync::mpsc::channel();
+            let (playback, audio_requests) = tokio::sync::watch::channel(None);
             let (comments, requests) = watch::channel(None);
             let covers = Arc::new(std::sync::OnceLock::new());
             let source = covers.clone();
@@ -2051,6 +2359,12 @@ mod imp {
                 };
                 let _ = source.set((client.clone(), rt.handle().clone()));
                 rt.block_on(async move {
+                    tokio::spawn(online::playback(
+                        client.clone(),
+                        audio_requests,
+                        events.clone(),
+                        wake.clone(),
+                    ));
                     tokio::spawn(online::comments(
                         client.clone(),
                         requests,
@@ -2061,9 +2375,6 @@ mod imp {
                         let event = match cmd {
                             AccountCmd::LoadDetail(req) => online::detail(&client, req).await,
                             AccountCmd::SearchOnline(query) => online::search(&client, query).await,
-                            AccountCmd::PlayOnlineTrack { track_id, cloud_id } => {
-                                online::play(&client, track_id, cloud_id).await
-                            }
                             _ => continue,
                         };
                         if events.send(event).is_err() {
@@ -2076,18 +2387,15 @@ mod imp {
             Self {
                 tx,
                 rx,
+                playback,
                 comments,
                 covers,
             }
         }
 
         pub fn send(&self, cmd: AccountCmd) -> bool {
-            matches!(
-                cmd,
-                AccountCmd::LoadDetail(_)
-                    | AccountCmd::SearchOnline(_)
-                    | AccountCmd::PlayOnlineTrack { .. }
-            ) && self.tx.send(cmd).is_ok()
+            matches!(cmd, AccountCmd::LoadDetail(_) | AccountCmd::SearchOnline(_))
+                && self.tx.send(cmd).is_ok()
         }
 
         pub fn drain(&self) -> Vec<AccountEvent> {
@@ -2140,6 +2448,18 @@ mod imp {
 pub use imp::AccountHandle;
 
 impl AccountHandle {
+    pub fn request_play(&self, request: Option<PlayRequest>) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.playback.send(request).is_ok()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = request;
+            false
+        }
+    }
+
     pub fn request_comments(&self, request: Option<CommentRequest>) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {

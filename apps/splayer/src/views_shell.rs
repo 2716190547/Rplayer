@@ -4,7 +4,7 @@ use crate::{
     Session, State,
     color::alpha,
     icons, lyrics,
-    pages::{CoverLayout, LayoutMode, ModalKind, PageId, RepeatMode},
+    pages::{CoverLayout, LayoutMode, ModalKind, PageId},
     ui::{
         LayoutClass, Palette, PillStyle, PlayButtonStyle, Strings, ThemeMode, badge, cover_art,
         icon_btn, icon_button_base, icon_el, label, label_color, like_action, motion, pill_btn,
@@ -1122,7 +1122,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     let show_time = bar_w >= 700.0;
     let show_speed = bar_w >= 860.0;
     let show_vol_slider = bar_w >= 920.0;
-    let side_budget = ((bar_w - 252.0) * 0.48).clamp(132.0, 320.0);
+    let side_budget = ((bar_w - if show_eq { 300.0 } else { 252.0 }) * 0.48).clamp(132.0, 320.0);
     let left_w = side_budget;
     let mut left = row()
         .key("bar-left")
@@ -1223,10 +1223,11 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     }
 
     // 中间：5 键播放控制
-    let mode_icon = match s.repeat_mode {
-        RepeatMode::List => &icons::REPEAT,
-        RepeatMode::One => &icons::REPEAT_1,
-        RepeatMode::Shuffle => &icons::SHUFFLE,
+    let repeat = s.hub.queue.repeat_one;
+    let (mode_icon, mode_label) = if repeat {
+        (&icons::REPEAT_1, strings.tr("单曲循环", "Repeat one"))
+    } else {
+        (&icons::REPEAT, strings.tr("列表循环", "Repeat all"))
     };
     let center = row()
         .key("bar-center")
@@ -1234,7 +1235,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         .items_center()
         .justify_center()
         .child(
-            icon_button_base("bar-mode", s.repeat_mode.label(strings.zh))
+            icon_button_base("bar-mode", mode_label)
                 .size(36.0, 36.0)
                 .radius(18.0)
                 .center()
@@ -1242,10 +1243,10 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 .press_scale(0.90)
                 .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
                 .child(swap_icon(
-                    format!("bar-mode-{:?}", s.repeat_mode),
+                    format!("bar-mode-{repeat}"),
                     mode_icon,
                     16.5,
-                    if s.repeat_mode == RepeatMode::List {
+                    if !repeat {
                         palette.muted
                     } else {
                         palette.accent_fg
@@ -1254,7 +1255,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
                 ))
                 .on_press(|state: &mut State| {
                     if let Some(s) = state {
-                        s.repeat_mode = s.repeat_mode.next();
+                        s.toggle_repeat();
                     }
                 }),
         )
@@ -1308,6 +1309,27 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
             .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.next_track();
+                }
+            }),
+        )
+        .child(
+            icon_btn(
+                "bar-shuffle",
+                &icons::SHUFFLE,
+                strings.tr("随机播放", "Shuffle"),
+                36.0,
+                16.5,
+                if s.hub.queue.is_shuffled() {
+                    palette.accent_fg
+                } else {
+                    palette.muted
+                },
+                palette.hover_bg(),
+            )
+            .help(strings.tr("随机播放", "Shuffle"))
+            .on_press(|state: &mut State| {
+                if let Some(s) = state {
+                    s.toggle_shuffle();
                 }
             }),
         )
@@ -1540,77 +1562,91 @@ pub fn queue_drawer(
             palette.muted,
         )));
     } else {
-        let cur_idx = s.hub.queue.current_index();
-        for idx in 0..s.hub.queue.len() {
-            let Some(tid) = s.hub.queue.get(idx) else {
-                continue;
-            };
-            let active = cur_idx == Some(idx);
-            let meta = s.pages.library.iter().find(|r| r.id == *tid);
-            let title = meta.map(|m| m.title.as_str()).unwrap_or(tid.as_str());
-            let artist = meta
-                .map(|m| m.artist.as_str())
-                .unwrap_or(strings.local_file);
-            let tid_owned = tid.clone();
-            list = list.child(
-                row()
-                    .key(format!("drawer-q-{idx}"))
-                    .role("button")
-                    .label(title.to_owned())
-                    .focusable(true)
-                    .w_full()
-                    .h(56.0)
-                    .px(10.0)
-                    .gap(10.0)
-                    .radius(10.0)
-                    .continuous_corners()
-                    .items_center()
-                    .fill(if active {
-                        palette.active_row_bg()
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover_fill(if active {
-                        palette.active_row_bg()
-                    } else {
-                        palette.hover_bg()
-                    })
-                    .child(if active {
-                        el().absolute(0.0, 14.0)
-                            .size(3.0, 28.0)
-                            .radius(1.5)
-                            .fill(Color::srgb(palette.accent_fg))
-                    } else {
-                        el()
-                    })
-                    .child(cover_art(36.0, 7.0, None, palette.accent_fg, false))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(2.0)
-                            .child(
-                                label(
-                                    title,
-                                    13.0,
-                                    if active { 600.0 } else { 500.0 },
-                                    if active {
-                                        palette.accent_fg
+        list = list.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    s.hub.queue.len(),
+                    56.0,
+                    |_: &State, idx| format!("drawer-q-{idx}").into(),
+                    move |state: &State, idx| {
+                        let s = state.as_ref().unwrap();
+                        let item = s.hub.queue.get(idx).unwrap();
+                        let active = s.hub.queue.current_index() == Some(idx);
+                        let title = &item.title;
+                        let artist = &item.artist;
+                        crate::views_pages::visible_cover(
+                            s,
+                            format!("drawer-q-{idx}"),
+                            item.cover_url.as_deref(),
+                            36.0,
+                            |_, image| {
+                                row()
+                                    .key(format!("drawer-q-{idx}"))
+                                    .role("button")
+                                    .label(title.to_owned())
+                                    .focusable(true)
+                                    .w_full()
+                                    .h(56.0)
+                                    .px(10.0)
+                                    .gap(10.0)
+                                    .radius(10.0)
+                                    .continuous_corners()
+                                    .items_center()
+                                    .fill(if active {
+                                        palette.active_row_bg()
                                     } else {
-                                        palette.text
-                                    },
-                                )
-                                .max_lines(1),
-                            )
-                            .child(label(artist, 11.5, 400.0, palette.muted).max_lines(1)),
-                    )
-                    .on_press(move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.play_track_id(&tid_owned);
-                        }
-                    }),
-            );
-        }
+                                        Color::TRANSPARENT
+                                    })
+                                    .hover_fill(if active {
+                                        palette.active_row_bg()
+                                    } else {
+                                        palette.hover_bg()
+                                    })
+                                    .child(if active {
+                                        el().absolute(0.0, 14.0)
+                                            .size(3.0, 28.0)
+                                            .radius(1.5)
+                                            .fill(Color::srgb(palette.accent_fg))
+                                    } else {
+                                        el()
+                                    })
+                                    .child(cover_art(36.0, 7.0, image, palette.accent_fg, false))
+                                    .child(
+                                        col()
+                                            .grow(1.0)
+                                            .min_w(0.0)
+                                            .gap(2.0)
+                                            .child(
+                                                label(
+                                                    title,
+                                                    13.0,
+                                                    if active { 600.0 } else { 500.0 },
+                                                    if active {
+                                                        palette.accent_fg
+                                                    } else {
+                                                        palette.text
+                                                    },
+                                                )
+                                                .max_lines(1),
+                                            )
+                                            .child(
+                                                label(artist, 11.5, 400.0, palette.muted)
+                                                    .max_lines(1),
+                                            ),
+                                    )
+                                    .on_press(move |state: &mut State| {
+                                        if let Some(s) = state {
+                                            s.select_position(idx);
+                                        }
+                                    })
+                            },
+                        )
+                    },
+                ),
+        );
     }
 
     col()
@@ -2424,21 +2460,18 @@ pub fn full_player(
                     0xf4f4f6,
                     None,
                 ))
-                .child(badge(
-                    &s.active_online_track
-                        .as_ref()
-                        .map(|t| t.format.clone())
-                        .unwrap_or_else(|| {
-                            s.path
-                                .extension()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .to_uppercase()
-                        }),
-                    Color::srgba_u8(255, 255, 255, 28),
-                    0xf4f4f6,
-                    None,
-                ))
+                .child({
+                    let quality = if s.active_online_track.is_some() {
+                        s.playback.quality.map(str::to_owned)
+                    } else {
+                        s.path
+                            .extension()
+                            .map(|ext| ext.to_string_lossy().to_uppercase())
+                    };
+                    quality.map_or_else(el, |q| {
+                        badge(&q, Color::srgba_u8(255, 255, 255, 28), 0xf4f4f6, None)
+                    })
+                })
                 .child(if s.lyric_offset_ms != 0 {
                     badge(
                         &format!("{:+.1}s", s.lyric_offset_ms as f32 / 1000.0),

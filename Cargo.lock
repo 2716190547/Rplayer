@@ -2090,6 +2090,7 @@ name = "splayer"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "fastrand",
  "qrcode",
  "rune",
  "rune-media-av",

@@ -7,6 +7,7 @@ mod hotkeys;
 pub mod icons;
 mod lyrics;
 pub mod pages;
+mod playback;
 mod settings;
 pub mod tray;
 pub mod ui;
@@ -25,8 +26,8 @@ use color::{AccentPreset, CoverPalette};
 use desktop::{ControlCommand, DesktopHub, SurfaceId};
 use pages::{
     CatalogRow, CloseBehavior, CoverLayout, EqPreset, LayoutMode, LikedTab, ModalKind, PageId,
-    PageState, RepeatMode, SubAlbumCard, SubArtistCard, catalog_row_from_online,
-    default_local_catalog, sample_catalog,
+    PageState, SubAlbumCard, SubArtistCard, catalog_row_from_online, default_local_catalog,
+    sample_catalog,
 };
 use rune::{
     AppSpec, CloseResponse, Color, Curve, Cx, Easing, El, Image, ImageCache, Live, PlayerState,
@@ -90,7 +91,6 @@ pub struct Session {
     pub locale: Locale,
     pub accent_preset: AccentPreset,
     pub layout_mode: LayoutMode,
-    pub repeat_mode: RepeatMode,
     pub cover_layout: CoverLayout,
     pub sidebar_collapsed: bool,
     pub mobile_drawer_open: bool,
@@ -143,7 +143,8 @@ pub struct Session {
     pub active_online_track: Option<CatalogRow>,
     pending_likes: VecDeque<LikeChange>,
     online_source: Option<account_sync::AudioSource>,
-    pub pending_online_play_id: Option<String>,
+    playback: playback::Playback,
+    playlist_loads: std::collections::HashMap<String, Result<(usize, usize), ()>>,
     img_cache: ImageCache,
     visible_covers: HashSet<String>,
 }
@@ -254,8 +255,39 @@ impl Session {
     pub fn open(path: PathBuf, wake: Waker) -> Self {
         let img_cache = ImageCache::new(wake.clone());
         let (audio, cover, lines) = Self::local_media(&path, &wake, &img_cache);
-        let pages = PageState::new(default_local_catalog(&path));
-        let mut hub = DesktopHub::new(pages.library.iter().map(|r| r.id.clone()).collect());
+        let mut pages = PageState::new(default_local_catalog(&path));
+        if path.is_file() && !pages.library.iter().any(|r| r.path.as_ref() == Some(&path)) {
+            let name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            pages.library.insert(
+                0,
+                CatalogRow {
+                    id: name.clone(),
+                    title: name,
+                    artist: String::new(),
+                    album: String::new(),
+                    path: Some(path.clone()),
+                    duration_ms: 0,
+                    play_count: 0,
+                    format: path
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_uppercase(),
+                    ..pages.library[0].clone()
+                },
+            );
+        }
+        let mut hub = DesktopHub::new(pages.library.clone());
+        if let Some(index) = pages.library.iter().position(|r| {
+            r.path.as_ref() == Some(&path)
+                || path.file_stem().and_then(|name| name.to_str()) == Some(&r.id)
+        }) {
+            hub.queue.select(index);
+        }
         hub.subscribe(SurfaceId::Main, true);
         hub.subscribe(SurfaceId::Tray, false);
         hub.subscribe(SurfaceId::GlobalHotkey, false);
@@ -285,7 +317,6 @@ impl Session {
             locale: Locale::ZhCn,
             accent_preset: AccentPreset::default(),
             layout_mode: LayoutMode::Default,
-            repeat_mode: RepeatMode::List,
             cover_layout: CoverLayout::Centered,
             sidebar_collapsed: false,
             mobile_drawer_open: false,
@@ -336,7 +367,8 @@ impl Session {
             active_online_track: None,
             pending_likes: VecDeque::new(),
             online_source: None,
-            pending_online_play_id: None,
+            playback: playback::Playback::new(),
+            playlist_loads: Default::default(),
             img_cache,
             visible_covers: HashSet::new(),
         }
@@ -450,7 +482,22 @@ impl Session {
         }
     }
 
-    pub fn send_account_cmd(&self, cmd: AccountCmd) {
+    pub fn send_account_cmd(&mut self, cmd: AccountCmd) {
+        if matches!(cmd, AccountCmd::Logout) {
+            self.stop_online();
+        }
+        if let AccountCmd::LoadPlaylistDetail(id) = &cmd {
+            if matches!(self.playlist_loads.get(id), Some(Ok(_))) {
+                return;
+            }
+            let sent = self
+                .account
+                .as_ref()
+                .is_some_and(|handle| handle.send(AccountCmd::LoadPlaylistDetail(id.clone())));
+            self.playlist_loads
+                .insert(id.clone(), if sent { Ok((0, 0)) } else { Err(()) });
+            return;
+        }
         if let Some(handle) = &self.account {
             handle.send(cmd);
         }
@@ -598,6 +645,11 @@ impl Session {
     }
 
     fn load_online_likes(&mut self, ids: Vec<String>, tracks: Vec<OnlineTrack>) {
+        if let Some(pl) = self.pages.playlists.iter().find(|p| p.is_online)
+            && !matches!(self.playlist_loads.get(&pl.id), Some(Err(())))
+        {
+            self.playlist_loads.remove(&pl.id);
+        }
         self.pages.replace_online_likes(ids, tracks);
         // 账号线程顺序处理命令。同步结果或失败回滚到达时，保留之后的点击。
         for change in &self.pending_likes {
@@ -739,10 +791,17 @@ impl Session {
                 }
                 self.pages.last_synced_at = payload.last_synced_at;
             }
+            AccountEvent::PlaylistProgress(id, shown, total) => {
+                self.playlist_loads.insert(id, Ok((shown, total)));
+            }
+            AccountEvent::PlaylistFailed(id) => {
+                self.playlist_loads.insert(id, Err(()));
+            }
             AccountEvent::PlaylistDetailLoaded {
                 playlist_id,
                 tracks,
             } => {
+                self.playlist_loads.remove(&playlist_id);
                 let rows: Vec<_> = tracks.into_iter().map(catalog_row_from_online).collect();
                 if let Some(pl) = self
                     .pages
@@ -751,7 +810,7 @@ impl Session {
                     .find(|p| p.id == playlist_id)
                 {
                     pl.track_ids = rows.iter().map(|t| t.id.clone()).collect();
-                    pl.track_count = rows.len().max(pl.track_count);
+                    pl.track_count = rows.len();
                     pl.tracks = rows;
                     pl.tracks_loaded = true;
                 }
@@ -764,31 +823,7 @@ impl Session {
                 self.pages.online_search_results =
                     tracks.into_iter().map(catalog_row_from_online).collect();
             }
-            AccountEvent::OnlinePlayReady {
-                track_id,
-                url,
-                source,
-                lines,
-            } => {
-                if self.pending_online_play_id.as_deref() != Some(track_id.as_str()) {
-                    return;
-                }
-                self.pending_online_play_id = None;
-                self.online_source = Some(source);
-                let audio = Audio::open(rune::MediaSource::Url(url), self.wake.clone());
-                self.replace_audio(audio, lines);
-                self.audio.toggle();
-                self.pages.sync_error = None;
-            }
-            AccountEvent::OnlinePlayFailed { track_id, reason } => {
-                if self.pending_online_play_id.as_deref() != Some(track_id.as_str()) {
-                    return;
-                }
-                self.pending_online_play_id = None;
-                self.pages.sync_status = "无法播放在线曲目".to_string();
-                self.pages.sync_error = Some(reason.clone());
-                self.modal = Some(("播放提示".to_string(), reason));
-            }
+            AccountEvent::OnlinePlay(request, result) => self.resolve_play(request, result),
             AccountEvent::LikeSaved => {
                 self.pending_likes.pop_front();
             }
@@ -841,9 +876,8 @@ impl Session {
                 self.pages.sync_status = "已退出登录".to_string();
                 self.pages.sync_error = None;
                 self.pages.last_synced_at = None;
-                self.online_source = None;
-                self.active_online_track = None;
-                self.pending_online_play_id = None;
+                self.stop_online();
+                self.playlist_loads.clear();
             }
         }
     }
@@ -851,6 +885,11 @@ impl Session {
     pub fn current_track_id(&self) -> &str {
         if let Some(t) = &self.active_online_track {
             return t.id.as_str();
+        }
+        if let Some(row) = self.hub.queue.current()
+            && (!self.playback.preloading || row.path.as_ref() == Some(&self.path))
+        {
+            return &row.id;
         }
         self.path
             .file_stem()
@@ -860,7 +899,7 @@ impl Session {
 
     fn playback_badge(&self, strings: &Strings) -> Option<&'static str> {
         use account_sync::AudioSource;
-        if self.pending_online_play_id.is_some() {
+        if self.playback.resolving {
             return Some(strings.tr("加载中", "Loading"));
         }
         match self.online_source {
@@ -887,11 +926,10 @@ impl Session {
         if let Some(t) = &self.active_online_track {
             return t.title.as_str();
         }
-        let id = self.current_track_id();
-        self.pages
-            .library
-            .iter()
-            .find(|r| r.id == id)
+        self.hub
+            .queue
+            .current()
+            .filter(|r| r.id == self.current_track_id())
             .map(|r| r.title.as_str())
             .unwrap_or_else(|| {
                 self.path
@@ -905,11 +943,10 @@ impl Session {
         if let Some(t) = &self.active_online_track {
             return t.artist.as_str();
         }
-        let id = self.current_track_id();
-        self.pages
-            .library
-            .iter()
-            .find(|r| r.id == id)
+        self.hub
+            .queue
+            .current()
+            .filter(|r| r.id == self.current_track_id())
             .map(|r| r.artist.as_str())
             .unwrap_or("Rplayer 本地音频")
     }
@@ -918,18 +955,23 @@ impl Session {
         if let Some(t) = &self.active_online_track {
             return t.album.as_str();
         }
-        let id = self.current_track_id();
-        self.pages
-            .library
-            .iter()
-            .find(|r| r.id == id)
+        self.hub
+            .queue
+            .current()
+            .filter(|r| r.id == self.current_track_id())
             .map(|r| r.album.as_str())
             .unwrap_or("P0 离线基准辑")
     }
 
     fn is_current_row(&self, item: &CatalogRow) -> bool {
-        item.online_track.is_some() == self.active_online_track.is_some()
-            && item.id == self.current_track_id()
+        match &self.active_online_track {
+            Some(track) => item.same_recording(track),
+            None => {
+                item.online_track.is_none()
+                    && item.id == self.current_track_id()
+                    && item.path.as_ref().is_none_or(|path| path == &self.path)
+            }
+        }
     }
 
     pub fn current_track_liked(&self) -> bool {
@@ -1080,134 +1122,6 @@ impl Session {
         self.replace_audio(audio, lines);
     }
 
-    fn request_online_audio(&mut self) {
-        let Some(row) = &self.active_online_track else {
-            return;
-        };
-        let track_id = row.id.clone();
-        let cloud_id = self.pages.cloud_recording(row);
-        self.online_source = None;
-        self.audio.pause();
-        self.pending_online_play_id = Some(track_id.clone());
-        self.lyric_import.cancel();
-        self.original_lyrics = None;
-        self.lines.clear();
-        self.line = None;
-        self.pages.sync_status = "正在获取在线音频地址…".to_string();
-        if !self.account.as_ref().is_some_and(|a| {
-            a.send(AccountCmd::PlayOnlineTrack {
-                track_id: track_id.clone(),
-                cloud_id,
-            })
-        }) {
-            self.apply_account_event(AccountEvent::OnlinePlayFailed {
-                track_id,
-                reason: "在线播放服务不可用".into(),
-            });
-        }
-    }
-
-    /// 播放任意本地或网易云在线曲目。
-    pub fn play_catalog_row(&mut self, item: CatalogRow) {
-        let online = item.source == "netease";
-        let playable = item.path.as_ref().filter(|p| {
-            if cfg!(any(target_arch = "wasm32", target_os = "android")) {
-                matches!(p.to_str(), Some("low.wav" | "high.wav"))
-            } else {
-                p.is_file()
-            }
-        });
-        if !online && playable.is_none() {
-            let reason = if self.pages.demo_loaded && item.path.is_none() {
-                "万首样本仅用于浏览和排序。切回本地曲库即可播放音频。"
-            } else {
-                "找不到本地音频文件。"
-            };
-            self.modal = Some(("无法播放".into(), reason.into()));
-            return;
-        }
-        if self.comments.is_some() {
-            self.close_comments();
-            self.comments = Some(CommentPanel::default());
-        }
-        if self.record_history {
-            self.pages.record_history(item.clone());
-            self.pages.history_total = self.pages.history_total.max(self.pages.history.len());
-        }
-        if online {
-            self.clear_cover_visuals();
-            self.cover_palette = CoverPalette::default();
-            self.active_online_track = Some(item);
-            self.request_online_audio();
-            self.load_comments();
-            return;
-        }
-        self.online_source = None;
-        self.active_online_track = None;
-        self.pending_online_play_id = None;
-        if let Some(target_path) = playable {
-            let queue = &mut self.hub.queue;
-            if let Some(index) = (0..queue.len()).find(|&i| queue.get(i) == Some(&item.id)) {
-                queue.select(index);
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                self.pending_cache = Some(target_path.clone());
-            }
-            self.cover_palette = palette_for_path(target_path);
-            self.clear_cover_visuals();
-            self.path.clone_from(target_path);
-            self.reload_local_media();
-            self.audio.toggle();
-        }
-    }
-
-    /// 切换到指定曲目（如果磁盘上存在对应音频则重新打开并播放）。
-    pub fn play_track_id(&mut self, id: &str) {
-        if let Some(item) = self.pages.library.iter().find(|r| r.id == id).cloned() {
-            self.play_catalog_row(item);
-        }
-    }
-
-    pub fn next_track(&mut self) {
-        let notice = self.hub.dispatch(ControlCommand::Next);
-        if let Some(tid) = notice.track_id {
-            self.play_track_id(&tid);
-        }
-    }
-
-    pub fn prev_track(&mut self) {
-        let notice = self.hub.dispatch(ControlCommand::Prev);
-        if let Some(tid) = notice.track_id {
-            self.play_track_id(&tid);
-        }
-    }
-
-    pub fn press(&mut self) {
-        if self.pending_online_play_id.is_some() {
-            return;
-        }
-        if matches!(self.audio.state, PlayerState::Failed(_))
-            || (self.active_online_track.is_some() && self.online_source.is_none())
-        {
-            // 只重建出错的媒体，保留账号线程、托盘和用户队列。
-            if self.active_online_track.is_some() {
-                self.request_online_audio();
-            } else {
-                self.reload_local_media();
-            }
-        } else {
-            self.audio.toggle();
-            self.hub.dispatch(ControlCommand::TogglePlay);
-            if self.record_history && self.audio.state != PlayerState::Playing {
-                let id = self.current_track_id().to_string();
-                if let Some(item) = self.pages.library.iter().find(|r| r.id == id).cloned() {
-                    self.pages.record_history(item);
-                }
-            }
-        }
-    }
-
     fn dismiss(&mut self, tx: &mut Tx, navigate_back: bool) -> bool {
         if self.song_menu.take().is_some() {
             return true;
@@ -1215,6 +1129,9 @@ impl Session {
         if self.modal.is_some() || self.modal_kind.is_some() {
             if matches!(self.modal_kind, Some(ModalKind::CloseConfirm { .. })) {
                 tx.cancel_quit();
+            }
+            if self.modal_kind == Some(ModalKind::Trial) {
+                self.stop_playback();
             }
             self.cancel_qr();
             self.cookie_input = TextEdit::new("");
@@ -1290,6 +1207,8 @@ impl Session {
 
 pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let Some(s) = state else { return false };
+    let now = (seconds * 1000.0) as u64;
+    s.playback.now = now;
     let file_changed = lyrics::poll_files(s);
     let had_update_events = s.updater.drain(s.include_beta_updates);
     let account_events = s
@@ -1310,7 +1229,6 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     for cmd in tray_cmds {
         s.handle_tray_command(cmd);
     }
-    let now = (seconds * 1000.0) as u64;
     let win_visible = tx.window_visible();
     let restored = !s.visible && win_visible;
     s.visible = win_visible;
@@ -1319,6 +1237,11 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     s.hub.set_visible(SurfaceId::Main, s.visible);
     let changed = s.audio.sync(now, restored);
+    let advanced = s.update_playback();
+    if let Some(deadline) = s.playback.skip_at {
+        tx.wake_after(Duration::from_millis(deadline.saturating_sub(now)));
+    }
+    let changed = changed || advanced;
     #[cfg(target_arch = "wasm32")]
     web::sync_media_session(
         &s.path.file_name().unwrap_or_default().to_string_lossy(),
@@ -1340,12 +1263,12 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     }
     // 后台轻量模式或窗口不可见时，彻底停止高频帧调度、歌词逐字刷新与背景呼吸动画。
     if !s.visible || s.background_mode {
-        return file_changed || had_update_events || had_account_events || had_tray_cmds;
+        return changed || file_changed || had_update_events || had_account_events || had_tray_cmds;
     }
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
     let playing = s.audio.state == PlayerState::Playing;
-    let buffering = s.pending_online_play_id.is_some()
+    let buffering = s.playback.resolving
         || (s.active_online_track.is_some()
             && s.online_source.is_some()
             && s.audio.state == PlayerState::Loading);
@@ -1624,6 +1547,20 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         };
         root = root.child(
             overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
+        );
+    }
+    if let Some(message) = &s.playback.notice {
+        let width = usable_w.min(400.0) - 32.0;
+        root = root.child(
+            el().key("playback-notice")
+                .absolute(left + (usable_w - width) * 0.5, top + 64.0)
+                .w(width)
+                .py(10.0)
+                .px(16.0)
+                .radius(12.0)
+                .fill(Color::srgb(palette.panel))
+                .border(1.0, Color::srgb(palette.border_subtle))
+                .child(ui::label(message, 13.0, 500.0, palette.text).max_lines(2)),
         );
     }
     if let Some((item, point)) = &s.song_menu {
@@ -2350,13 +2287,13 @@ mod tests {
         let s = rt.state.as_ref().unwrap();
         assert!(s.pages.liked_ids.contains(&id));
         assert_eq!(s.current_track_id(), "low");
-        assert_eq!(s.hub.queue.current().unwrap(), "low");
+        assert_eq!(s.hub.queue.current().unwrap().id, "low");
         assert!(s.pages.history.is_empty());
         rt.click(&key);
         rt.frame(0.016);
         let s = rt.state.as_ref().unwrap();
         assert_eq!(s.current_track_id(), id);
-        assert_eq!(s.hub.queue.current(), Some(&id));
+        assert_eq!(s.hub.queue.current().unwrap().id, id);
     }
 
     #[test]

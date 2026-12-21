@@ -1,7 +1,20 @@
 //! P4-04 桌面控制与订阅中心：托盘、快捷键和浮窗复用同一队列，
 //! 重复打开/关闭/隐藏同一窗口不会产生重复订阅或多次切歌。
 
-use splayer_core::queue::{Navigation, Queue};
+use crate::pages::{CatalogRow, LikedTab};
+use splayer_core::queue::{Action, Navigation, Queue};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Library,
+    Likes(LikedTab),
+    Playlist(String),
+    Single,
+}
+
+pub fn pick(upper: usize) -> usize {
+    fastrand::usize(..upper)
+}
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -17,6 +30,7 @@ pub enum ControlCommand {
     TogglePlay,
     Next,
     Prev,
+    Ended,
     ToggleLike,
     ShowMain,
     HideMain,
@@ -25,6 +39,7 @@ pub enum ControlCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackNotice {
     pub sequence: u64,
+    pub action: Action,
     pub track_id: Option<String>,
     pub playing: bool,
     pub command: ControlCommand,
@@ -40,7 +55,8 @@ struct Subscriber {
 /// 统一管理多窗口订阅与控制指令。
 /// 隐藏的窗口暂停高频帧推送，仅保留低频播放状态事件；重新注册同一窗口会原地替换。
 pub struct DesktopHub {
-    pub queue: Queue<String>,
+    pub queue: Queue<CatalogRow>,
+    pub origin: Origin,
     pub playing: bool,
     pub liked: bool,
     pub desktop_lyric_open: bool,
@@ -49,9 +65,10 @@ pub struct DesktopHub {
 }
 
 impl DesktopHub {
-    pub fn new(items: Vec<String>) -> Self {
+    pub fn new(items: Vec<CatalogRow>) -> Self {
         Self {
             queue: Queue::new(items, 0),
+            origin: Origin::Library,
             playing: false,
             liked: false,
             desktop_lyric_open: false,
@@ -111,14 +128,16 @@ impl DesktopHub {
 
     /// 所有桌面入口复用同一队列和序号防重，返回是否产生了状态变化
     pub fn dispatch(&mut self, command: ControlCommand) -> PlaybackNotice {
+        let mut action = Action::Stay;
         match command {
             ControlCommand::TogglePlay => self.playing = !self.playing,
             ControlCommand::Next => {
-                let _ = self.queue.navigate(Navigation::Next, |_| 0);
+                action = self.queue.navigate(Navigation::Next, pick);
             }
             ControlCommand::Prev => {
-                let _ = self.queue.navigate(Navigation::Previous, |_| 0);
+                action = self.queue.navigate(Navigation::Previous, pick);
             }
+            ControlCommand::Ended => action = self.queue.navigate(Navigation::Ended, pick),
             ControlCommand::ToggleLike => self.liked = !self.liked,
             ControlCommand::ShowMain => self.set_visible(SurfaceId::Main, true),
             ControlCommand::HideMain => self.set_visible(SurfaceId::Main, false),
@@ -127,7 +146,8 @@ impl DesktopHub {
         self.sequence += 1;
         let notice = PlaybackNotice {
             sequence: self.sequence,
-            track_id: self.queue.current().cloned(),
+            action,
+            track_id: self.queue.current().map(|t| t.id.clone()),
             playing: self.playing,
             command,
         };
@@ -144,7 +164,10 @@ mod tests {
 
     #[test]
     fn reopen_hide_and_commands_never_duplicate_subscriptions_or_skips() {
-        let items = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let mut items = crate::pages::sample_catalog(3);
+        for (item, id) in items.iter_mut().zip(["a", "b", "c"]) {
+            item.id = id.into();
+        }
         let mut hub = DesktopHub::new(items);
         hub.subscribe(SurfaceId::Main, true);
         hub.subscribe(SurfaceId::Tray, false);

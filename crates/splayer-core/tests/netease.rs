@@ -159,3 +159,34 @@ fn comments_page_by_raw_rows_and_deduplicate_across_pages() {
         assert!(parse_song_comments(body, 0).is_err());
     }
 }
+
+#[test]
+fn restore_playlist_order_after_601_missing_details_and_duplicate_ids() {
+    let mut ids: Vec<_> = (1..=603).map(|id| serde_json::json!({"id":id})).collect();
+    ids.push(serde_json::json!({"id":1}));
+    let raw = serde_json::json!({"code":200,"playlist":{"id":1,"name":"测试","trackIds":ids,
+        "tracks":[{"id":3,"name":"C"},{"id":1,"name":"A"}]}});
+    let mut detail = parse_playlist_detail(&raw.to_string()).unwrap().unwrap();
+    assert_eq!(detail.missing_track_ids.len(), 601);
+    assert_eq!(detail.track_ids.len(), 604);
+    let sample = detail.tracks[0].clone();
+    for page in detail.missing_track_ids.chunks(200) {
+        detail.tracks.extend(
+            page.iter()
+                .rev()
+                .map(|id| splayer_core::netease::OnlineTrack {
+                    id: id.clone(),
+                    ..sample.clone()
+                }),
+        );
+    }
+    detail.order_tracks();
+    assert!(detail.missing_track_ids.is_empty());
+    assert!(
+        detail
+            .tracks
+            .iter()
+            .map(|row| &row.id)
+            .eq(&detail.track_ids)
+    );
+}

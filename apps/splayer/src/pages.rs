@@ -51,35 +51,6 @@ impl LayoutMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RepeatMode {
-    #[default]
-    List,
-    One,
-    Shuffle,
-}
-
-impl RepeatMode {
-    pub fn next(self) -> Self {
-        match self {
-            Self::List => Self::One,
-            Self::One => Self::Shuffle,
-            Self::Shuffle => Self::List,
-        }
-    }
-
-    pub fn label(self, zh: bool) -> &'static str {
-        match (self, zh) {
-            (Self::List, true) => "列表循环",
-            (Self::List, false) => "Repeat all",
-            (Self::One, true) => "单曲循环",
-            (Self::One, false) => "Repeat one",
-            (Self::Shuffle, true) => "随机播放",
-            (Self::Shuffle, false) => "Shuffle",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CoverLayout {
     #[default]
     Centered,
@@ -321,6 +292,7 @@ impl CloseBehavior {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModalKind {
+    Trial,
     Alert { title: String, body: String },
     CloseConfirm { from_quit: bool },
     CreatePlaylist,
@@ -498,6 +470,12 @@ pub struct CatalogRow {
     pub fee: Option<i64>,
 }
 
+impl CatalogRow {
+    pub fn same_recording(&self, other: &Self) -> bool {
+        self.source == other.source && self.id == other.id && self.path == other.path
+    }
+}
+
 const ACCENT_POOL: [u32; 8] = [
     0xd97757, 0x14b8a6, 0x6366f1, 0xf97316, 0xe11d48, 0x8b5cf6, 0x0ea5e9, 0x10b981,
 ];
@@ -535,27 +513,8 @@ pub fn catalog_row_from_online(track: impl Into<Arc<OnlineTrack>>) -> CatalogRow
         .as_ref()
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "单曲".to_string());
-    let format = t
-        .quality
-        .as_ref()
-        .map(|q| {
-            if q.codec.eq_ignore_ascii_case("flac") {
-                if q.bits_per_sample >= 24 {
-                    "HR".to_string()
-                } else {
-                    "SQ".to_string()
-                }
-            } else {
-                q.codec.to_ascii_uppercase()
-            }
-        })
-        .unwrap_or_else(|| {
-            if t.cloud == Some(true) {
-                "CLOUD".to_string()
-            } else {
-                "NET".to_string()
-            }
-        });
+    // 候选音质不代表最终拿到的音频。仅在成功解析后展示实际音质。
+    let format = String::new();
     CatalogRow {
         id: t.id.clone(),
         source: if t.source.is_empty() {
@@ -993,15 +952,30 @@ impl PageState {
         }
     }
 
-    pub fn local_liked_rows(&self) -> Vec<&CatalogRow> {
+    pub fn local_liked_indices(&self) -> Vec<usize> {
         let mut seen = HashSet::new();
         self.library
             .iter()
-            .filter(|row| {
+            .enumerate()
+            .filter(|(_, row)| {
                 row.online_track.is_none()
                     && self.liked_ids.contains(&row.id)
                     && seen.insert(&row.id)
             })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn local_playlist_indices(&self, pl: &PlaylistBrief) -> Vec<usize> {
+        let library: std::collections::HashMap<_, _> = self
+            .library
+            .iter()
+            .enumerate()
+            .map(|(i, row)| (&row.id, i))
+            .collect();
+        pl.track_ids
+            .iter()
+            .filter_map(|id| library.get(id).copied())
             .collect()
     }
 
@@ -1026,15 +1000,18 @@ impl PageState {
     }
 
     pub fn replace_online_likes(&mut self, mut ids: Vec<String>, tracks: Vec<OnlineTrack>) {
-        // ID 决定收藏关系。详情可能滞后或只加载了一部分，按返回顺序保留每首的第一条有效详情。
-        let mut remaining = HashSet::with_capacity(ids.len());
-        ids.retain(|id| remaining.insert(id.clone()));
-        self.online_liked_ids = ids;
-        self.online_liked_tracks = tracks
-            .into_iter()
-            .filter(|track| remaining.remove(&track.id))
+        let mut seen = HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()));
+        let mut by_id = std::collections::HashMap::new();
+        for track in tracks {
+            by_id.entry(track.id.clone()).or_insert(track);
+        }
+        self.online_liked_tracks = ids
+            .iter()
+            .filter_map(|id| by_id.remove(id))
             .map(catalog_row_from_online)
             .collect();
+        self.online_liked_ids = ids;
         self.sync_liked_playlist();
     }
 
@@ -1085,7 +1062,7 @@ impl PageState {
             pl.track_count = self.online_liked_ids.len();
             pl.track_ids.clone_from(&self.online_liked_ids);
             pl.tracks.clone_from(&self.online_liked_tracks);
-            pl.tracks_loaded = !pl.tracks.is_empty() || pl.track_ids.is_empty();
+            pl.tracks_loaded = pl.tracks.len() == pl.track_ids.len();
         }
     }
 
@@ -1096,7 +1073,7 @@ impl PageState {
     }
 
     pub fn record_history(&mut self, row: CatalogRow) {
-        self.history.retain(|r| r.id != row.id);
+        self.history.retain(|r| !r.same_recording(&row));
         self.history.insert(0, row);
         if self.history.len() > 100 {
             self.history.truncate(100);

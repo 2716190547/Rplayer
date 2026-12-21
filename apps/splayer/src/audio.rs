@@ -2,7 +2,7 @@ use rune::{Player, PlayerState, Waker};
 use splayer_core::playback::PlaybackClock;
 
 pub struct Audio {
-    player: Player,
+    player: Option<Player>,
     pub state: PlayerState,
     pub duration_ms: u64,
     clock: PlaybackClock,
@@ -24,7 +24,7 @@ impl Audio {
         player.set_looping(true);
         player.preload();
         Self {
-            player,
+            player: Some(player),
             state: PlayerState::Loading,
             duration_ms: 0,
             clock: PlaybackClock::new(0),
@@ -34,18 +34,28 @@ impl Audio {
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.player.set_volume(volume);
+        if let Some(player) = &self.player {
+            player.set_volume(volume);
+        }
     }
 
-    pub fn pause(&self) {
-        self.player.pause();
+    pub fn stop(&mut self) {
+        if let Some(player) = self.player.take() {
+            player.pause();
+        }
+        self.duration_ms = 0;
+        self.state = PlayerState::Ready;
+        self.pending = None;
+        self.clock = PlaybackClock::new(0);
     }
 
     pub fn toggle(&self) {
-        if self.player.is_playing() {
-            self.player.pause();
-        } else {
-            self.player.play();
+        if let Some(player) = &self.player {
+            if player.is_playing() {
+                player.pause();
+            } else {
+                player.play();
+            }
         }
     }
 
@@ -56,8 +66,9 @@ impl Audio {
         self.sequence += 1;
         self.pending = Some((self.sequence, target_ms));
         self.clock.begin_seek(self.sequence, target_ms);
-        self.player
-            .seek(target_ms.min(self.duration_ms) as f64 / 1000.0);
+        if let Some(player) = &self.player {
+            player.seek(target_ms.min(self.duration_ms) as f64 / 1000.0);
+        }
     }
 
     pub fn position(&self, now: u64) -> u64 {
@@ -65,7 +76,9 @@ impl Audio {
     }
 
     pub fn media_ms(&self) -> u64 {
-        millis(self.player.time())
+        self.player
+            .as_ref()
+            .map_or(0, |player| millis(player.time()))
     }
 
     pub fn seeking(&self) -> bool {
@@ -77,8 +90,11 @@ impl Audio {
     }
 
     pub fn sync(&mut self, now: u64, restored: bool) -> bool {
-        let state = self.player.state();
-        let duration = self.player.duration().map(millis).unwrap_or(0);
+        let Some(player) = &self.player else {
+            return false;
+        };
+        let state = player.state();
+        let duration = player.duration().map(millis).unwrap_or(0);
         let changed = self.state != state || self.duration_ms != duration;
         self.state = state;
         if matches!(self.state, PlayerState::Failed(_)) {
@@ -100,8 +116,8 @@ impl Audio {
         self.clock
             .set_playing(self.state == PlayerState::Playing, now);
         // Rune 的 AVPlayer 后端内部按序号丢弃过期完成事件。只在最新请求落地后取实际位置。
-        if !self.player.is_seeking() {
-            let ms = millis(self.player.time());
+        if !player.is_seeking() {
+            let ms = millis(player.time());
             if let Some((id, _)) = self.pending.take() {
                 self.clock.finish_seek(id, ms, now);
             } else {
@@ -114,6 +130,6 @@ impl Audio {
 
 impl Drop for Audio {
     fn drop(&mut self) {
-        self.player.pause();
+        self.stop();
     }
 }

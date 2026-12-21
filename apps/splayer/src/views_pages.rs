@@ -10,6 +10,7 @@ use crate::{
         PlaylistBrief, SearchTab, SettingsTab, StreamingTab, filter_catalog, format_bytes_gb,
         summarize_albums, summarize_artists, summarize_folders,
     },
+    playback::ListAction,
     ui::{
         LayoutClass, Palette, PillStyle, SongRowProps, Strings, badge, clamp_modal_width,
         cover_art, cover_card, cover_card_img, empty_state, format_duration_ms, grid_card_w,
@@ -57,6 +58,30 @@ pub(crate) fn visible_cover(
     })
 }
 
+fn virtual_songs(
+    count: usize,
+    w: f32,
+    palette: Palette,
+    get: impl Fn(&Session, usize) -> &CatalogRow + Clone + 'static,
+    key: fn(&CatalogRow, usize) -> String,
+) -> El {
+    let get_key = get.clone();
+    col()
+        .w_full()
+        .gap(2.0)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            count,
+            if w - 18.0 < 460.0 { 56.0 } else { 52.0 },
+            move |state: &State, idx| key(get_key(state.as_ref().unwrap(), idx), idx).into(),
+            move |state: &State, idx| {
+                let s = state.as_ref().unwrap();
+                let item = get(s, idx);
+                catalog_song_row(s, item, idx, key(item, idx), palette, w - 18.0)
+            },
+        )
+}
+
 fn catalog_song_row(
     s: &Session,
     item: &CatalogRow,
@@ -75,7 +100,7 @@ fn catalog_song_row(
         None => local.as_deref().unwrap().clone(),
     };
     let menu_row = get_row.clone();
-    let active = s.is_current_row(item);
+    let active = s.row_active(item, index);
     visible_cover(s, key, item.cover_url.as_deref(), 48.0, |key, image| {
         song_row(
             SongRowProps {
@@ -84,7 +109,11 @@ fn catalog_song_row(
                 title: &item.title,
                 artist: &item.artist,
                 album: &item.album,
-                format: &item.format,
+                format: if active {
+                    s.playback.quality.unwrap_or(&item.format)
+                } else {
+                    &item.format
+                },
                 duration_ms: item.duration_ms,
                 image,
                 active,
@@ -96,11 +125,7 @@ fn catalog_song_row(
             palette,
             move |state: &mut State| {
                 if let Some(s) = state {
-                    if active {
-                        s.press();
-                    } else {
-                        s.play_catalog_row(get_row());
-                    }
+                    s.play_row(index, get_row());
                 }
             },
             move |state: &mut State| {
@@ -219,7 +244,11 @@ pub(super) fn song_menu(
                                     track.title,
                                     track.artist,
                                     track.album,
-                                    track.format,
+                                    if track.format.is_empty() {
+                                        "NET"
+                                    } else {
+                                        &track.format
+                                    },
                                     timestamp(track.duration_ms / 1000)
                                 ),
                             ))
@@ -653,7 +682,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         if zh { "随机播放" } else { "Shuffle" }.to_string(),
         |state| {
             if let Some(s) = state {
-                s.next_track();
+                s.shuffle_home();
             }
         },
     );
@@ -1016,7 +1045,7 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                     if let Some(s) = state
                         && !s.pages.library.is_empty()
                     {
-                        s.play_catalog_row(s.pages.library_row(0).clone());
+                        s.play_list(ListAction::All);
                     }
                 },
             ))
@@ -2118,6 +2147,77 @@ fn liked_subtitle(shown: usize, total: usize, zh: bool) -> String {
     }
 }
 
+fn list_buttons(
+    strings: &Strings,
+    palette: Palette,
+    liked: bool,
+    compact: bool,
+    enabled: bool,
+) -> El {
+    let mut buttons = row().gap(8.0);
+    for random in [false, true] {
+        let title = if random {
+            strings.tr("随机播放", "Shuffle")
+        } else {
+            strings.play_all
+        };
+        let key = match (liked, random) {
+            (true, true) => "liked-shuffle",
+            (true, false) => "liked-play-all",
+            (false, true) => "col-shuffle",
+            (false, false) => "col-play-all",
+        };
+        buttons = buttons.child(
+            pill_btn(
+                key,
+                Some(if random {
+                    &icons::SHUFFLE
+                } else {
+                    &icons::PLAY_FILLED
+                }),
+                if compact { "" } else { title },
+                34.0,
+                if compact { 9.0 } else { 14.0 },
+                if random {
+                    palette.secondary_pill()
+                } else {
+                    palette.primary_pill()
+                },
+                move |state: &mut State| {
+                    if enabled && let Some(s) = state {
+                        s.play_list(if random {
+                            ListAction::Shuffle
+                        } else {
+                            ListAction::All
+                        });
+                    }
+                },
+            )
+            .label(title)
+            .help(title)
+            .disabled(!enabled)
+            .opacity(if enabled { 1.0 } else { 0.45 }),
+        );
+    }
+    buttons
+}
+
+fn list_status(s: &Session, id: &str, shown: usize, total: usize, strings: &Strings) -> String {
+    match s.playlist_loads.get(id) {
+        Some(Ok((loaded, count))) => format!(
+            "{} {loaded}/{}",
+            strings.tr("正在加载", "Loading"),
+            (*count).max(total)
+        ),
+        Some(Err(())) => format!(
+            "{} · {}",
+            liked_subtitle(shown, total, strings.zh),
+            strings.tr("加载失败，请重试", "Load failed, retry")
+        ),
+        None => liked_subtitle(shown, total, strings.zh),
+    }
+}
+
 fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
@@ -2151,10 +2251,22 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     );
 
     let subtitle;
+    let ready;
+    let online = s.pages.liked_tab == LikedTab::Online;
+    let liked_id = s
+        .pages
+        .playlists
+        .iter()
+        .find(|p| p.is_online)
+        .map(|pl| pl.id.as_str())
+        .unwrap_or("");
+    let load = s.playlist_loads.get(liked_id);
     let body = if s.pages.liked_tab == LikedTab::Online {
         let logged_in = s.pages.is_logged_in();
         let shown = s.pages.online_liked_tracks.len();
-        subtitle = logged_in.then(|| liked_subtitle(shown, s.pages.online_liked_ids.len(), zh));
+        ready = logged_in && shown > 0 && shown == s.pages.online_liked_ids.len() && load.is_none();
+        subtitle = logged_in
+            .then(|| list_status(s, liked_id, shown, s.pages.online_liked_ids.len(), strings));
         if !logged_in
             && (s.account.is_none() || cfg!(any(target_os = "ios", target_os = "android")))
         {
@@ -2261,35 +2373,19 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 .fill(Color::srgb(palette.surface))
                 .border(1.0, Color::srgb(palette.border_subtle))
                 .child(
-                    col()
-                        .key("online-liked-rows")
-                        .w_full()
-                        .gap(2.0)
-                        .growth(rune::GrowthSpec::default())
-                        .virtual_rows(
-                            shown,
-                            if w - 18.0 < 460.0 { 56.0 } else { 52.0 },
-                            |state: &State, idx| {
-                                let item = &state.as_ref().unwrap().pages.online_liked_tracks[idx];
-                                format!("oliked-row-{}-{idx}", item.id).into()
-                            },
-                            move |state: &State, idx| {
-                                let s = state.as_ref().unwrap();
-                                let item = &s.pages.online_liked_tracks[idx];
-                                catalog_song_row(
-                                    s,
-                                    item,
-                                    idx,
-                                    format!("oliked-row-{}-{idx}", item.id),
-                                    palette,
-                                    w - 18.0,
-                                )
-                            },
-                        ),
+                    virtual_songs(
+                        shown,
+                        w,
+                        palette,
+                        |s, i| &s.pages.online_liked_tracks[i],
+                        |item, i| format!("oliked-row-{}-{i}", item.id),
+                    )
+                    .key("online-liked-rows"),
                 )
         }
     } else {
-        let items = s.pages.local_liked_rows();
+        let items = std::rc::Rc::new(s.pages.local_liked_indices());
+        ready = !items.is_empty();
         subtitle = Some(liked_subtitle(items.len(), items.len(), zh));
         if items.is_empty() {
             empty_state(
@@ -2319,16 +2415,16 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 .continuous_corners()
                 .fill(Color::srgb(palette.surface))
                 .border(1.0, Color::srgb(palette.border_subtle));
-            for (idx, item) in items.iter().enumerate() {
-                card = card.child(catalog_song_row(
-                    s,
-                    item,
-                    idx,
-                    format!("liked-row-{}", item.id),
+            card = card.child(
+                virtual_songs(
+                    items.len(),
+                    w,
                     palette,
-                    w - 18.0,
-                ));
-            }
+                    move |s, i| &s.pages.library[items[i]],
+                    |item, _| format!("liked-row-{}", item.id),
+                )
+                .key("local-liked-rows"),
+            );
             card
         }
     };
@@ -2346,7 +2442,34 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     } else {
         section_header(strings.nav_liked, subtitle.as_deref(), Some(tabs), palette)
     };
-    col().w_full().gap(18.0).child(header).child(
+    let mut actions = row()
+        .gap(8.0)
+        .child(list_buttons(strings, palette, true, w < 330.0, ready));
+    if online
+        && (matches!(load, Some(Err(())))
+            || (load.is_none()
+                && s.pages.online_liked_tracks.len() < s.pages.online_liked_ids.len()))
+    {
+        let id = liked_id.to_owned();
+        actions = actions.child(pill_btn(
+            "liked-retry",
+            Some(&icons::REFRESH),
+            strings.tr("重试", "Retry"),
+            34.0,
+            12.0,
+            palette.secondary_pill(),
+            move |state: &mut State| {
+                if let Some(s) = state {
+                    s.send_account_cmd(if id.is_empty() {
+                        AccountCmd::SyncAll
+                    } else {
+                        AccountCmd::LoadPlaylistDetail(id.clone())
+                    });
+                }
+            },
+        ));
+    }
+    col().w_full().gap(12.0).child(header).child(actions).child(
         body.key(format!("liked-body-{:?}", s.pages.liked_tab))
             .transition(Transition::offset(0.0, 6.0).combined(Transition::opacity()))
             .transition_motion(
@@ -3145,12 +3268,7 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
 
 fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
-    let pl = s
-        .pages
-        .playlists
-        .iter()
-        .find(|p| s.pages.selected_playlist.as_deref() == Some(p.id.as_str()))
-        .or_else(|| s.pages.playlists.first());
+    let pl = s.selected_playlist();
     let Some(pl) = pl else {
         return empty_state(
             &icons::LIST_MUSIC,
@@ -3177,6 +3295,28 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
         "LOCAL PLAYLIST"
     };
 
+    let local = std::rc::Rc::new(if pl.is_online {
+        Vec::new()
+    } else {
+        s.pages.local_playlist_indices(pl)
+    });
+    let count = if pl.is_online {
+        pl.tracks.len()
+    } else {
+        local.len()
+    };
+    let load = s.playlist_loads.get(&pl.id);
+    let ready = count > 0 && (!pl.is_online || (pl.tracks_loaded && load.is_none()));
+    let total = if pl.is_online {
+        pl.track_count
+    } else {
+        pl.track_ids.len()
+    };
+    let status = if load.is_none() && count == total {
+        format!("{count} {}", strings.tr("首", "tracks"))
+    } else {
+        list_status(s, &pl.id, count, total, strings)
+    };
     let narrow_hero = w < 520.0;
     let hero_sz = if narrow_hero { 96.0 } else { 144.0 };
     let hero = row()
@@ -3208,7 +3348,7 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                 )
                 .child(
                     label(
-                        &format!("{badge_text} · {}", pl.description),
+                        &format!("{status} · {badge_text} · {}", pl.description),
                         12.5,
                         400.0,
                         palette.muted,
@@ -3219,40 +3359,19 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                     row()
                         .gap(10.0)
                         .pt(4.0)
-                        .child(pill_btn(
-                            "col-play-all",
-                            Some(&icons::PLAY_FILLED),
-                            strings.play_all,
-                            34.0,
-                            16.0,
-                            palette.primary_pill(),
-                            |state: &mut State| {
-                                if let Some(s) = state {
-                                    let selected = s
-                                        .pages
-                                        .playlists
-                                        .iter()
-                                        .find(|p| {
-                                            s.pages.selected_playlist.as_deref()
-                                                == Some(p.id.as_str())
-                                        })
-                                        .or_else(|| s.pages.playlists.first());
-                                    if let Some(pl) = selected {
-                                        if let Some(first) = pl.tracks.first().cloned() {
-                                            s.play_catalog_row(first);
-                                        } else if let Some(first_id) = pl.track_ids.first().cloned()
-                                        {
-                                            s.play_track_id(&first_id);
-                                        }
-                                    }
-                                }
-                            },
-                        ))
+                        .flex_wrap()
+                        .child(list_buttons(strings, palette, false, w < 540.0, ready))
                         .child(if pl.is_online {
                             pill_btn(
                                 "col-refresh",
                                 Some(&icons::REFRESH),
-                                if zh { "刷新曲目" } else { "Refresh" },
+                                if matches!(load, Some(Err(()))) {
+                                    strings.tr("重试", "Retry")
+                                } else if narrow_hero {
+                                    ""
+                                } else {
+                                    strings.tr("刷新曲目", "Refresh")
+                                },
                                 34.0,
                                 12.0,
                                 palette.secondary_pill(),
@@ -3264,11 +3383,17 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                                     }
                                 },
                             )
+                            .label(strings.tr("刷新曲目", "Refresh"))
+                            .help(strings.tr("刷新曲目", "Refresh"))
                         } else if s.pages.playlists.iter().filter(|p| !p.is_online).count() > 1 {
                             pill_btn(
                                 "col-delete",
                                 Some(&icons::TRASH),
-                                if zh { "删除歌单" } else { "Delete" },
+                                if narrow_hero {
+                                    ""
+                                } else {
+                                    strings.tr("删除歌单", "Delete")
+                                },
                                 34.0,
                                 12.0,
                                 PillStyle {
@@ -3284,6 +3409,8 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                                     }
                                 },
                             )
+                            .label(strings.tr("删除歌单", "Delete"))
+                            .help(strings.tr("删除歌单", "Delete"))
                         } else {
                             el()
                         }),
@@ -3301,38 +3428,31 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
         .continuous_corners()
         .fill(Color::srgb(palette.surface))
         .border(1.0, Color::srgb(palette.border_subtle));
-    let mut count = 0usize;
-    if pl.is_online {
-        for item in pl.tracks.iter().take(150) {
-            list = list.child(catalog_song_row(
-                s,
-                item,
+    if count > 0 {
+        let online = pl.is_online;
+        list = list.child(
+            virtual_songs(
                 count,
-                format!("col-row-{}-{count}", item.id),
+                w,
                 palette,
-                w - 18.0,
-            ));
-            count += 1;
-        }
-    } else {
-        for tid in &pl.track_ids {
-            if let Some(item) = s.pages.library.iter().find(|r| r.id == *tid) {
-                list = list.child(catalog_song_row(
-                    s,
-                    item,
-                    count,
-                    format!("col-row-{}-{count}", item.id),
-                    palette,
-                    w - 18.0,
-                ));
-                count += 1;
-            }
-        }
+                move |s, i| {
+                    if online {
+                        &s.selected_playlist().unwrap().tracks[i]
+                    } else {
+                        &s.pages.library[local[i]]
+                    }
+                },
+                |item, i| format!("col-row-{}-{i}", item.id),
+            )
+            .key(format!("col-rows-{}", pl.id)),
+        );
     }
     if count == 0 {
         list = list.child(empty_state(
             &icons::MUSIC,
-            if pl.is_online && !pl.tracks_loaded {
+            if matches!(load, Some(Err(()))) {
+                strings.tr("歌单加载失败", "Could not load playlist")
+            } else if pl.is_online && !pl.tracks_loaded {
                 if zh {
                     "正在加载歌单曲目…"
                 } else {
@@ -3343,7 +3463,9 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
             } else {
                 "Empty playlist"
             },
-            if pl.is_online {
+            if matches!(load, Some(Err(()))) {
+                strings.tr("点击上方重试", "Use Retry above")
+            } else if pl.is_online && !pl.tracks_loaded {
                 if zh {
                     "正在从网易云拉取歌单详情，请稍候"
                 } else {
@@ -3595,21 +3717,16 @@ fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
         .continuous_corners()
         .fill(Color::srgb(palette.surface))
         .border(1.0, Color::srgb(palette.border_subtle));
-    for idx in 0..s.hub.queue.len() {
-        let Some(tid) = s.hub.queue.get(idx) else {
-            continue;
-        };
-        if let Some(item) = s.pages.library.iter().find(|r| r.id == *tid) {
-            card = card.child(catalog_song_row(
-                s,
-                item,
-                idx,
-                format!("queue-row-{idx}"),
-                palette,
-                w - 18.0,
-            ));
-        }
-    }
+    card = card.child(
+        virtual_songs(
+            s.hub.queue.len(),
+            w,
+            palette,
+            |s, i| s.hub.queue.get(i).unwrap(),
+            |_, i| format!("queue-row-{i}"),
+        )
+        .key("queue-rows"),
+    );
     col()
         .w_full()
         .gap(18.0)
@@ -3813,6 +3930,49 @@ pub fn render_modal(
     }
     let kind = s.modal_kind.as_ref()?;
     let el_modal = match kind {
+        ModalKind::Trial => modal_shell(
+            strings.tr("仅可试听", "Preview only"),
+            clamp_modal_width(viewport_w, 380.0),
+            col()
+                .gap(18.0)
+                .child(label(s.current_title(), 15.0, 500.0, palette.text).max_lines(2))
+                .child(
+                    row()
+                        .gap(12.0)
+                        .child(pill_btn(
+                            "trial-play",
+                            Some(&icons::PLAY_FILLED),
+                            strings.tr("试听", "Preview"),
+                            34.0,
+                            14.0,
+                            palette.primary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.accept_trial();
+                                }
+                            },
+                        ))
+                        .child(pill_btn(
+                            "trial-next",
+                            Some(&icons::SKIP_FORWARD),
+                            strings.tr("下一首", "Next"),
+                            34.0,
+                            14.0,
+                            palette.secondary_pill(),
+                            |state: &mut State| {
+                                if let Some(s) = state {
+                                    s.next_track();
+                                }
+                            },
+                        )),
+                ),
+            palette,
+            |state: &mut State| {
+                if let Some(s) = state {
+                    s.stop_playback();
+                }
+            },
+        ),
         ModalKind::Alert { title, body } => modal_card(
             title,
             body,
