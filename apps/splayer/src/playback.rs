@@ -634,8 +634,10 @@ impl Session {
                 self.navigate(ControlCommand::Ended, true);
             }
             // 初始预载失败留给用户重试，真正发起播放后再执行连续失败策略。
-            PlayerState::Failed(_) if !self.playback.preloading => {
-                self.fail_playback("音频加载失败");
+            PlayerState::Failed(ref err) if !self.playback.preloading => {
+                let detail = redact_urls(err);
+                eprintln!("音频加载失败: {detail}");
+                self.fail_playback(&format!("音频加载失败（{detail}）"));
             }
             _ => return false,
         }
@@ -673,10 +675,32 @@ impl Session {
     }
 }
 
+/// 底层错误可能带签名 URL，只保留 `?` 之前的部分，便于诊断又不泄露凭据。
+fn redact_urls(err: &str) -> String {
+    err.split(' ')
+        .map(|w| {
+            if w.contains("://") {
+                w.split('?').next().unwrap_or(w)
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn redact_urls_drops_query() {
+        assert_eq!(
+            redact_urls("0x80070057 https://m801.music.126.net/a.mp3?vuutv=secret"),
+            "0x80070057 https://m801.music.126.net/a.mp3"
+        );
+    }
 
     fn local() -> Session {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/p0-01/low.wav");

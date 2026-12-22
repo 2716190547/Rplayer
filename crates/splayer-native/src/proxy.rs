@@ -4,7 +4,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-const DEFAULT_REFERER: &str = "https://www.bilibili.com/";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /// 本地音频流代理配置
@@ -105,18 +104,21 @@ impl Drop for ProxyServer {
 }
 
 /// 将需要防盗链/特殊 MIME 的媒体地址包装为本地代理 URL
-/// 采用 hex 编码传输 target_url 与 referer，避免 `&` 或特殊字符被截断
+/// 采用 hex 编码传输 target_url 与 referer，避免 `&` 或特殊字符被截断。
+/// `referer` 为 `None` 时不向上游发送 Referer，防盗链来源需显式传入。
 pub fn format_proxy_url(port: u16, target_url: &str, referer: Option<&str>) -> String {
     if port == 0 {
         return target_url.to_string();
     }
-    let ref_param = referer.unwrap_or(DEFAULT_REFERER);
-    format!(
-        "http://127.0.0.1:{}/stream?hex_url={}&hex_ref={}",
-        port,
-        hex::encode(target_url),
-        hex::encode(ref_param)
-    )
+    let mut url = format!(
+        "http://127.0.0.1:{port}/stream?hex_url={}",
+        hex::encode(target_url)
+    );
+    if let Some(referer) = referer {
+        url.push_str("&hex_ref=");
+        url.push_str(&hex::encode(referer));
+    }
+    url
 }
 
 async fn write_simple_response(socket: &mut TcpStream, status_line: &str, body: &[u8]) {
@@ -131,9 +133,9 @@ async fn write_simple_response(socket: &mut TcpStream, status_line: &str, body: 
     }
 }
 
-fn parse_stream_params(query_str: &str) -> (String, String) {
+fn parse_stream_params(query_str: &str) -> (String, Option<String>) {
     let mut target_url = String::new();
-    let mut referer = DEFAULT_REFERER.to_string();
+    let mut referer = None;
 
     for param in query_str.split('&') {
         let Some((key, val)) = param.split_once('=') else {
@@ -149,12 +151,12 @@ fn parse_stream_params(query_str: &str) -> (String, String) {
             if let Ok(bytes) = hex::decode(val)
                 && let Ok(s) = String::from_utf8(bytes)
             {
-                referer = s;
+                referer = Some(s);
             }
         } else if key == "url" && target_url.is_empty() {
             target_url = urlencoding::decode(val).unwrap_or_default().to_string();
-        } else if key == "ref" && referer == DEFAULT_REFERER {
-            referer = urlencoding::decode(val).unwrap_or_default().to_string();
+        } else if key == "ref" && referer.is_none() {
+            referer = Some(urlencoding::decode(val).unwrap_or_default().to_string());
         }
     }
 
@@ -246,10 +248,10 @@ async fn handle_client(
         }
     }
 
-    let mut req_builder = client
-        .get(&target_url)
-        .header("User-Agent", USER_AGENT)
-        .header("Referer", referer);
+    let mut req_builder = client.get(&target_url).header("User-Agent", USER_AGENT);
+    if let Some(referer) = referer {
+        req_builder = req_builder.header("Referer", referer);
+    }
 
     if let Some(ref r) = range_header {
         req_builder = req_builder.header("Range", r);

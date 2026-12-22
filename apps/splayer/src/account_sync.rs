@@ -2405,6 +2405,40 @@ mod online {
         None
     }
 
+    /// Windows Media Foundation 对 `https://` 音频直接返回 E_INVALIDARG，远程地址改经本地代理转发。
+    /// 仅向网易云 CDN 发送网易云 Referer，其他来源不附带无关 Referer。
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn proxied_audio_url(url: String, source: AudioSource, proxy_port: u16) -> String {
+        if proxy_port == 0 || url.starts_with("http://127.0.0.1:") {
+            return url;
+        }
+        let referer = (source != AudioSource::Fallback || url.contains(".126.net"))
+            .then_some("https://music.163.com/");
+        splayer_native::proxy::format_proxy_url(proxy_port, &url, referer)
+    }
+
+    #[test]
+    fn proxied_audio_url_picks_referer_and_skips_local() {
+        let official = proxied_audio_url(
+            "https://m801.music.126.net/a.mp3".into(),
+            AudioSource::Original,
+            9,
+        );
+        assert!(official.starts_with("http://127.0.0.1:9/stream?hex_url="));
+        assert!(official.contains("&hex_ref="));
+        let other = proxied_audio_url("https://cdn.example/a.mp3".into(), AudioSource::Fallback, 9);
+        assert!(!other.contains("hex_ref="));
+        let local = "http://127.0.0.1:9/stream?hex_url=00".to_string();
+        assert_eq!(
+            proxied_audio_url(local.clone(), AudioSource::Fallback, 9),
+            local
+        );
+        assert_eq!(
+            proxied_audio_url("https://a/b".into(), AudioSource::Trial, 0),
+            "https://a/b"
+        );
+    }
+
     async fn play(client: &NeteaseClient, req: PlayRequest, proxy_port: u16) -> AccountEvent {
         // 云盘与替代音源只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
         let (audio, lyrics) = tokio::join!(
@@ -2416,6 +2450,14 @@ mod online {
             ),
             client.song_lyric(&req.track_id),
         );
+        #[cfg(target_os = "windows")]
+        let audio = audio.and_then(|mut audio| {
+            if proxy_port == 0 {
+                return Err("本地音频代理未启动，无法播放在线音频");
+            }
+            audio.url = proxied_audio_url(audio.url, audio.source, proxy_port);
+            Ok(audio)
+        });
         AccountEvent::OnlinePlay(
             req.request,
             audio.map(|mut audio| {
