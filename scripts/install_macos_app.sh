@@ -61,7 +61,8 @@ fi
 modern=false
 xcode_major=""
 if [[ "${RPLAYER_FLAT_ICON:-0}" != 1 ]] && xcrun --find actool >/dev/null 2>&1; then
-  xcode_major=$(xcodebuild -version | awk -F'[ .]' '/^Xcode / {print $2; exit}')
+  # awk 需读完全部输出，提前 exit 会让 xcodebuild 写入时因 Broken pipe 崩溃。
+  xcode_major=$(xcodebuild -version | awk -F'[ .]' '/^Xcode / && !n++ {print $2}')
 fi
 if [[ -n "$xcode_major" && "$xcode_major" -ge 26 ]]; then
   for layer in {primary,leaf}-{light,dark}; do
