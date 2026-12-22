@@ -1114,7 +1114,7 @@ impl PageState {
         self.sync_liked_playlist();
     }
 
-    pub fn apply_online_like(&mut self, change: &crate::account_sync::LikeChange) {
+    pub fn apply_online_like(&mut self, change: &splayer_core::netease::LikeChange) {
         change.apply(
             &mut self.online_liked_ids,
             &mut self.online_liked_tracks,

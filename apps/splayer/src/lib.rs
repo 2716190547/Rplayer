@@ -1,10 +1,7 @@
 pub mod account_sync;
 mod audio;
-pub mod desktop;
 mod hotkeys;
-pub mod local_state;
 mod lyrics;
-pub mod pages;
 mod playback;
 mod settings;
 pub mod tray;
@@ -14,6 +11,7 @@ mod views_shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+pub use splayer_state::{desktop, local_state, pages};
 pub use splayer_ui::{brand, color, icons, ui};
 
 use account_sync::{

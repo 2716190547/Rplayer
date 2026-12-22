@@ -40,29 +40,7 @@ pub struct AccountHydratePayload {
     pub last_synced_at: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
-pub struct LikeChange {
-    pub track: Arc<OnlineTrack>,
-    pub like: bool,
-}
-
-impl LikeChange {
-    // 服务端的红心 ID 可能比已加载的详情多，分别更新，避免丢失未加载的曲目。
-    pub fn apply<T>(
-        &self,
-        ids: &mut Vec<String>,
-        tracks: &mut Vec<T>,
-        id_of: fn(&T) -> &str,
-        convert: fn(Arc<OnlineTrack>) -> T,
-    ) {
-        ids.retain(|id| id != &self.track.id);
-        tracks.retain(|t| id_of(t) != self.track.id);
-        if self.like {
-            ids.insert(0, self.track.id.clone());
-            tracks.insert(0, convert(self.track.clone()));
-        }
-    }
-}
+pub use splayer_core::netease::LikeChange;
 
 #[derive(Debug)]
 pub enum QrState {

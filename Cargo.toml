@@ -1,5 +1,5 @@
 [workspace]
-members = ["packaging/android", "apps/splayer", "crates/splayer-core", "crates/splayer-native", "crates/splayer-ui", "crates/splayer-zh"]
+members = ["packaging/android", "apps/splayer", "crates/splayer-core", "crates/splayer-native", "crates/splayer-state", "crates/splayer-ui", "crates/splayer-zh"]
 exclude = ["src-tauri"]
 resolver = "3"
 

@@ -2090,7 +2090,6 @@ name = "splayer"
 version = "0.2.1-beta.1"
 dependencies = [
  "chrono",
- "fastrand",
  "qrcode",
  "rune",
  "rune-media-av",
@@ -2100,6 +2099,7 @@ dependencies = [
  "serde_json",
  "splayer-core",
  "splayer-native",
+ "splayer-state",
  "splayer-ui",
  "tokio",
  "urlencoding",
@@ -2135,6 +2135,18 @@ dependencies = [
  "tokio",
  "urlencoding",
  "walkdir",
+]
+
+[[package]]
+name = "splayer-state"
+version = "0.2.1-beta.1"
+dependencies = [
+ "fastrand",
+ "rune",
+ "serde",
+ "serde_json",
+ "splayer-core",
+ "splayer-native",
 ]
 
 [[package]]

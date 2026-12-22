@@ -67,5 +67,5 @@ jobs:
           cache-on-failure: true
       - name: 生成合成测试样本
         run: node scripts/generate_p0_samples.mjs
-      - name: 运行桌面应用与UI组件测试
-        run: cargo test --locked -p splayer -p splayer-ui
+      - name: 运行桌面应用与组件测试
+        run: cargo test --locked -p splayer -p splayer-ui -p splayer-state
