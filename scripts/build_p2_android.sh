@@ -19,15 +19,15 @@ if [[ "${1:-check}" == check ]]; then
     export AR_aarch64_linux_android="${AR_aarch64_linux_android:-ar}"
     export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-} --target=aarch64-linux-android26 -nostdlibinc -DRING_CORE_NOSTDLIBINC=1"
   fi
-  cargo +1.100.0 check --locked -p rplayer-android --target aarch64-linux-android
+  cargo check --locked -p rplayer-android --target aarch64-linux-android
 else
   shift
-  rune_root=$(cargo +1.100.0 metadata --locked --format-version 1 | node -e '
+  rune_root=$(cargo metadata --locked --format-version 1 | node -e '
     const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     const file = data.packages.find((p) => p.name === "rune").manifest_path;
     console.log(require("node:path").resolve(file, "../../.."));
   ')
-  cargo +1.100.0 run --locked --manifest-path "$rune_root/crates/rune-cli/Cargo.toml" \
+  cargo run --locked --manifest-path "$rune_root/crates/rune-cli/Cargo.toml" \
     --target-dir "$PWD/target/rune-cli" -- android build --release --abi "${ANDROID_ABIS:-arm64-v8a}" "$@" \
     --manifest-path "$PWD/packaging/android/Cargo.toml" \
     --android-manifest "$PWD/packaging/android/AndroidManifest.xml" \

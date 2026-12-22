@@ -13,7 +13,7 @@ fi
 APP_NAME="Rplayer"
 BUNDLE_ID="local.rplayer.desktop"
 EXECUTABLE="splayer"
-VERSION=$(awk -F'"' '/^version = / { print $2; exit }' apps/splayer/Cargo.toml)
+VERSION=$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
 DEST_DIR="/Applications"
 DEST_APP="${DEST_DIR}/${APP_NAME}.app"
 STAGE_BUILD="$PWD/target/macos/${APP_NAME}.app"
@@ -28,7 +28,7 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --package-only ) ]]; then
 fi
 
 echo "1/4 构建 Release 二进制 (${EXECUTABLE})..."
-cargo +1.100.0 build --locked --release -p splayer --bin "${EXECUTABLE}"
+cargo build --locked --release -p splayer --bin "${EXECUTABLE}"
 
 echo "2/4 组装 ${APP_NAME}.app..."
 rm -rf "${STAGE_BUILD}"

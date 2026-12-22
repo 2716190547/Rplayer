@@ -8,9 +8,9 @@ case "${1:-sim}" in
   *) echo "用法: bash scripts/build_p2_ios.sh [sim|device]" >&2; exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
-cargo +1.100.0 build --locked --release --bin splayer -p splayer --target "$target"
+cargo build --locked --release --bin splayer -p splayer --target "$target"
 # 复用锁定源码自带的 UIKit 场景和隐私清单模板。
-rune_root=$(cargo +1.100.0 metadata --locked --format-version 1 | node -e '
+rune_root=$(cargo metadata --locked --format-version 1 | node -e '
   const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
   const file = data.packages.find((p) => p.name === "rune").manifest_path;
   console.log(require("node:path").resolve(file, "../../.."));

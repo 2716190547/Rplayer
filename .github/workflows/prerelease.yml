@@ -41,7 +41,7 @@ jobs:
                 ((.status != "renamed") or ((.previous_filename // "") | test("^README([.](zh-CN|en))?[.]md$"))) and
                 (.filename | test("^(README([.](zh-CN|en))?[.]md$|llms[.]txt$|docs/|[.]github/workflows/(prerelease|pages)[.]yml$)")))'
           fi
-          tag=v$(awk -F'"' '/^version = / { print $2; exit }' apps/splayer/Cargo.toml)
+          tag=v$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
           test -s "docs/releases/$tag.md"
           echo "TAG=$tag" >> "$GITHUB_ENV"

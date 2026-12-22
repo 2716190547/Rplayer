@@ -2,7 +2,7 @@
 # 在对应平台构建，输出统一放入 target/packages。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(awk -F'"' '/^version = / { print $2; exit }' apps/splayer/Cargo.toml)
+version=$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
 out="$PWD/target/packages"
 base="$out/Rplayer-v$version"
 mkdir -p "$out"
@@ -48,7 +48,7 @@ case "$1" in
     done
     ;;
   linux|windows)
-    cargo +1.100.0 build --locked --release -p splayer --bin splayer
+    cargo build --locked --release -p splayer --bin splayer
     stage="$PWD/target/package-$1"
     rm -rf "$stage"
     mkdir -p "$stage/Rplayer"/{bin,Resources}

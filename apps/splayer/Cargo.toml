@@ -1,8 +1,8 @@
 [package]
 name = "splayer"
-version = "0.2.1-beta.1"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [features]
 legacy-vue = []
@@ -46,4 +46,5 @@ rune-objc = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee
 rune = { workspace = true, features = ["media", "direct-vulkan", "accessibility"] }
 
 [build-dependencies]
+# 仅开启 win-resources 时为零外部依赖的纯 Rust .res 生成器，保留在通用 build-dependencies 以支持非 Windows 宿主交叉编译。
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false, features = ["win-resources"] }

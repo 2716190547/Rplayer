@@ -16,7 +16,6 @@ if (execFileSync(bindgen, ["--version"], { encoding: "utf8" }).trim() !== "wasm-
 execFileSync(
   "cargo",
   [
-    "+1.100.0",
     "build",
     "-p",
     "splayer",
