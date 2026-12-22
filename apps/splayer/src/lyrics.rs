@@ -1,5 +1,5 @@
 use crate::{Session, State};
-use rune::{FileDialogOptions, FileHandle, Tx};
+use rune::{FileDialogOptions, FileHandle, Spring, Tx};
 pub use splayer_core::lyrics::{Line, current};
 use std::io::Read;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -127,6 +127,22 @@ pub fn load(path: &Path) -> Vec<Line> {
         }
     }
     Vec::new()
+}
+
+pub fn scroll_spring() -> Spring {
+    Spring::from_stiffness_damping(90.0, 15.0, 0.9)
+}
+
+/// 列表已按当前行的弹簧滚动，后续行只补上延迟前后的位移差，保持虚拟行高不变。
+pub fn follow_offset(elapsed_ms: u64, rows_after: usize, step: f32) -> f32 {
+    if rows_after == 0 || elapsed_ms >= 1000 {
+        return 0.0;
+    }
+    let t = elapsed_ms as f32 / 1000.0;
+    let delay = rows_after.min(5) as f32 * 0.035;
+    let spring = scroll_spring();
+    let progress = |time| spring.sample(0.0, 0.0, 1.0, time).0;
+    (progress(t) - progress((t - delay).max(0.0))) * step
 }
 
 // 返回已唱过的字符数，小数部分用于当前字符的颜色过渡，停顿期间保持上一字的进度。

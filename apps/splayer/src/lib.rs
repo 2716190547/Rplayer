@@ -110,6 +110,7 @@ pub struct Session {
     pub queue_open: bool,
     queue_scroll_pending: bool,
     lyric_scroll_pending: bool,
+    lyric_glide_start: Option<u64>,
     pub lyric_manual_scroll: bool,
     lyric_step_h: f32,
     comments: Option<CommentPanel>,
@@ -360,6 +361,7 @@ impl Session {
             queue_open: false,
             queue_scroll_pending: false,
             lyric_scroll_pending: false,
+            lyric_glide_start: None,
             lyric_manual_scroll: false,
             lyric_step_h: 0.0,
             comments: None,
@@ -1522,10 +1524,12 @@ impl Session {
             }
             if !self.lyric_manual_scroll && (line_moved || self.lyric_scroll_pending) {
                 self.lyric_scroll_pending = false;
+                self.lyric_glide_start = (glide && self.audio.state == PlayerState::Playing)
+                    .then_some(self.playback.now);
                 let target = line.unwrap_or(0) as f32 * self.lyric_step_h;
                 let key = format!("lyrics-scroll-{}", self.current_track_id());
                 if glide {
-                    tx.scroll_to_with(key, 0.0, target, rune::Spring::new(0.44, 0.0));
+                    tx.scroll_to_with(key, 0.0, target, lyrics::scroll_spring());
                 } else {
                     tx.scroll_to_y(key, target);
                 }
@@ -1629,6 +1633,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         s.exit_background_mode();
     }
     s.hub.set_visible(SurfaceId::Main, s.visible);
+    let was_playing = s.audio.state == PlayerState::Playing;
     let changed = s.audio.sync(now, restored);
     let advanced = s.update_playback();
     if let Some(deadline) = s.playback.skip_at {
@@ -1667,6 +1672,11 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
     let playing = s.audio.state == PlayerState::Playing;
+    // 音频状态由轮询确认，播放/暂停不一定与按钮事件落在同一帧。
+    if was_playing != playing && s.fullscreen && s.motion_enabled && !restored {
+        s.lyric_glide_start = None;
+        tx.animated();
+    }
     let buffering = s.playback.resolving
         || (s.active_online_track.is_some()
             && s.online_source.is_some()
@@ -1944,9 +1954,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         } else {
             overlay.transition(Transition::none())
         };
-        root = root.child(
-            overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
-        );
+        let player = full_player(s, &strings, palette, w, h, safe, chrome, animate);
+        root = root.child(overlay.child(player.mount_whole()));
     }
     if let Some(message) = &s.playback.notice {
         let width = usable_w.min(400.0) - 32.0;
@@ -2754,6 +2763,71 @@ mod tests {
             "anchor={anchor} during={during} before={before} after={after} step={}",
             rt.state.as_ref().unwrap().lyric_step_h
         );
+    }
+
+    #[test]
+    fn pausing_spreads_lyrics_around_the_same_line_and_resuming_restores_spacing() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.fullscreen = true;
+        s.audio.state = PlayerState::Playing;
+        s.lines = splayer_core::lyrics::parse("[00:00]上句\n[00:05]当前句\n[00:10]下句");
+        s.refresh(6000, &mut Tx::default());
+        let mut rt = Runtime::new(Some(s), view, (1240.0, 820.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        advance_frames(&mut rt, 4);
+        let y = |rt: &Runtime<State>, key| rt.find(key).unwrap().1;
+        let anchor = y(&rt, "lyric-line-1");
+        let before = y(&rt, "lyric-line-2");
+        rt.update(|state, tx| {
+            state.as_mut().unwrap().audio.state = PlayerState::Ready;
+            tx.animated();
+        });
+        advance_frames(&mut rt, 10);
+        let during = y(&rt, "lyric-line-2");
+        advance_frames(&mut rt, 55);
+        assert!(before < during && during < y(&rt, "lyric-line-2"));
+        assert!((y(&rt, "lyric-line-1") - anchor).abs() < 0.5);
+        rt.update(|state, tx| {
+            state.as_mut().unwrap().audio.state = PlayerState::Playing;
+            tx.animated();
+        });
+        advance_frames(&mut rt, 65);
+        assert!((y(&rt, "lyric-line-2") - before).abs() < 0.5);
+    }
+
+    #[test]
+    fn mobile_lyrics_distinguish_seeking_from_returning_to_cover() {
+        use rune::TouchPhase;
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.audio.duration_ms = 20_000;
+        s.fullscreen = true;
+        s.motion_enabled = false;
+        s.lines = splayer_core::lyrics::parse("[00:00]开头\n[00:05]下一句\n[00:10]最后一句");
+        s.refresh(1200, &mut Tx::default());
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.click("full-cover-wrap");
+        rt.click("lyric-line-1");
+        assert_eq!(rt.state.as_ref().unwrap().second, 5);
+        rt.click("lyric-line-1");
+        assert!(rt.find("full-cover-wrap").is_some());
+
+        rt.click("full-cover-wrap");
+        let (x, y) = rt.find("lyric-line-0").unwrap();
+        rt.touch(1, TouchPhase::Started, x, y, 0.1);
+        rt.touch(1, TouchPhase::Moved, x + 90.0, y + 3.0, 0.2);
+        rt.touch(1, TouchPhase::Ended, x + 90.0, y + 3.0, 0.25);
+        rt.frame(0.016);
+        assert!(rt.find("full-cover-wrap").is_some());
+        assert_eq!(rt.state.as_ref().unwrap().second, 5);
+
+        rt.click("full-cover-wrap");
+        let (_, y) = rt.find("lyric-line-0").unwrap();
+        rt.touch(2, TouchPhase::Started, 330.0, y, 0.4);
+        rt.touch(2, TouchPhase::Ended, 330.0, y, 0.45);
+        rt.frame(0.016);
+        assert!(rt.find("full-cover-wrap").is_some());
+        assert_eq!(rt.state.as_ref().unwrap().second, 5);
     }
 
     #[test]

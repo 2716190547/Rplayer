@@ -12,8 +12,8 @@ use crate::{
     },
 };
 use rune::{
-    Align, Color, Curve, Easing, El, LoopSpec, Phase, PlayerState, ScrollSource, ScrollSpec, Shape,
-    TextStyle, col, el, row, text_input,
+    Align, AnimExt, Color, Curve, Easing, El, LoopSpec, Phase, PlayerState, ScrollSource, ScrollSpec,
+    Shape, Spring, TextStyle, Transition, col, el, row, text_input,
 };
 
 pub const SIDEBAR_EXPANDED_W: f32 = 228.0;
@@ -2258,6 +2258,7 @@ pub fn full_player(
     h: f32,
     safe: [f32; 4],
     chrome: rune::ChromeInsets,
+    animate: bool,
 ) -> El {
     let [safe_top, safe_right, safe_bottom, safe_left] = safe;
     let playing = s.audio.state == PlayerState::Playing;
@@ -2277,7 +2278,9 @@ pub fn full_player(
         s.effective_cover_centered()
     };
     let toggle_lyrics = move |state: &mut State| {
-        if let Some(s) = state {
+        if let Some(s) = state
+            && s.preview.is_none()
+        {
             s.set_full_lyrics(cover_centered);
         }
     };
@@ -2321,13 +2324,14 @@ pub fn full_player(
         let bar_w = (usable_w - 40.0).max(220.0);
         let dur_s = s.audio.duration_ms / 1000;
 
-        let showing_lyrics = !cover_centered && !s.queue_open && s.comments.is_none();
+        let can_switch = !s.queue_open && s.comments.is_none();
+        let showing_lyrics = !cover_centered && can_switch;
         let track = col()
             .min_w(0.0)
             .items_center()
             .child(label(title, 13.5, 600.0, 0xfafafa).max_lines(1))
             .child(label(artist, 11.5, 400.0, 0xd4d4dc).max_lines(1));
-        // 单栏歌词页把返回入口放在曲目信息上，歌词行仍可点击跳转。
+        // 顶部小封面保留为固定入口，手动翻到其他歌词时也能返回。
         let track_header = if showing_lyrics {
             let action = strings.tr("显示封面", "Show cover");
             row()
@@ -2421,7 +2425,7 @@ pub fn full_player(
         } else if s.queue_open {
             full_queue_panel(s, strings, palette, usable_w - 24.0, body_h)
         } else if showing_lyrics {
-            full_lyrics_panel(s, strings, usable_w - 32.0, body_h)
+            full_lyrics_panel(s, strings, usable_w - 32.0, body_h, true, animate)
         } else {
             col()
                 .w_full()
@@ -2442,6 +2446,43 @@ pub fn full_player(
                                 .max_lines(1),
                         ),
                 )
+        };
+
+        let mut stage = el().grow(1.0).min_h(0.0).w_full().center();
+        let mob_body = if can_switch {
+            // 只接管横向拖动，纵向滑动交给歌词列表，轻点优先由歌词和校时按钮处理。
+            stage = stage
+                .claims_drag_axis(true)
+                .touch_drag_axis(true)
+                .on_drag(move |state: &mut State, drag, tx| {
+                    let travel = if showing_lyrics { drag.dx } else { -drag.dx };
+                    if drag.phase == Phase::Up
+                        && !drag.cancelled()
+                        && travel >= (drag.w * 0.15).clamp(40.0, 72.0)
+                        && travel > drag.dy.abs() * 1.3
+                    {
+                        tx.animated();
+                        toggle_lyrics(state);
+                    } else {
+                        tx.live_only();
+                    }
+                });
+            let (key, action, shift) = if showing_lyrics {
+                ("mobile-lyrics", strings.tr("显示封面", "Show cover"), 22.0)
+            } else {
+                ("mobile-cover", strings.tr("显示歌词", "Show lyrics"), -22.0)
+            };
+            el().w_full()
+                .h(body_h)
+                .center()
+                .child(mob_body)
+                .key(key)
+                .label(action)
+                .on_press(toggle_lyrics)
+                .transition(Transition::offset(shift, 0.0).combined(Transition::opacity()))
+                .transition_motion(motion::REFLOW, Curve::tween(0.14, Easing::EASE_OUT))
+        } else {
+            mob_body
         };
 
         let mob_controls = col()
@@ -2588,7 +2629,7 @@ pub fn full_player(
                 s, w, h, bg_base, bg_glow, playing, true,
             ))
             .child(mob_top)
-            .child(el().grow(1.0).min_h(0.0).w_full().center().child(mob_body))
+            .child(stage.child(mob_body))
             .child(mob_controls);
     }
 
@@ -2751,7 +2792,7 @@ pub fn full_player(
         } else if s.queue_open {
             full_queue_panel(s, strings, palette, right_w, right_h)
         } else {
-            full_lyrics_panel(s, strings, right_w, right_h)
+            full_lyrics_panel(s, strings, right_w, right_h, false, animate)
         };
         center_stage = center_stage.child(panel);
     }
@@ -3224,7 +3265,14 @@ fn karaoke_text(text: &str, font: f32, progress: f32) -> El {
     label_color(text, font, 700.0, Color::srgba_u8(255, 255, 255, DIM)).spans(spans)
 }
 
-fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) -> El {
+fn full_lyrics_panel(
+    s: &Session,
+    strings: &Strings,
+    width: f32,
+    height: f32,
+    single_column: bool,
+    animate: bool,
+) -> El {
     let mut actions = row().gap(6.0).items_center();
     if s.lyric_manual_scroll && !s.lines.is_empty() {
         let back_label = strings.tr("回到当前行", "Back to current");
@@ -3312,6 +3360,9 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
             .gap(12.0)
             .child(icon_el(&icons::MUSIC, 34.0, 0x8e8e98))
             .child(label(strings.no_lyrics, 20.0, 600.0, 0xd4d4dc))
+            .children(single_column.then(|| {
+                label(strings.tr("轻点返回封面", "Tap to show cover"), 13.0, 400.0, 0xbcbcc6)
+            }))
             .child(actions);
     }
 
@@ -3321,13 +3372,27 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
     let viewport = (height - 38.0).max(1.0);
     let translated = s.show_translation && s.lines.iter().any(|l| !l.translated_lyric.is_empty());
     let step = font * 2.85 + if translated { 24.0 } else { 0.0 };
-    let pad_top = ((viewport - step) * 0.36).max(0.0);
+    let pad_top = (viewport * 0.35 - step * 0.5).max(0.0);
     let pad_bottom = (viewport - pad_top - step).max(0.0);
     let scroll_key = format!("lyrics-scroll-{}", s.current_track_id());
     let scroll_key_cb = scroll_key.clone();
     let count = s.lines.len();
-    let seek_enabled = s.preview.is_none();
-    let slide = Curve::tween(0.38, Easing::cubic(0.22, 0.8, 0.24, 1.0));
+    let playing = s.audio.state == PlayerState::Playing;
+    let following = animate && !s.lyric_manual_scroll && s.preview.is_none();
+    let glide_ms = s
+        .lyric_glide_start
+        .filter(|_| following && playing && !s.lyric_scroll_pending)
+        .map(|start| s.playback.now.saturating_sub(start));
+    let scale_spring = Spring::from_stiffness_damping(100.0, 25.0, 2.0);
+    let show_cover = strings.tr("显示封面", "Show cover");
+    let mut footer = row().w_full().items_center().justify_end();
+    if single_column && !s.lyric_manual_scroll && width >= 310.0 {
+        footer = footer.justify_between().child(
+            label(strings.tr("右滑回封面", "Swipe right for cover"), 12.0, 500.0, 0xc4c4ce)
+                .min_w(0.0)
+                .max_lines(1),
+        );
+    }
 
     let list = col()
         .w_full()
@@ -3341,15 +3406,27 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                 .virtual_rows(
                     count,
                     step,
-                    |_: &State, idx| format!("lyric-line-{idx}").into(),
+                    |_: &State, idx| format!("lyric-row-{idx}").into(),
                     move |state: &State, idx| {
                         let s = state.as_ref().unwrap();
                         let line = &s.lines[idx];
                         let text = line.text();
                         let dist = idx.abs_diff(cur);
+                        let active = s.line == Some(idx);
+                        let back = single_column && active;
+                        let lag = glide_ms.map_or(0.0, |ms| {
+                            lyrics::follow_offset(ms, idx.saturating_sub(cur), step)
+                        });
+                        // 暂停时以当前行为锚点逐行舒展，恢复播放时按原路径收回。
+                        let relative = (idx as f32 - cur as f32).clamp(-5.0, 5.0);
+                        let delay = if following { relative.abs() * 0.04 } else { 0.0 };
+                        let spread = if following && !playing {
+                            relative * step * 0.045
+                        } else {
+                            0.0
+                        };
                         // 普通 LRC 只有整句时间，不能按字数推断演唱节奏。
-                        let main = if s.line == Some(idx) && s.motion_enabled && line.words.len() > 1
-                        {
+                        let main = if active && s.motion_enabled && line.words.len() > 1 {
                             karaoke_text(&text, font, lyrics::filled_chars(line, s.lyric_ms))
                         } else {
                             label(&text, font, 700.0, 0xffffff)
@@ -3357,30 +3434,40 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                         let mut item = col()
                             .key(format!("lyric-line-{idx}"))
                             .role("button")
-                            .label(text)
+                            .label(if back {
+                                format!("{text} · {show_cover}")
+                            } else {
+                                text
+                            })
                             .focusable(true)
-                            .w_full()
-                            .h(step)
                             .px(8.0)
                             .radius(12.0)
                             .justify_center()
                             .gap(5.0)
                             .origin(0.0, 0.5)
-                            .scale(if dist == 0 { 1.0 } else { 0.95 })
-                            .scale_motion(slide)
+                            .scale(if following && playing && !active { 0.97 } else { 1.0 })
+                            .scale_motion(scale_spring.delay(delay))
+                            .offset(0.0, spread)
+                            .offset_motion(lyrics::scroll_spring().delay(delay))
                             .hover_fill(Color::srgba_u8(255, 255, 255, 14))
-                            .opacity(if s.lyric_manual_scroll {
-                                if dist == 0 { 1.0 } else { 0.62 }
+                            .opacity(if dist == 0 {
+                                1.0
+                            } else if s.lyric_manual_scroll {
+                                0.62
+                            } else if !playing {
+                                0.52
                             } else {
                                 match dist {
-                                    0 => 1.0,
                                     1 => 0.46,
                                     2 => 0.30,
-                                    _ => 0.19,
+                                    _ => 0.20,
                                 }
                             })
-                            .opacity_motion(slide)
-                            .child(main.w_full().max_lines(2));
+                            .opacity_motion(Curve::tween(
+                                if active { 0.12 } else { 0.38 },
+                                Easing::EASE_OUT,
+                            ))
+                            .child(main.max_lines(2));
                         if translated && !line.translated_lyric.is_empty() {
                             item = item.child(
                                 label_color(
@@ -3389,18 +3476,41 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                                     400.0,
                                     Color::srgba_u8(255, 255, 255, 156),
                                 )
-                                .w_full()
                                 .max_lines(1),
                             );
                         }
-                        if seek_enabled {
+                        // 单栏仅文字区域负责跳转，留出行间和短句右侧的空白返回封面。
+                        item = if single_column {
+                            item.self_start()
+                                .min_w(46.0)
+                                .max_w(width - 24.0)
+                                .min_h(46.0)
+                                .max_h(step)
+                        } else {
+                            item.w_full().h(step)
+                        };
+                        if s.preview.is_none() {
                             item = item.on_press(move |state: &mut State| {
                                 if let Some(s) = state {
-                                    s.seek_to_lyric_line(idx);
+                                    if back {
+                                        s.set_full_lyrics(false);
+                                    } else {
+                                        s.seek_to_lyric_line(idx);
+                                    }
                                 }
                             });
                         }
-                        item
+                        col()
+                            .w_full()
+                            .h(step)
+                            .justify_center()
+                            .offset(0.0, lag)
+                            .offset_motion(if glide_ms.is_some() {
+                                Curve::Instant
+                            } else {
+                                motion::SNAP.into()
+                            })
+                            .child(item)
                     },
                 ),
         );
@@ -3430,6 +3540,7 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                 .on_unmount(|state: &mut State, tx| {
                     if let Some(s) = state {
                         s.lyric_step_h = 0.0;
+                        s.lyric_glide_start = None;
                         s.lyric_manual_scroll = false;
                     }
                     tx.live_only();
@@ -3439,9 +3550,10 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                         && matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum)
                     {
                         s.lyric_manual_scroll = true;
+                        s.lyric_glide_start = None;
                     }
                 })
                 .child(list),
         )
-        .child(row().w_full().justify_end().child(actions))
+        .child(footer.child(actions))
 }
