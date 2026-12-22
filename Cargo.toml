@@ -10,3 +10,16 @@ publish = false
 
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false }
+
+# 开发模式仅保留行号调试信息并优化外部依赖，兼顾增量编译速度、磁盘体积与 GUI 帧率。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# 发行增强档供按需显式使用（--profile dist），避免拖慢日常 release 安装与 CI 打包。
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
