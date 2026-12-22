@@ -111,7 +111,7 @@ pub fn save_preference(key: &str, value: serde_json::Value) {
     let _ = (key, value);
 }
 
-/// 双栏专业设置页（宽屏左导航+右卡片；窄屏自动切换为顶部横滑分类条+全宽卡片）。
+/// 宽屏使用左侧导航，窄屏在设置卡片上方分行显示全部分类。
 pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let split = w >= 700.0;
@@ -187,34 +187,46 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         }
         m
     } else {
-        let mut strip = row().gap(6.0).px(4.0).py(4.0).items_center();
-        for tab in SettingsTab::ALL {
-            let active = s.pages.settings_tab == tab;
-            strip = strip.child(
-                seg_tab(
-                    format!("set-tab-{tab:?}"),
-                    "settings-nav-pill",
-                    tab.label(zh),
-                    active,
-                    palette,
-                    move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.pages.settings_tab = tab;
-                        }
-                    },
-                )
-                .h(34.0),
-            );
-        }
-        row()
+        // 12 个分类平分成整行，英文为 Appearance 和 Local Cache 留足宽度。
+        let gap = 4.0;
+        let min_tab_w = if zh { 68.0 } else { 90.0 };
+        let columns = [6, 4, 3]
+            .into_iter()
+            .find(|&n| w >= gap + n as f32 * (min_tab_w + gap))
+            .unwrap_or(2);
+        let tab_w = (w - gap) / columns as f32 - gap;
+        let mut menu = col()
+            .key("settings-strip")
             .w(w)
-            .h(42.0)
+            .px(gap)
+            .py(gap)
+            .gap(gap)
             .radius(10.0)
             .continuous_corners()
-            .fill(Color::srgb(palette.surface_alt))
-            .key("settings-strip")
-            .scroll_x()
-            .child(strip)
+            .fill(Color::srgb(palette.surface_alt));
+        for tabs in SettingsTab::ALL.chunks(columns) {
+            let mut line = row().w_full().gap(gap);
+            for &tab in tabs {
+                line = line.child(
+                    seg_tab(
+                        format!("set-tab-{tab:?}"),
+                        "settings-nav-pill",
+                        tab.label(zh),
+                        s.pages.settings_tab == tab,
+                        palette,
+                        move |state: &mut State| {
+                            if let Some(s) = state {
+                                s.pages.settings_tab = tab;
+                            }
+                        },
+                    )
+                    .px(4.0)
+                    .size(tab_w, 40.0),
+                );
+            }
+            menu = menu.child(line);
+        }
+        menu
     };
 
     let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
@@ -1471,6 +1483,39 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn narrow_settings_show_all_categories_without_horizontal_scrolling() {
+        use crate::ui::Locale;
+        for (width, locale) in [
+            (320.0, Locale::EnUs),
+            (390.0, Locale::ZhCn),
+            (390.0, Locale::EnUs),
+            (560.0, Locale::ZhCn),
+        ] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.pages.navigate(PageId::Settings);
+            s.locale = locale;
+            s.motion_enabled = false;
+            let mut rt = rune::Runtime::new(
+                Some(s),
+                crate::view,
+                (width, 820.0),
+                rune::Env::new(false, 2.0),
+            );
+            rt.frame(0.0);
+            let [left, top, w, h] = rt.presented("settings-strip").unwrap().0;
+            assert!(left >= 0.0 && left + w <= width);
+            for tab in SettingsTab::ALL {
+                let key = format!("set-tab-{tab:?}");
+                let [x, y, tw, th] = rt.presented(&key).unwrap().0;
+                assert!(x >= left && x + tw <= left + w, "{key} @ {width}");
+                assert!(y >= top && y + th <= top + h, "{key} @ {width}");
+            }
+            rt.click("set-tab-About");
+            assert_eq!(rt.state.as_ref().unwrap().pages.settings_tab, SettingsTab::About);
+        }
+    }
 
     #[test]
     fn partial_preferences_preserve_defaults_and_delay_the_first_line() {
