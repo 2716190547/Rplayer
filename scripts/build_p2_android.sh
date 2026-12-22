@@ -22,13 +22,26 @@ if [[ "${1:-check}" == check ]]; then
   cargo check --locked -p rplayer-android --target aarch64-linux-android
 else
   shift
-  rune_root=$(cargo metadata --locked --format-version 1 | node -e '
-    const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-    const file = data.packages.find((p) => p.name === "rune").manifest_path;
-    console.log(require("node:path").resolve(file, "../../.."));
-  ')
-  cargo run --locked --manifest-path "$rune_root/crates/rune-cli/Cargo.toml" \
-    --target-dir "$PWD/target/rune-cli" -- android build --release --abi "${ANDROID_ABIS:-arm64-v8a}" "$@" \
+  if [[ -n "${RUNE_ROOT:-}" ]]; then
+    rune_root="$RUNE_ROOT"
+  else
+    rune_root=$(cargo metadata --locked --format-version 1 | node -e '
+      const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      const file = data.packages.find((p) => p.name === "rune").manifest_path;
+      console.log(require("node:path").resolve(file, "../../.."));
+    ')
+  fi
+  cli_dir="$PWD/target/rune-cli"
+  cli_bin="$cli_dir/debug/rune"
+  cli_stamp="$cli_dir/.rune-root"
+  # 缓存匹配当前 rune 源码路径的 CLI 二进制，避免每次触发 cargo run 解析依赖树。
+  if [[ ! -x "$cli_bin" || ! -f "$cli_stamp" || "$(cat "$cli_stamp")" != "$rune_root" ]]; then
+    mkdir -p "$cli_dir"
+    cargo build --locked --manifest-path "$rune_root/crates/rune-cli/Cargo.toml" \
+      --target-dir "$cli_dir" --bin rune
+    printf '%s' "$rune_root" > "$cli_stamp"
+  fi
+  "$cli_bin" android build --release --abi "${ANDROID_ABIS:-arm64-v8a}" "$@" \
     --manifest-path "$PWD/packaging/android/Cargo.toml" \
     --android-manifest "$PWD/packaging/android/AndroidManifest.xml" \
     --res "$PWD/packaging/android/res" --rune-kotlin-dir "$rune_root/crates/rune/android/src/main/java/dev/rune"

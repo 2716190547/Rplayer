@@ -6,7 +6,7 @@ version=$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg
 out="$PWD/target/packages"
 base="$out/Rplayer-v$version"
 mkdir -p "$out"
-node scripts/generate_p0_samples.mjs
+node scripts/generate_p0_samples.mjs --bundle-only
 case "$1" in
   macos)
     bash scripts/install_macos_app.sh --package-only
@@ -19,8 +19,7 @@ case "$1" in
     hdiutil verify "$base-macos-arm64.dmg"
     ;;
   ios)
-    bash scripts/build_p2_ios.sh device
-    bash scripts/build_p2_ios.sh sim
+    bash scripts/build_p2_ios.sh all
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
     mkdir "$stage/Payload"

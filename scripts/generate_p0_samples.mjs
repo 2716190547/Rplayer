@@ -1,8 +1,36 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
+const args = new Set(process.argv.slice(2));
+const bundleOnly = args.has("--bundle-only");
+const force = args.has("--force");
 const output = "fixtures/p0-01";
+const scriptMtime = statSync(import.meta.filename).mtimeMs;
+const bundleFiles = ["low", "high"].flatMap((id) => [`${id}.wav`, `${id}.json`, `${id}.png`]);
+const fullFiles = [
+  ...bundleFiles,
+  "low.yrc",
+  "low.en.yrc",
+  "high.yrc",
+  "high.en.yrc",
+  "album.wav",
+  "album.cue",
+  "manifest.json",
+];
+const expectedFiles = bundleOnly ? bundleFiles : fullFiles;
+if (
+  !force &&
+  expectedFiles.every((file) => {
+    const path = join(output, file);
+    if (!existsSync(path)) return false;
+    const stat = statSync(path);
+    return stat.size > 0 && stat.mtimeMs >= scriptMtime;
+  })
+) {
+  console.log(`跳过生成：${output} 已包含最新${bundleOnly ? "打包" : "测试"}样本`);
+  process.exit(0);
+}
 mkdirSync(output, { recursive: true });
 const write = (name, data) => writeFileSync(join(output, name), data);
 const json = (name, data) => write(name, JSON.stringify(data, null, 2) + "\n");
@@ -131,8 +159,10 @@ const tracks = [
   ]);
   write(`${id}.wav`, wav(tone(hz, seconds)));
   write(`${id}.png`, cover(color));
-  write(`${id}.yrc`, yrc(timeline, false));
-  write(`${id}.en.yrc`, yrc(timeline, true));
+  if (!bundleOnly) {
+    write(`${id}.yrc`, yrc(timeline, false));
+    write(`${id}.en.yrc`, yrc(timeline, true));
+  }
   json(`${id}.json`, timeline);
   return {
     id,
@@ -148,6 +178,11 @@ const tracks = [
     translation: `${id}.en.yrc`,
   };
 });
+
+if (bundleOnly) {
+  console.log(`已生成打包样本 ${output}/{low,high}.{wav,json,png}`);
+  process.exit(0);
+}
 
 write("album.wav", wav([...tone(tracks[0].hz, cut), ...tone(tracks[1].hz, total - cut)]));
 const mm = String(Math.floor(cut / 60)).padStart(2, "0");
