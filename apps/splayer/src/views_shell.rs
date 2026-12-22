@@ -361,9 +361,11 @@ pub fn top_header(
     let show_forward = !mobile && avail_w >= 680.0;
     let show_account_name = !mobile && avail_w >= 760.0;
     let left_inset = if mobile { 12.0 + chrome.leading } else { 12.0 };
-    let mobile_back_w = if mobile && can_back { 34.0 } else { 0.0 };
+    let mobile_back_w = if mobile && can_back { 30.0 } else { 0.0 };
     let search_w = if mobile {
-        (avail_w - left_inset - 12.0 - mobile_back_w - 82.0).clamp(112.0, 320.0)
+        // 两组间距、主题和账户按钮，以及右侧组内的两个间距。
+        let reserved = 6.0 + 2.0 * 32.0 + 2.0 * 4.0;
+        (avail_w - left_inset - 12.0 - mobile_back_w - reserved).clamp(76.0, 320.0)
     } else {
         (avail_w - 360.0).clamp(140.0, 290.0)
     };
@@ -397,13 +399,12 @@ pub fn top_header(
                 }
             }
         })
-        .on_focus_change(|state: &mut State, focused, _| {
-            // 移动端失焦且没有输入时收回成图标。
-            if !focused
-                && let Some(s) = state
-                && s.search_input.text.is_empty()
-            {
-                s.mobile_search_open = false;
+        .on_focus_change(move |state: &mut State, focused, tx| {
+            if mobile && let Some(s) = state {
+                s.mobile_search_open = focused;
+                if s.search_input.text.is_empty() {
+                    tx.color_motion(motion::REFLOW);
+                }
             }
         })
         .on_submit(|state: &mut State, _| {
@@ -419,16 +420,45 @@ pub fn top_header(
             }
         });
 
-    let mut search_box = row()
-        .w(search_w)
+    let collapsed = mobile && !s.mobile_search_open && s.search_input.text.is_empty();
+    let search_icon = if mobile {
+        icon_btn(
+            "header-search-toggle",
+            &icons::SEARCH,
+            strings.nav_search,
+            32.0,
+            16.0,
+            palette.muted,
+            palette.hover_bg(),
+        )
+        .min_w(32.0)
+        .on_press(|state: &mut State, tx: &mut rune::Tx| {
+            if let Some(s) = state {
+                s.mobile_search_open = true;
+                tx.color_motion(motion::REFLOW);
+                tx.focus("header-search-input", false);
+            }
+        })
+    } else {
+        icon_el(&icons::SEARCH, 15.0, palette.subtle)
+    };
+    let search_box = if mobile {
+        // 保持图标和输入框挂载，右侧组靠右对齐，宽度变化时左边缘随图标移动。
+        row()
+            .key("header-search")
+            .animated_width(if collapsed { 32.0 } else { search_w }, motion::REFLOW)
+            .clip_x()
+            .pr(10.0)
+    } else {
+        row().w(search_w).px(12.0).gap(6.0)
+    };
+    let mut search_box = search_box
         .h(34.0)
-        .px(if mobile { 10.0 } else { 12.0 })
-        .gap(6.0)
         .radius(17.0)
         .items_center()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .child(icon_el(&icons::SEARCH, 15.0, palette.subtle))
+        .fill(if collapsed { Color::TRANSPARENT } else { Color::srgb(palette.surface) })
+        .border(1.0, if collapsed { Color::TRANSPARENT } else { Color::srgb(palette.border_subtle) })
+        .child(search_icon)
         .child(search_field);
 
     if !s.search_input.text.is_empty() {
@@ -496,28 +526,12 @@ pub fn top_header(
             }),
         );
     }
-    let search_collapsed = mobile && !s.mobile_search_open && s.search_input.text.is_empty();
-    left_group = left_group.child(if search_collapsed {
-        icon_btn(
-            "header-search-toggle",
-            &icons::SEARCH,
-            strings.nav_search,
-            32.0,
-            16.0,
-            palette.muted,
-            palette.hover_bg(),
-        )
-        .on_press(|state: &mut State, tx: &mut rune::Tx| {
-            if let Some(s) = state {
-                s.mobile_search_open = true;
-                tx.focus("header-search-input", false);
-            }
-        })
-    } else {
-        search_box
-    });
-
     let mut right_group = row().gap(if mobile { 4.0 } else { 6.0 }).items_center();
+    if mobile {
+        right_group = right_group.child(search_box);
+    } else {
+        left_group = left_group.child(search_box);
+    }
     #[cfg(all(target_arch = "wasm32", feature = "legacy-vue"))]
     {
         right_group = right_group.child(pill_btn(
