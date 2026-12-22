@@ -6,8 +6,8 @@ use crate::{
     icons, lyrics,
     pages::{CloseBehavior, LayoutMode, ModalKind, PageId, SettingsTab},
     ui::{
-        Palette, PillStyle, Strings, ThemeMode, action_button, badge, icon_el, label, motion,
-        pill_btn, section_header, seg_tab, segmented_tabs, setting_card, setting_row, switch_btn,
+        Palette, PillStyle, Strings, ThemeMode, badge, icon_el, label, nav_row,
+        pill_btn, section_header, segmented_tabs, setting_card, setting_row, switch_btn,
     },
     updater::{self, UpdateStatus},
 };
@@ -111,133 +111,67 @@ pub fn save_preference(key: &str, value: serde_json::Value) {
     let _ = (key, value);
 }
 
-/// 宽屏使用左侧导航，窄屏在设置卡片上方分行显示全部分类。
+fn tab_key(tab: SettingsTab) -> String {
+    format!("set-tab-{tab:?}")
+}
+
+fn category_picker(current: SettingsTab, strings: &Strings, palette: Palette) -> El {
+    let zh = strings.zh;
+    let title = current.label(zh);
+    pill_btn(
+        "settings-picker",
+        None,
+        title,
+        34.0,
+        12.0,
+        palette.secondary_pill(),
+        move |_: &mut State, tx: &mut Tx| {
+            let menu = rune::PopupMenu::picker(
+                SettingsTab::ALL.map(|tab| (tab_key(tab), tab.label(zh))),
+                &tab_key(current),
+            );
+            tx.popup_menu(menu, "settings-picker", |state: &mut State, picked, _| {
+                if let (Some(s), Some(key)) = (state, picked)
+                    && let Some(tab) = SettingsTab::ALL.into_iter().find(|&tab| tab_key(tab) == key)
+                {
+                    s.pages.settings_tab = tab;
+                }
+            });
+        },
+    )
+    .label(format!("{} · {title}", strings.tr("设置分类", "Settings category")))
+    .child(icon_el(&icons::CHEVRON_DOWN, 14.0, palette.muted))
+}
+
+fn keycap(value: &str, palette: Palette) -> El {
+    el().px(10.0)
+        .py(5.0)
+        .radius(7.0)
+        .fill(palette.active_tint_bg())
+        .child(label(value, 12.0, 600.0, palette.accent_fg))
+}
+
 pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
+    const NAV_WIDTH: f32 = 192.0;
+    const GAP: f32 = 20.0;
     let zh = strings.zh;
     let split = w >= 700.0;
-    let nav_w = if split { 192.0 } else { w };
-    let right_w = if split {
-        (w - nav_w - 20.0).max(260.0)
+    let right_w = if split { w - NAV_WIDTH - GAP } else { w };
+    let current = s.pages.settings_tab;
+    let use_picker = !split && rune::popup_menu_supported();
+    let picker = use_picker.then(|| category_picker(current, strings, palette));
+    let session_only = cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
+    let subtitle = if session_only {
+        Some(strings.tr("更改仅在本次使用期间生效", "Changes apply to this session"))
+    } else if split {
+        Some(strings.tr("系统与外观", "System and appearance"))
     } else {
-        w
+        None
     };
-
-    let menu = if split {
-        let mut m = col()
-            .w(nav_w)
-            .pt(10.0)
-            .pr(10.0)
-            .pb(10.0)
-            .pl(10.0)
-            .gap(2.0)
-            .radius(14.0)
-            .continuous_corners()
-            .fill(Color::srgb(palette.surface))
-            .border(1.0, Color::srgb(palette.border_subtle));
-        for tab in SettingsTab::ALL {
-            let active = s.pages.settings_tab == tab;
-            m = m.child(
-                row()
-                    .key(format!("set-tab-{tab:?}"))
-                    .role("tab")
-                    .label(tab.label(zh).to_owned())
-                    .focusable(true)
-                    .w_full()
-                    .h(36.0)
-                    .px(12.0)
-                    .radius(8.0)
-                    .items_center()
-                    .press_scale(0.98)
-                    .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-                    .hover_fill(if active {
-                        Color::TRANSPARENT
-                    } else {
-                        palette.hover_bg()
-                    })
-                    .child(if active {
-                        el().key("settings-nav-active")
-                            .matched("settings-nav-pill")
-                            .matched_in_place()
-                            .matched_motion(motion::SNAP)
-                            .absolute(0.0, 0.0)
-                            .w_full()
-                            .h_full()
-                            .radius(8.0)
-                            .continuous_corners()
-                            .fill(palette.active_tint_bg())
-                    } else {
-                        el()
-                    })
-                    .child(label(
-                        tab.label(zh),
-                        13.0,
-                        if active { 600.0 } else { 500.0 },
-                        if active {
-                            palette.accent_fg
-                        } else {
-                            palette.muted
-                        },
-                    ))
-                    .on_press(move |state: &mut State| {
-                        if let Some(s) = state {
-                            s.pages.settings_tab = tab;
-                        }
-                    }),
-            );
-        }
-        m
-    } else {
-        // 12 个分类平分成整行，英文为 Appearance 和 Local Cache 留足宽度。
-        let gap = 4.0;
-        let min_tab_w = if zh { 68.0 } else { 90.0 };
-        let columns = [6, 4, 3]
-            .into_iter()
-            .find(|&n| w >= gap + n as f32 * (min_tab_w + gap))
-            .unwrap_or(2);
-        let tab_w = (w - gap) / columns as f32 - gap;
-        let mut menu = col()
-            .key("settings-strip")
-            .w(w)
-            .px(gap)
-            .py(gap)
-            .gap(gap)
-            .radius(10.0)
-            .continuous_corners()
-            .fill(Color::srgb(palette.surface_alt));
-        for tabs in SettingsTab::ALL.chunks(columns) {
-            let mut line = row().w_full().gap(gap);
-            for &tab in tabs {
-                line = line.child(
-                    seg_tab(
-                        format!("set-tab-{tab:?}"),
-                        "settings-nav-pill",
-                        tab.label(zh),
-                        s.pages.settings_tab == tab,
-                        palette,
-                        move |state: &mut State| {
-                            if let Some(s) = state {
-                                s.pages.settings_tab = tab;
-                            }
-                        },
-                    )
-                    .px(4.0)
-                    .size(tab_w, 40.0),
-                );
-            }
-            menu = menu.child(line);
-        }
-        menu
-    };
+    let header = section_header(strings.nav_settings, subtitle, picker, palette);
 
     let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
     let panel = |title: &str, rows| col().w(right_w).child(setting_card(title, rows, palette));
-    let keycap = |value: &str| {
-        el().px(10.0)
-            .py(5.0)
-            .radius(7.0)
-            .fill(palette.active_tint_bg())
-            .child(label(value, 12.0, 600.0, palette.accent_fg))
-    };
     let toggle = |key, title: &str, desc: &str, on, field: fn(&mut Session) -> &mut bool| {
         setting_row(
             title,
@@ -253,29 +187,24 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         )
     };
     let button = |key: &'static str, title: &str, action: fn(&mut Session, &mut Tx)| {
-        crate::ui::apply_press_feel(
-            el().key(key)
-                .role("button")
-                .label(title.to_owned())
-                .focusable(true)
-                .h(32.0)
-                .px(12.0)
-                .radius(16.0)
-                .center()
-                .fill(palette.active_tint_bg())
-                .hover_brightness(1.05)
-                .child(label(title, 13.0, 500.0, palette.accent_fg)),
+        pill_btn(
+            key,
+            None,
+            title,
+            32.0,
+            12.0,
+            palette.tinted_pill(),
+            move |state: &mut State, tx: &mut Tx| {
+                if let Some(s) = state {
+                    action(s, tx);
+                }
+            },
         )
-        .on_press(move |state: &mut State, tx: &mut Tx| {
-            if let Some(s) = state {
-                action(s, tx);
-            }
-        })
     };
-    let panel = match s.pages.settings_tab {
+    let panel = match current {
         SettingsTab::Appearance => appearance(s, strings, palette, right_w),
         SettingsTab::General if !cfg!(target_os = "macos") => panel(strings.nav_settings, vec![
-            setting_row(tr("运行平台", "Platform"), tr("界面随窗口大小自动调整。", "Layout adapts to the window."), keycap(std::env::consts::OS), palette),
+            setting_row(tr("运行平台", "Platform"), tr("界面随窗口大小自动调整。", "Layout adapts to the window."), keycap(std::env::consts::OS, palette), palette),
             setting_row(tr("外观与语言", "Appearance and language"), "", button("general-appearance", tr("调整", "Adjust"), |s, _| s.pages.settings_tab = SettingsTab::Appearance), palette),
         ]),
         SettingsTab::General => general(s, zh, palette, right_w),
@@ -430,7 +359,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                 ("offset-zero", format!("{:+.1} s", s.lyric_offset_ms as f32 / 1000.0), 0),
                 ("offset-plus", "+0.5 s".into(), 500),
             ] {
-                offsets = offsets.child(pill_btn(key, None, &label, 32.0, 9.0, PillStyle {bg:palette.active_tint_bg(),fg:palette.accent_fg,border:None}, move |state: &mut State| {
+                offsets = offsets.child(pill_btn(key, None, &label, 32.0, 9.0, palette.tinted_pill(), move |state: &mut State| {
                     if let Some(s) = state { s.set_lyric_offset(if delta == 0 { 0 } else { s.lyric_offset_ms + delta }); }
                 }));
             }
@@ -444,7 +373,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         }
         SettingsTab::ExternalLyric => {
             let mut rows = vec![setting_row(tr("当前曲目", "Current track"), s.current_title(),
-                keycap(&format!("{} {}", s.lines.len(), tr("行", "lines"))), palette)];
+                keycap(&format!("{} {}", s.lines.len(), tr("行", "lines")), palette), palette)];
             if !cfg!(target_arch = "wasm32") {
                 rows.push(setting_row(tr("从文件载入", "Load from file"), tr("支持 UTF-8 的 LRC、YRC、QRC 和 TTML，仅应用到本次播放。", "UTF-8 LRC, YRC, QRC or TTML for the current playback only."),
                     button("import-lyrics", tr("选择文件", "Choose file"), lyrics::import), palette));
@@ -475,29 +404,29 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                     button("source-account", tr("账号管理", "Account"), |s, _| s.pages.settings_tab = SettingsTab::Services), palette));
             }
             rows.push(setting_row(tr("流媒体服务器", "Streaming servers"), "Subsonic / Navidrome / Jellyfin",
-                keycap(tr("暂不支持", "Unavailable")), palette));
+                keycap(tr("暂不支持", "Unavailable"), palette), palette));
             panel(tr("音乐来源", "Music sources"), rows)
         }
         SettingsTab::Download => {
             let control = if s.lines.is_empty() {
-                keycap(strings.no_lyrics)
+                keycap(strings.no_lyrics, palette)
             } else if cfg!(target_arch = "wasm32") {
-                keycap(tr("仅原生客户端", "Native app only"))
+                keycap(tr("仅原生客户端", "Native app only"), palette)
             } else if s.lyric_export.is_busy() {
-                keycap(tr("保存中", "Saving"))
+                keycap(tr("保存中", "Saving"), palette)
             } else {
                 button("export-lyrics", tr("另存为", "Save as"), lyrics::export)
             };
             panel(tr("保存到本地", "Save locally"), vec![
                 setting_row(tr("当前歌词 · LRC", "Current lyrics · LRC"), s.current_title(), control, palette),
                 toggle("save_translation", tr("保存译文", "Include translation"), tr("有译文时按相同时间戳另存一行。", "Write translations at the same timestamp."), s.save_translation, |s| &mut s.save_translation),
-                setting_row(tr("歌曲下载", "Audio downloads"), tr("当前版本可保存歌词，暂不提供在线音频下载。", "Only lyrics can be saved in this version."), keycap(tr("不可用", "Unavailable")), palette),
+                setting_row(tr("歌曲下载", "Audio downloads"), tr("当前版本可保存歌词，暂不提供在线音频下载。", "Only lyrics can be saved in this version."), keycap(tr("不可用", "Unavailable"), palette), palette),
             ])
         }
         SettingsTab::LocalCache => {
             let stats = rune::ImageCache::gpu_stats();
             let mut rows = vec![setting_row(tr("图像显存占用", "Image GPU memory"),
-                &format!("{} {}", stats.textures, tr("张纹理", "textures")), keycap(&format!("{:.1} MB", stats.resident_bytes as f64 / 1048576.0)), palette)];
+                &format!("{} {}", stats.textures, tr("张纹理", "textures")), keycap(&format!("{:.1} MB", stats.resident_bytes as f64 / 1048576.0), palette), palette)];
             if s.account.is_some() {
                 rows.push(toggle("online_covers", tr("加载在线封面", "Load online covers"),
                     tr("关闭后停止读取和请求在线封面，保留已缓存文件。", "Stop loading online artwork without deleting cached files."), s.online_covers, |s| &mut s.online_covers));
@@ -520,37 +449,57 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
     };
 
     let panel_wrapped = panel
-        .key(format!("set-panel-{:?}", s.pages.settings_tab))
+        .key(format!("set-panel-{current:?}"))
         .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.18, Easing::EASE_OUT),
             Curve::tween(0.11, Easing::EASE_IN),
         );
-    let body = if split {
-        row().w_full().gap(20.0).child(menu).child(panel_wrapped)
+    let page = col().w_full().gap(if split { 18.0 } else { 12.0 }).child(header);
+    if use_picker {
+        return page.child(panel_wrapped);
+    }
+
+    // 没有系统菜单的窄屏仍展示所有入口，交给 Rune 换行。
+    let menu = if split {
+        col().w(NAV_WIDTH).padding(10.0)
     } else {
-        col().w_full().gap(14.0).child(menu).child(panel_wrapped)
-    };
-    col()
-        .w_full()
-        .gap(18.0)
-        .child(section_header(
-            strings.nav_settings,
-            Some(
-                if cfg!(any(
-                    target_arch = "wasm32",
-                    target_os = "ios",
-                    target_os = "android"
-                )) {
-                    tr("更改仅在本次使用期间生效", "Changes apply to this session")
-                } else {
-                    tr("系统与外观", "System and appearance")
-                },
-            ),
-            None,
-            palette,
+        row().w_full().padding(4.0).flex_wrap()
+    }
+    .key("settings-strip")
+    .role("tablist")
+    .focus_group()
+    .gap(2.0)
+    .radius(12.0)
+    .continuous_corners()
+    .fill(Color::srgb(palette.surface))
+    .border(1.0, Color::srgb(palette.border_subtle))
+    .children(SettingsTab::ALL.into_iter().map(|tab| {
+        let active = current == tab;
+        let title = tab.label(zh);
+        let item = nav_row(tab_key(tab), "settings-nav-pill", title, active, palette).h(36.0);
+        let item = if split {
+            item.w_full().px(12.0)
+        } else {
+            item.grow(1.0).min_w(if zh { 64.0 } else { 88.0 }).justify_center()
+        };
+        item.child(label(
+            title,
+            13.0,
+            if active { 600.0 } else { 500.0 },
+            if active { palette.accent_fg } else { palette.muted },
         ))
-        .child(body)
+        .on_press(move |state: &mut State| {
+            if let Some(s) = state {
+                s.pages.settings_tab = tab;
+            }
+        })
+    }));
+    if split {
+        page.child(row().w_full().gap(GAP).child(menu).child(panel_wrapped))
+    } else {
+        page.child(menu).child(panel_wrapped)
+    }
 }
 
 fn shortcut_card(s: &Session, global: bool, zh: bool, palette: Palette) -> El {
@@ -684,86 +633,38 @@ fn appearance(s: &Session, strings: &Strings, palette: Palette, right_w: f32) ->
 
     // 布局模式切换
     let layout_tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "lay-def",
-                "seg-layout",
-                LayoutMode::Default.label(zh),
-                s.layout_mode == LayoutMode::Default,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.layout_mode = LayoutMode::Default;
-                    }
-                },
-            ),
-            seg_tab(
-                "lay-full",
-                "seg-layout",
-                LayoutMode::SidebarFull.label(zh),
-                s.layout_mode == LayoutMode::SidebarFull,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.layout_mode = LayoutMode::SidebarFull;
-                    }
-                },
-            ),
-            seg_tab(
-                "lay-flt",
-                "seg-layout",
-                LayoutMode::Floating.label(zh),
-                s.layout_mode == LayoutMode::Floating,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.layout_mode = LayoutMode::Floating;
-                    }
-                },
-            ),
-        ],
+        "seg-layout",
+        s.layout_mode,
+        [
+            ("lay-def", LayoutMode::Default),
+            ("lay-full", LayoutMode::SidebarFull),
+            ("lay-flt", LayoutMode::Floating),
+        ]
+        .map(|(key, value)| (key, value, value.label(zh))),
+        false,
         palette,
+        |state: &mut State, value| {
+            if let Some(s) = state {
+                s.layout_mode = value;
+            }
+        },
     );
     let theme_tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "theme-system",
-                "seg-theme",
-                ThemeMode::System.label(zh),
-                s.theme == ThemeMode::System,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.theme = ThemeMode::System;
-                    }
-                },
-            ),
-            seg_tab(
-                "theme-light",
-                "seg-theme",
-                ThemeMode::Light.label(zh),
-                s.theme == ThemeMode::Light,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.theme = ThemeMode::Light;
-                    }
-                },
-            ),
-            seg_tab(
-                "theme-dark",
-                "seg-theme",
-                ThemeMode::Dark.label(zh),
-                s.theme == ThemeMode::Dark,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.theme = ThemeMode::Dark;
-                    }
-                },
-            ),
-        ],
+        "seg-theme",
+        s.theme,
+        [
+            ("theme-system", ThemeMode::System),
+            ("theme-light", ThemeMode::Light),
+            ("theme-dark", ThemeMode::Dark),
+        ]
+        .map(|(key, value)| (key, value, value.label(zh))),
+        false,
         palette,
+        |state: &mut State, value| {
+            if let Some(s) = state {
+                s.theme = value;
+            }
+        },
     );
 
     col()
@@ -797,19 +698,20 @@ fn appearance(s: &Session, strings: &Strings, palette: Palette, right_w: f32) ->
                     } else {
                         "Simplified Chinese / English"
                     },
-                    action_button(
+                    pill_btn(
                         "toggle-locale",
+                        None,
                         strings.lang_toggle,
-                        80.0,
                         32.0,
-                        palette.surface_alt,
-                        palette.text,
+                        12.0,
+                        palette.secondary_pill(),
                         |state: &mut State| {
                             if let Some(s) = state {
                                 s.locale = s.locale.toggle();
                             }
                         },
-                    ),
+                    )
+                    .min_w(80.0),
                     palette,
                 ),
                 setting_row(
@@ -881,45 +783,21 @@ fn appearance(s: &Session, strings: &Strings, palette: Palette, right_w: f32) ->
 
 fn general(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
     let close_tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "close-pref-ask",
-                "seg-close",
-                CloseBehavior::Ask.label(zh),
-                s.close_behavior == CloseBehavior::Ask,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.set_close_behavior(CloseBehavior::Ask);
-                    }
-                },
-            ),
-            seg_tab(
-                "close-pref-bg",
-                "seg-close",
-                CloseBehavior::Background.label(zh),
-                s.close_behavior == CloseBehavior::Background,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.set_close_behavior(CloseBehavior::Background);
-                    }
-                },
-            ),
-            seg_tab(
-                "close-pref-quit",
-                "seg-close",
-                CloseBehavior::Quit.label(zh),
-                s.close_behavior == CloseBehavior::Quit,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.set_close_behavior(CloseBehavior::Quit);
-                    }
-                },
-            ),
-        ],
+        "seg-close",
+        s.close_behavior,
+        [
+            ("close-pref-ask", CloseBehavior::Ask),
+            ("close-pref-bg", CloseBehavior::Background),
+            ("close-pref-quit", CloseBehavior::Quit),
+        ]
+        .map(|(key, value)| (key, value, value.label(zh))),
+        false,
         palette,
+        |state: &mut State, value| {
+            if let Some(s) = state {
+                s.set_close_behavior(value);
+            }
+        },
     );
     col().w(right_w).gap(16.0).child(setting_card(
                 if zh { "关闭与后台托盘" } else { "Close & Background Tray" },
@@ -1116,41 +994,13 @@ fn about_url_btn(
     url: &'static str,
     style: PillStyle,
 ) -> El {
-    let mut r = row()
-        .key(key)
-        .role("button")
-        .label(title.to_owned())
-        .focusable(true)
-        .h(32.0)
-        .px(12.0)
-        .gap(6.0)
-        .radius(16.0)
-        .items_center()
-        .justify_center()
-        .fill(style.bg)
-        .hover_brightness(1.06);
-    if let Some(bc) = style.border {
-        r = r.border(1.0, bc);
-    }
-    if let Some(ic) = ic {
-        r = r.child(icon_el(ic, 14.0, style.fg));
-    }
-    crate::ui::apply_press_feel(r.child(label(title, 13.0, 500.0, style.fg))).on_press(
-        move |_: &mut State, tx: &mut Tx| {
-            let _ = tx.open_url(url);
-        },
-    )
+    pill_btn(key, ic, title, 32.0, 12.0, style, move |_: &mut State, tx: &mut Tx| {
+        let _ = tx.open_url(url);
+    })
 }
 
 fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
     let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
-    let keycap = |value: &str| {
-        el().px(10.0)
-            .py(5.0)
-            .radius(7.0)
-            .fill(palette.active_tint_bg())
-            .child(label(value, 12.0, 600.0, palette.accent_fg))
-    };
 
     let bg_img = about_backdrop(&s.img_cache, palette.is_dark);
     let badge_bg = if palette.is_dark {
@@ -1263,28 +1113,17 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
     };
 
     let check_btn = if let Some(url) = available_url {
-        let style = palette.primary_pill();
-        let text = tr("前往下载", "Download");
-        crate::ui::apply_press_feel(
-            row()
-                .key("about-check-updates")
-                .role("button")
-                .label(text.to_owned())
-                .focusable(true)
-                .h(32.0)
-                .px(12.0)
-                .gap(6.0)
-                .radius(16.0)
-                .items_center()
-                .justify_center()
-                .fill(style.bg)
-                .hover_brightness(1.06)
-                .child(icon_el(&icons::DOWNLOAD, 14.0, style.fg))
-                .child(label(text, 13.0, 500.0, style.fg)),
+        pill_btn(
+            "about-check-updates",
+            Some(&icons::DOWNLOAD),
+            tr("前往下载", "Download"),
+            32.0,
+            12.0,
+            palette.primary_pill(),
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url(&url);
+            },
         )
-        .on_press(move |_: &mut State, tx: &mut Tx| {
-            let _ = tx.open_url(&url);
-        })
     } else {
         let text = if s.updater.checking {
             tr("检查中…", "Checking…")
@@ -1435,7 +1274,7 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             setting_row(
                 tr("运行环境", "Platform"),
                 std::env::consts::ARCH,
-                keycap(std::env::consts::OS),
+                keycap(std::env::consts::OS, palette),
                 palette,
             ),
             setting_row(
@@ -1449,18 +1288,14 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                     None,
                     "AGPL-3.0",
                     updater::LICENSE_URL,
-                    PillStyle {
-                        bg: palette.active_tint_bg(),
-                        fg: palette.accent_fg,
-                        border: None,
-                    },
+                    palette.tinted_pill(),
                 ),
                 palette,
             ),
             setting_row(
                 tr("核心依赖", "Dependencies"),
                 "Rune (MIT) · roxmltree (MIT / Apache-2.0) · Lucide (ISC) · OpenCC",
-                keycap("Rust"),
+                keycap("Rust", palette),
                 palette,
             ),
         ],
@@ -1485,7 +1320,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn narrow_settings_show_all_categories_without_horizontal_scrolling() {
+    fn narrow_settings_reach_every_category_without_horizontal_scrolling() {
         use crate::ui::Locale;
         for (width, locale) in [
             (320.0, Locale::EnUs),
@@ -1504,15 +1339,34 @@ mod tests {
                 rune::Env::new(false, 2.0),
             );
             rt.frame(0.0);
-            let [left, top, w, h] = rt.presented("settings-strip").unwrap().0;
-            assert!(left >= 0.0 && left + w <= width);
-            for tab in SettingsTab::ALL {
-                let key = format!("set-tab-{tab:?}");
-                let [x, y, tw, th] = rt.presented(&key).unwrap().0;
-                assert!(x >= left && x + tw <= left + w, "{key} @ {width}");
-                assert!(y >= top && y + th <= top + h, "{key} @ {width}");
+            if rune::popup_menu_supported() {
+                assert!(rt.presented("settings-strip").is_none());
+                let [x, _, w, _] = rt.presented("settings-picker").unwrap().0;
+                assert!(x >= 0.0 && x + w <= width);
+                rt.click("settings-picker");
+                rt.frame(0.016);
+                let menu = rt.popup_menu().unwrap();
+                assert_eq!(menu.selected_id(), Some("set-tab-Appearance"));
+                for tab in SettingsTab::ALL {
+                    let item = menu.find(&tab_key(tab)).unwrap();
+                    assert_eq!(item.title(), tab.label(locale.is_zh()));
+                }
+                rt.resolve_popup(None).unwrap();
+                assert_eq!(rt.state.as_ref().unwrap().pages.settings_tab, SettingsTab::Appearance);
+                rt.click("settings-picker");
+                rt.frame(0.016);
+                rt.resolve_popup(Some("set-tab-About")).unwrap();
+            } else {
+                let [left, top, w, h] = rt.presented("settings-strip").unwrap().0;
+                assert!(left >= 0.0 && left + w <= width);
+                for tab in SettingsTab::ALL {
+                    let key = tab_key(tab);
+                    let [x, y, tw, th] = rt.presented(&key).unwrap().0;
+                    assert!(x >= left && x + tw <= left + w, "{key} @ {width}");
+                    assert!(y >= top && y + th <= top + h, "{key} @ {width}");
+                }
+                rt.click("set-tab-About");
             }
-            rt.click("set-tab-About");
             assert_eq!(rt.state.as_ref().unwrap().pages.settings_tab, SettingsTab::About);
         }
     }

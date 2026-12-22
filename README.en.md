@@ -61,6 +61,8 @@ flowchart LR
         SemVer["SemVer & Beta Update Channel"]
     end
     Native --> App["apps/splayer (Rune UI)"]
+    UI["splayer-ui"] --> App
+    State["splayer-state"] --> App
     Core --> App
     App --> Targets["macOS · Windows · Linux · iOS · Android · Web (WASM)"]
 ```
@@ -69,9 +71,10 @@ flowchart LR
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Single workspace targeting desktop, mobile, and WebAssembly (`Cargo.toml`). |
 | **Cross-Platform UI** | **Rune** (pinned commit `4434ae9`) | GPU-accelerated native rendering, media playback, tray, SVG/image caching, text editing, virtual lists, and `web-browser` WASM boot. |
+| **[Design system](crates/splayer-ui/README.md)** | `splayer-ui` | Theme colors, brand assets, responsive layouts, navigation, settings controls and song rows. |
 | **Shared Core (`splayer-core`)** | Pure Rust + `serde` + `roxmltree` | Host-independent playback clock, queue, `.ttml`/`.yrc`/`.qrc`/`.lrc` parsers, request sequence guards, cache policy, sanitized NetEase models, and SemVer update channel selection. |
 | **Native Services (`splayer-native`)** | `rusqlite`, `lofty`, `walkdir`, `reqwest`, `tokio`, `sha2`, `aes` | SQLite library, scanner, CUE parsing, tag editor, local audio proxy, UNM source resolver, offline cache, legacy account migration, EAPI client, and GitHub Releases update check. |
-| **Icons & Text Conversion** | **Lucide** (ISC) · **OpenCC** | Crisp vector UI icons extracted to `apps/splayer/src/icons.rs` and Simplified/Traditional Chinese mapping in `crates/splayer-native/src/zh.rs`. |
+| **Icons & Text Conversion** | **Lucide** (ISC) · **OpenCC** | Crisp vector UI icons extracted to `crates/splayer-ui/src/icons.rs` and Simplified/Traditional Chinese mapping in `crates/splayer-zh/src/lib.rs`. |
 
 ### Repository Layout
 
@@ -80,7 +83,10 @@ Rplayer/
 ├── apps/splayer/          # Rune cross-platform client (UI, views, settings, updater, tray, brand, Web entry)
 ├── crates/
 │   ├── splayer-core/      # Host-independent core (playback, queue, lyrics, requests, cache, netease, update)
-│   └── splayer-native/    # Native services (SQLite library, scanner, CUE, tags, proxy, UNM, migration, EAPI, update)
+│   ├── splayer-native/    # Native services (SQLite library, scanner, CUE, tags, proxy, UNM, migration, EAPI, update)
+│   ├── splayer-state/     # Page models, session restoration, listening statistics and desktop controls
+│   ├── splayer-ui/        # Design system, icons, brand assets and shared Rune components
+│   └── splayer-zh/        # Simplified and Traditional Chinese conversion tables
 ├── assets/brand/          # Rplayer original brand vector masters & palette tokens
 ├── packaging/             # Multi-platform icons, macOS AppIcon.icon, Windows NSIS, Linux desktop, iOS/Android manifests
 ├── scripts/               # Sample generation, macOS install script, multi-platform packaging & brand tests
@@ -188,7 +194,7 @@ Not yet. Streaming server connectors and online audio downloads are unavailable 
 
 Rplayer evolved from SPlayer-Tauri, with UI and interaction design inspired by [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) (@imsyy). `crates/splayer-native` reuses local library, CUE, tag, scanner, audio proxy, and source-resolver modules originally written in `src-tauri`; Rplayer's brand vector masters (`assets/brand/`, `packaging/`), `splayer-core`, and the Rune client (`apps/splayer/`) are created and rewritten for the cross-platform architecture.
 
-- **Key Dependencies & Assets**: [Rune](https://github.com/anomalyco/rune) (MIT), [roxmltree](https://github.com/RazrFalcon/roxmltree) (MIT / Apache-2.0), [Lucide](https://github.com/lucide-icons/lucide) icons (ISC, extracted to `apps/splayer/src/icons.rs`), and OpenCC conversion tables (`crates/splayer-native/src/zh.rs`).
+- **Key Dependencies & Assets**: [Rune](https://github.com/anomalyco/rune) (MIT), [roxmltree](https://github.com/RazrFalcon/roxmltree) (MIT / Apache-2.0), [Lucide](https://github.com/lucide-icons/lucide) icons (ISC, extracted to `crates/splayer-ui/src/icons.rs`), and OpenCC conversion tables (`crates/splayer-zh/src/lib.rs`).
 - **Credits & Upstream Heritage**: [SPlayer](https://github.com/SPlayer-Dev/SPlayer), [UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server).
 - **Historical Baseline (commit `a484fb2`)**: [Tauri](https://tauri.app/), [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics), and [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced).
 

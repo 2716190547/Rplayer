@@ -4,11 +4,11 @@ use crate::{
     CommentPanel, CommentTab, Session, State,
     color::alpha,
     icons, lyrics,
-    pages::{LayoutMode, ModalKind, PageId},
+    pages::{FavoriteTab, LayoutMode, ModalKind, PageId},
     ui::{
         LayoutClass, Palette, PillStyle, PlayButtonStyle, Strings, ThemeMode, badge, cover_art,
-        icon_btn, icon_button_base, icon_el, label, label_color, like_action, motion, pill_btn,
-        play_pause_button, seek_bar, sidebar_item, swap_icon, tabular_label, timestamp, volume_bar,
+        icon_btn, icon_button_base, icon_el, label, label_color, like_action, motion, nav_row, pill_btn,
+        play_pause_button, seek_bar, swap_icon, tabular_label, timestamp, volume_bar,
     },
 };
 use rune::{
@@ -123,7 +123,7 @@ pub fn sidebar(
                         } else {
                             "Close menu"
                         },
-                        28.0,
+                        36.0,
                         16.0,
                         palette.muted,
                         palette.hover_bg(),
@@ -157,281 +157,155 @@ pub fn sidebar(
                 }),
         );
 
-    let mut menu = col()
-        .w_full()
-        .px(if collapsed { 8.0 } else { 10.0 })
-        .gap(1.0);
-
-    // 第 1 组：发现与本地曲库
-    if !collapsed {
-        menu = menu.child(el().px(10.0).pt(3.0).pb(2.0).child(label(
-            strings.group_discover,
-            10.5,
-            600.0,
-            palette.subtle,
-        )));
-    }
-    let discover_items: [(&'static str, &'static rune::Icon, &'static str, PageId); 6] = [
-        ("nav-home", &icons::HOUSE, strings.nav_home, PageId::Home),
-        (
-            "nav-library",
-            &icons::LIBRARY,
-            strings.nav_library,
-            PageId::Library,
-        ),
-        (
-            "nav-artists",
-            &icons::USERS,
-            strings.nav_artists,
-            PageId::Artists,
-        ),
-        (
-            "nav-albums",
-            &icons::DISC_3,
-            strings.nav_albums,
-            PageId::Albums,
-        ),
-        (
-            "nav-folders",
-            &icons::FOLDER,
-            strings.nav_folders,
-            PageId::Folders,
-        ),
-        (
-            "nav-stats",
-            &icons::BAR_CHART,
-            strings.nav_stats,
-            PageId::Stats,
-        ),
-    ];
-    for (key, ic, title, target) in discover_items {
-        menu = menu.child(
-            sidebar_item(key, ic, title, page == target, collapsed, palette, None).on_press(
-                move |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.navigate(target);
-                        s.fullscreen = false;
-                        s.mobile_drawer_open = false;
-                    }
-                },
-            ),
-        );
-    }
-
-    menu = menu.child(
-        el().w_full().px(6.0).py(4.0).child(
-            el().w_full()
-                .h(1.0)
-                .fill(Color::srgb(palette.border_subtle)),
-        ),
-    );
-
-    // 第 2 组：个人音乐
-    if !collapsed {
-        menu = menu.child(el().px(10.0).pt(1.0).pb(2.0).child(label(
-            strings.group_personal,
-            10.5,
-            600.0,
-            palette.subtle,
-        )));
-    }
-    let liked_count = s.pages.total_liked_count();
-    let liked_badge = if !collapsed && liked_count > 0 {
-        Some(badge(
-            &liked_count.to_string(),
-            palette.accent_soft(0.14),
-            palette.accent_fg,
-            None,
-        ))
-    } else {
-        None
+    let inset = if collapsed { 8.0 } else { 10.0 };
+    let item = |key: String, ic: &'static rune::Icon, title: &str, active, trailing: Option<El>| {
+        let fg = if active { palette.accent_fg } else { palette.muted };
+        let row = nav_row(key, "sidebar-active-pill", title, active, palette)
+            .w_full()
+            .h(if drawer_mode { 40.0 } else { 32.0 });
+        if collapsed {
+            return row.justify_center().help(title.to_owned()).child(icon_el(ic, 17.0, fg));
+        }
+        row.px(10.0)
+            .gap(9.0)
+            .child(icon_el(ic, 15.5, fg))
+            .child(
+                label(title, 13.0, if active { 600.0 } else { 500.0 }, fg)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .children(trailing)
     };
-    menu = menu.child(
-        sidebar_item(
-            "nav-liked",
-            &icons::HEART,
-            strings.nav_liked,
-            page == PageId::Liked,
-            collapsed,
-            palette,
-            liked_badge,
-        )
-        .on_press(|state: &mut State| {
+    let count = |n: usize| tabular_label(&n.to_string(), 11.0, 500.0, palette.subtle);
+    let link = |key: &'static str, ic, title: &str, target| {
+        let trailing = match target {
+            PageId::Liked if !collapsed => {
+                let n = s.pages.total_liked_count();
+                (n > 0).then(|| badge(&n.to_string(), palette.accent_soft(0.14), palette.accent_fg, None))
+            }
+            PageId::Cloud if !collapsed && s.pages.cloud_count > 0 => Some(count(s.pages.cloud_count)),
+            _ => None,
+        };
+        item(key.into(), ic, title, page == target, trailing).on_press(move |state: &mut State| {
             if let Some(s) = state {
-                s.pages.navigate(PageId::Liked);
+                s.pages.navigate(target);
                 s.fullscreen = false;
                 s.mobile_drawer_open = false;
             }
-        }),
-    );
-    let personal_items: [(&'static str, &'static rune::Icon, &'static str, PageId); 6] = [
-        (
-            "nav-favorites",
-            &icons::BOOKMARK,
-            strings.nav_favorites,
-            PageId::Favorites,
-        ),
-        (
-            "nav-daily",
-            &icons::CALENDAR,
-            strings.nav_daily,
-            PageId::Daily,
-        ),
-        ("nav-cloud", &icons::CLOUD, strings.nav_cloud, PageId::Cloud),
-        (
-            "nav-download",
-            &icons::DOWNLOAD,
-            strings.nav_download,
-            PageId::Download,
-        ),
-        (
-            "nav-streaming",
-            &icons::RADIO,
-            strings.nav_streaming,
-            PageId::Streaming,
-        ),
-        (
-            "nav-history",
-            &icons::HISTORY,
-            strings.nav_history,
-            PageId::History,
-        ),
-    ];
-    for (key, ic, title, target) in personal_items {
-        let trailing = if target == PageId::Cloud && !collapsed && s.pages.cloud_count > 0 {
-            Some(label(
-                &s.pages.cloud_count.to_string(),
-                11.0,
-                500.0,
-                palette.subtle,
-            ))
-        } else {
-            None
-        };
-        menu = menu.child(
-            sidebar_item(key, ic, title, page == target, collapsed, palette, trailing).on_press(
-                move |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.navigate(target);
-                        s.fullscreen = false;
-                        s.mobile_drawer_open = false;
-                    }
-                },
-            ),
-        );
-    }
+        })
+    };
+    let divider = || {
+        el().w_full().px(6.0).py(4.0).child(
+            el().w_full().h(1.0).fill(Color::srgb(palette.border_subtle)),
+        )
+    };
+    let heading = |title: &str| {
+        row()
+            .w_full()
+            .px(10.0)
+            .h(22.0)
+            .items_center()
+            .justify_between()
+            .child(label(title, 10.5, 600.0, palette.subtle))
+    };
+    let mut menu = col()
+        .w_full()
+        .px(inset)
+        .gap(1.0)
+        .children((!collapsed).then(|| heading(strings.group_discover)))
+        .child(link("nav-home", &icons::HOUSE, strings.nav_home, PageId::Home))
+        .child(link("nav-library", &icons::LIBRARY, strings.nav_library, PageId::Library))
+        .child(link("nav-artists", &icons::USERS, strings.nav_artists, PageId::Artists))
+        .child(link("nav-albums", &icons::DISC_3, strings.nav_albums, PageId::Albums))
+        .child(link("nav-folders", &icons::FOLDER, strings.nav_folders, PageId::Folders))
+        .child(link("nav-stats", &icons::BAR_CHART, strings.nav_stats, PageId::Stats))
+        .child(divider())
+        .children((!collapsed).then(|| heading(strings.group_personal)))
+        .child(link("nav-liked", &icons::HEART, strings.nav_liked, PageId::Liked))
+        .child(link("nav-favorites", &icons::BOOKMARK, strings.nav_favorites, PageId::Favorites))
+        .child(link("nav-daily", &icons::CALENDAR, strings.nav_daily, PageId::Daily))
+        .child(link("nav-cloud", &icons::CLOUD, strings.nav_cloud, PageId::Cloud))
+        .child(link("nav-download", &icons::DOWNLOAD, strings.nav_download, PageId::Download))
+        .child(link("nav-streaming", &icons::RADIO, strings.nav_streaming, PageId::Streaming))
+        .child(link("nav-history", &icons::HISTORY, strings.nav_history, PageId::History));
 
-    // 第 3 组：我的歌单（含 + 新建按钮）
     if !collapsed {
-        menu = menu
-            .child(
-                el().w_full().px(6.0).py(4.0).child(
-                    el().w_full()
-                        .h(1.0)
-                        .fill(Color::srgb(palette.border_subtle)),
-                ),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .px(10.0)
-                    .pb(2.0)
-                    .items_center()
-                    .justify_between()
-                    .child(label(strings.group_playlists, 10.5, 600.0, palette.subtle))
-                    .child(
-                        icon_btn(
-                            "sidebar-create-playlist",
-                            &icons::PLUS,
-                            strings.tr("新建歌单", "Create playlist"),
-                            22.0,
-                            14.0,
-                            palette.muted,
-                            palette.hover_bg(),
-                        )
-                        .on_press(|state: &mut State| {
-                            if let Some(s) = state {
-                                s.new_playlist_input.replace_text("");
-                                s.modal_kind = Some(ModalKind::CreatePlaylist);
-                            }
-                        }),
-                    ),
-            );
-        for pl in s.pages.playlists.iter().take(24) {
-            let pl_id = pl.id.clone();
+        const PLAYLIST_LIMIT: usize = 24;
+        let playlists = &s.pages.playlists;
+        let create_size = if drawer_mode { 36.0 } else { 22.0 };
+        let create = icon_btn(
+            "sidebar-create-playlist",
+            &icons::PLUS,
+            strings.tr("新建歌单", "Create playlist"),
+            create_size,
+            14.0,
+            palette.muted,
+            palette.hover_bg(),
+        )
+        .on_press(|state: &mut State| {
+            if let Some(s) = state {
+                s.new_playlist_input.replace_text("");
+                s.modal_kind = Some(ModalKind::CreatePlaylist);
+            }
+        });
+        menu = menu.child(divider()).child(
+            heading(strings.group_playlists)
+                .h(create_size)
+                .child(create),
+        );
+        for pl in playlists.iter().take(PLAYLIST_LIMIT) {
+            let id = pl.id.clone();
             let active = page == PageId::Collection
-                && s.pages.selected_playlist.as_deref() == Some(pl.id.as_str());
-            let count = if pl.is_online {
-                pl.track_count
-            } else {
-                pl.track_ids.len()
-            };
+                && s.pages.selected_playlist.as_deref() == Some(id.as_str());
             menu = menu.child(
-                sidebar_item(
-                    format!("nav-pl-{}", pl.id),
-                    &icons::LIST_MUSIC,
+                item(
+                    format!("nav-pl-{id}"),
+                    if pl.is_online { &icons::CLOUD } else { &icons::LIST_MUSIC },
                     &pl.name,
                     active,
-                    false,
-                    palette,
-                    Some(label(&count.to_string(), 11.0, 500.0, palette.subtle)),
+                    Some(count(pl.song_count())),
                 )
+                .help(pl.name.clone())
                 .on_press(move |state: &mut State| {
                     if let Some(s) = state {
-                        s.open_playlist(&pl_id);
+                        s.open_playlist(&id);
                         s.mobile_drawer_open = false;
+                    }
+                }),
+            );
+        }
+        if playlists.len() > PLAYLIST_LIMIT {
+            menu = menu.child(
+                item(
+                    "nav-all-playlists".into(),
+                    &icons::CHEVRON_RIGHT,
+                    strings.tr("查看全部歌单", "All playlists"),
+                    false,
+                    Some(count(playlists.len())),
+                )
+                .on_press(|state: &mut State| {
+                    if let Some(s) = state {
+                        s.pages.favorite_tab = FavoriteTab::Playlists;
+                        s.pages.navigate(PageId::Favorites);
+                        s.mobile_drawer_open = false;
+                        s.fullscreen = false;
                     }
                 }),
             );
         }
     }
 
-    // 底部快捷区：设置 & 首启引导（完成或已登录时自动隐藏引导入口）。
     let show_onboarding = !s.onboarding_completed && !s.pages.is_logged_in();
-    let mut footer = col()
+    let footer = col()
         .w_full()
-        .px(if collapsed { 8.0 } else { 10.0 })
+        .px(inset)
         .py(6.0)
         .gap(1.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], Color::srgb(palette.border_subtle))
-        .child(
-            sidebar_item(
-                "nav-settings",
-                &icons::SETTINGS,
-                strings.nav_settings,
-                page == PageId::Settings,
-                collapsed,
-                palette,
-                None,
-            )
-            .on_press(|state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(PageId::Settings);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            }),
-        );
-    if show_onboarding {
-        footer = footer.child(
-            sidebar_item(
-                "nav-onboarding",
-                &icons::SPARKLES,
-                strings.nav_onboarding,
-                page == PageId::Onboarding,
-                collapsed,
-                palette,
-                None,
-            )
-            .on_press(|state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.navigate(PageId::Onboarding);
-                    s.fullscreen = false;
-                    s.mobile_drawer_open = false;
-                }
-            }),
-        );
-    }
+        .child(link("nav-settings", &icons::SETTINGS, strings.nav_settings, PageId::Settings))
+        .children(show_onboarding.then(|| {
+            link("nav-onboarding", &icons::SPARKLES, strings.nav_onboarding, PageId::Onboarding)
+        }));
 
     let mut aside = col()
         .key("desktop-sidebar")

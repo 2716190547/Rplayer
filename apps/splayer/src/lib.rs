@@ -2647,6 +2647,54 @@ mod tests {
     }
 
     #[test]
+    fn compact_liked_tabs_share_the_whole_row() {
+        for (width, locale) in [(320.0, Locale::EnUs), (390.0, Locale::ZhCn)] {
+            let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+            s.pages.page = PageId::Liked;
+            s.locale = locale;
+            s.motion_enabled = false;
+            let mut rt = Runtime::new(Some(s), view, (width, 820.0), Env::new(false, 2.0));
+            rt.frame(0.0);
+            let [x, _, w, _] = rt.presented("page-Liked").unwrap().0;
+            let [left, y, local, _] = rt.presented("liked-local").unwrap().0;
+            let [right, y2, online, _] = rt.presented("liked-online").unwrap().0;
+            assert_eq!(y, y2);
+            assert!((local - online).abs() <= 1.0);
+            assert!(left >= x && left - x <= 4.0);
+            assert!((x + w - right - online).abs() <= 4.0);
+            assert!((0.0..=3.0).contains(&(right - left - local)));
+            rt.click("liked-online");
+            assert_eq!(rt.state.as_ref().unwrap().pages.liked_tab, LikedTab::Online);
+            rt.click("liked-local");
+            assert_eq!(rt.state.as_ref().unwrap().pages.liked_tab, LikedTab::Local);
+        }
+    }
+
+    #[test]
+    fn drawer_links_to_playlists_beyond_the_shortcuts() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.favorite_tab = pages::FavoriteTab::Artists;
+        s.mobile_drawer_open = true;
+        s.motion_enabled = false;
+        let sample = s.pages.playlists[0].clone();
+        s.pages.playlists = (0..25)
+            .map(|i| pages::PlaylistBrief {
+                id: format!("list-{i}"),
+                ..sample.clone()
+            })
+            .collect();
+        let mut rt = Runtime::new(Some(s), view, (390.0, 820.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.scroll_to_bottom_instant("sidebar-scroll"));
+        rt.frame(0.016);
+        rt.click("nav-all-playlists");
+        let s = rt.state.as_ref().unwrap();
+        assert!(!s.mobile_drawer_open);
+        assert_eq!(s.pages.page, PageId::Favorites);
+        assert_eq!(s.pages.favorite_tab, pages::FavoriteTab::Playlists);
+    }
+
+    #[test]
     fn settings_sections_expose_actions_on_desktop_and_mobile() {
         use pages::SettingsTab::*;
         for (tab, key) in [
@@ -3770,6 +3818,8 @@ mod tests {
         use rune::TouchPhase;
         for (w, h, keyboard) in [
             (390.0, 844.0, 0.0),
+            // 扣除安全区和页面边距后宽 470，卡片内的歌曲行宽 452，仍走紧凑布局。
+            (526.0, 844.0, 0.0),
             (720.0, 375.0, 0.0),
             (360.0, 640.0, 320.0),
         ] {

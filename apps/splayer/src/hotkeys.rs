@@ -633,8 +633,15 @@ mod tests {
             rt.click("local-play");
             rt.frame(0.016);
             assert!(rt.state.as_ref().unwrap().hotkeys.recording.is_some());
-            rt.click("set-tab-Player");
+            if rt.find("settings-picker").is_some() {
+                rt.click("settings-picker");
+                rt.frame(0.016);
+                rt.resolve_popup(Some("set-tab-Player")).unwrap();
+            } else {
+                rt.click("set-tab-Player");
+            }
             rt.frame(0.016);
+            assert_eq!(rt.state.as_ref().unwrap().pages.settings_tab, SettingsTab::Player);
             assert_eq!(rt.state.as_ref().unwrap().hotkeys.recording, None);
         }
     }

@@ -61,6 +61,8 @@ flowchart LR
         SemVer["SemVer 与 Beta 通道筛选"]
     end
     Native --> App["apps/splayer（Rune 界面）"]
+    UI["splayer-ui"] --> App
+    State["splayer-state"] --> App
     Core --> App
     App --> Targets["macOS · Windows · Linux · iOS · Android · Web (WASM)"]
 ```
@@ -69,9 +71,10 @@ flowchart LR
 | --- | --- | --- |
 | **语言与工具链** | **Rust `1.100.0`** | 统一工作区构建桌面、移动与 WebAssembly 目标（见 [`Cargo.toml`](Cargo.toml)）。 |
 | **跨平台 UI 框架** | **Rune**（锁定提交 `4434ae9`） | GPU 原生绘制、音频播放、系统托盘、SVG/图像缓存、文本编辑、虚拟列表与 `web-browser` WASM 启动。 |
+| **[设计系统](crates/splayer-ui/README.md)** | `splayer-ui` | 主题色、品牌标识、响应式布局、导航、设置控件与歌曲行。 |
 | **共享核心（`splayer-core`）** | 纯 Rust + `serde` + `roxmltree` | 无宿主依赖的播放时钟、队列、歌词解析、请求编号防竞态、缓存策略、脱敏网易云模型与 SemVer 更新比较。 |
 | **原生服务（`splayer-native`）** | `rusqlite`、`lofty`、`walkdir`、`reqwest`、`tokio`、`sha2`、`aes` | SQLite 曲库、扫描器、CUE 解析、标签编辑、音频代理、UNM 解析、离线缓存、账号迁移、EAPI 客户端与更新检查。 |
-| **图标与简繁转换** | **Lucide** (ISC) · **OpenCC** | 图标提取至 `apps/splayer/src/icons.rs`，简繁映射位于 `crates/splayer-native/src/zh.rs`。 |
+| **图标与简繁转换** | **Lucide** (ISC) · **OpenCC** | 图标提取至 `crates/splayer-ui/src/icons.rs`，简繁映射位于 `crates/splayer-zh/src/lib.rs`。 |
 
 ### 仓库结构
 
@@ -80,7 +83,10 @@ Rplayer/
 ├── apps/splayer/          # Rune 跨平台客户端（界面、设置、关于与更新状态、托盘、品牌与 Web 入口）
 ├── crates/
 │   ├── splayer-core/      # 无宿主依赖共享核心（播放、队列、歌词、请求编号、缓存、网易云模型、SemVer 更新）
-│   └── splayer-native/    # 原生服务（SQLite、扫描、CUE、标签编辑、代理、UNM、迁移、EAPI、GitHub Releases 检测）
+│   ├── splayer-native/    # 原生服务（SQLite、扫描、CUE、标签编辑、代理、UNM、迁移、EAPI、GitHub Releases 检测）
+│   ├── splayer-state/     # 页面状态、现场恢复、听歌统计与桌面控制
+│   ├── splayer-ui/        # 设计系统、图标、品牌标识与共享 Rune 组件
+│   └── splayer-zh/        # 繁简映射表
 ├── assets/brand/          # Rplayer 品牌矢量原稿与配色令牌
 ├── packaging/             # 多端图标、macOS AppIcon.icon、Windows NSIS、Linux desktop、Android/iOS 清单
 ├── scripts/               # 样本生成、macOS 安装脚本、多平台打包与品牌资产校验脚本
@@ -188,7 +194,7 @@ Rplayer 是一款基于 **Rust + Rune** 构建的开源跨平台音乐播放器�
 
 Rplayer 演进自 SPlayer-Tauri，界面与交互设计参考自 [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)（@imsyy）。`crates/splayer-native` 复用了原 `src-tauri` 的本地曲库、CUE、标签、扫描、音频代理与音源解析模块；品牌图形（`assets/brand/`、`packaging/`）、共享核心 `splayer-core` 与 Rune 客户端（`apps/splayer/`）为本项目面向全平台架构的重构与重写部分。
 
-- **主要依赖与素材**：[Rune](https://github.com/anomalyco/rune)（MIT）、[roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT / Apache-2.0）、[Lucide](https://github.com/lucide-icons/lucide) 图标集（ISC，提取至 `apps/splayer/src/icons.rs`）与 OpenCC 简繁映射表（`crates/splayer-native/src/zh.rs`）。
+- **主要依赖与素材**：[Rune](https://github.com/anomalyco/rune)（MIT）、[roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT / Apache-2.0）、[Lucide](https://github.com/lucide-icons/lucide) 图标集（ISC，提取至 `crates/splayer-ui/src/icons.rs`）与 OpenCC 简繁映射表（`crates/splayer-zh/src/lib.rs`）。
 - **沿用项目与致谢**：[SPlayer](https://github.com/SPlayer-Dev/SPlayer)、[UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server)。
 - **历史基线（提交 `a484fb2`）曾使用**：[Tauri](https://tauri.app/)、[applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) 与 [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced)。
 

@@ -12,10 +12,11 @@ use crate::{
     },
     playback::ListAction,
     ui::{
-        LayoutClass, Palette, PillStyle, SongRowProps, Strings, badge, clamp_modal_width,
-        cover_art, cover_card, cover_card_img, empty_state, format_duration_ms, grid_card_w,
-        grid_cols, icon_el, label, modal_card, modal_shell, motion, pill_btn, section_header,
-        seg_tab, segmented_tabs, song_row, tabular_label, timestamp,
+        LayoutClass, Palette, PillStyle, SONG_COMPACT_WIDTH, SONG_LIST_INSET, SongRowProps, Strings,
+        badge, clamp_modal_width, cover_art, cover_card, cover_card_img, empty_state,
+        format_duration_ms, grid_card_w, grid_cols, icon_el, label, modal_card, modal_shell, motion,
+        pill_btn, section_header, segmented_tabs, song_album_width, song_list, song_row,
+        song_row_height, tabular_label, timestamp,
     },
 };
 use rune::{
@@ -65,6 +66,7 @@ fn virtual_songs(
     get: impl Fn(&Session, usize) -> &CatalogRow + Clone + 'static,
     key: fn(&CatalogRow, usize) -> String,
 ) -> El {
+    let row_w = w - SONG_LIST_INSET;
     let get_key = get.clone();
     col()
         .w_full()
@@ -72,12 +74,12 @@ fn virtual_songs(
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             count,
-            if w - 18.0 < 460.0 { 56.0 } else { 52.0 },
+            song_row_height(row_w),
             move |state: &State, idx| key(get_key(state.as_ref().unwrap(), idx), idx).into(),
             move |state: &State, idx| {
                 let s = state.as_ref().unwrap();
                 let item = get(s, idx);
-                catalog_song_row(s, item, idx, key(item, idx), palette, w - 18.0)
+                catalog_song_row(s, item, idx, key(item, idx), palette, row_w)
             },
         )
 }
@@ -816,11 +818,7 @@ fn home_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     for pl in s.pages.playlists.iter().take(4) {
         let pl_id = pl.id.clone();
         let pl_img = s.image_for(pl.cover_url.as_deref(), 256.0);
-        let count = if pl.is_online {
-            pl.track_count
-        } else {
-            pl.track_ids.len()
-        };
+        let count = pl.song_count();
         pl_cards.push(
             cover_card_img(
                 format!("home-pl-{}", pl.id),
@@ -1118,7 +1116,8 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
             )),
     );
 
-    let compact_tbl = w < 460.0;
+    let row_w = w - SONG_LIST_INSET;
+    let compact_tbl = row_w < SONG_COMPACT_WIDTH;
     let table_head = row()
         .w_full()
         .h(34.0)
@@ -1142,26 +1141,22 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
             600.0,
             palette.subtle,
         )))
-        .child(if w >= 560.0 {
-            el().w((w * 0.24).clamp(110.0, 210.0)).child(label(
+        .children(song_album_width(row_w).map(|album_w| {
+            el().w(album_w).child(label(
                 if zh { "专辑" } else { "Album" },
                 11.5,
                 600.0,
                 palette.subtle,
             ))
-        } else {
-            el()
-        })
-        .child(if w >= 460.0 {
+        }))
+        .children((!compact_tbl).then(|| {
             el().w(48.0).child(label(
                 if zh { "格式" } else { "Fmt" },
                 11.5,
                 600.0,
                 palette.subtle,
             ))
-        } else {
-            el()
-        })
+        }))
         .child(
             el().w(if compact_tbl { 38.0 } else { 44.0 }).child(
                 row()
@@ -1172,18 +1167,7 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         )
         .child(el().w(36.0));
 
-    let mut table = col()
-        .w_full()
-        .pt(6.0)
-        .pr(6.0)
-        .pb(6.0)
-        .pl(6.0)
-        .gap(2.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle))
-        .child(table_head);
+    let mut table = song_list(palette).child(table_head);
 
     if total == 0 {
         table = table.child(empty_state(
@@ -1203,32 +1187,15 @@ fn library_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         ));
     } else {
         table = table.child(
-            col()
-                .key("library-rows")
-                .w_full()
-                .gap(2.0)
-                .growth(rune::GrowthSpec::default())
-                .virtual_rows(
-                    total,
-                    if compact_tbl { 56.0 } else { 52.0 },
-                    |state: &State, idx| {
-                        let pages = &state.as_ref().expect("曲库已初始化").pages;
-                        format!("lib-row-{}", pages.library_row(idx).id).into()
-                    },
-                    move |state: &State, idx| {
-                        let s = state.as_ref().expect("曲库已初始化");
-                        let item = s.pages.library_row(idx);
-                        catalog_song_row(
-                            s,
-                            item,
-                            idx,
-                            format!("lib-row-{}", item.id),
-                            palette,
-                            w - 18.0,
-                        )
-                    },
-                )
-                .virtual_rows_version((s.pages.demo_loaded, s.pages.sort_order as u8)),
+            virtual_songs(
+                total,
+                w,
+                palette,
+                |s, i| s.pages.library_row(i),
+                |item, _| format!("lib-row-{}", item.id),
+            )
+            .key("library-rows")
+            .virtual_rows_version((s.pages.demo_loaded, s.pages.sort_order as u8)),
         );
     }
 
@@ -2369,36 +2336,24 @@ fn list_status(s: &Session, id: &str, shown: usize, total: usize, strings: &Stri
     }
 }
 
+const STACKED_TABS_WIDTH: f32 = 520.0;
+
 fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "liked-local",
-                "seg-liked",
-                if zh { "本地红心" } else { "Local" },
-                s.pages.liked_tab == LikedTab::Local,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.liked_tab = LikedTab::Local;
-                    }
-                },
-            ),
-            seg_tab(
-                "liked-online",
-                "seg-liked",
-                if zh { "在线红心" } else { "Online" },
-                s.pages.liked_tab == LikedTab::Online,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.liked_tab = LikedTab::Online;
-                    }
-                },
-            ),
+        "seg-liked",
+        s.pages.liked_tab,
+        [
+            ("liked-local", LikedTab::Local, strings.tr("本地红心", "Local")),
+            ("liked-online", LikedTab::Online, strings.tr("在线红心", "Online")),
         ],
+        w < STACKED_TABS_WIDTH,
         palette,
+        |state: &mut State, tab| {
+            if let Some(s) = state {
+                s.pages.liked_tab = tab;
+            }
+        },
     );
 
     let subtitle;
@@ -2412,7 +2367,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         .map(|pl| pl.id.as_str())
         .unwrap_or("");
     let load = s.playlist_loads.get(liked_id);
-    let body = if s.pages.liked_tab == LikedTab::Online {
+    let body = if online {
         let logged_in = s.pages.is_logged_in();
         let shown = s.pages.online_liked_tracks.len();
         ready = logged_in && shown > 0 && shown == s.pages.online_liked_ids.len() && load.is_none();
@@ -2515,24 +2470,16 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
             )
         } else {
-            col()
-                .w_full()
-                .px(8.0)
-                .py(8.0)
-                .radius(14.0)
-                .continuous_corners()
-                .fill(Color::srgb(palette.surface))
-                .border(1.0, Color::srgb(palette.border_subtle))
-                .child(
-                    virtual_songs(
-                        shown,
-                        w,
-                        palette,
-                        |s, i| &s.pages.online_liked_tracks[i],
-                        |item, i| format!("oliked-row-{}-{i}", item.id),
-                    )
-                    .key("online-liked-rows"),
+            song_list(palette).child(
+                virtual_songs(
+                    shown,
+                    w,
+                    palette,
+                    |s, i| &s.pages.online_liked_tracks[i],
+                    |item, i| format!("oliked-row-{}-{i}", item.id),
                 )
+                .key("online-liked-rows"),
+            )
         }
     } else {
         let items = std::rc::Rc::new(s.pages.local_liked_indices());
@@ -2555,18 +2502,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
             )
         } else {
-            let mut card = col()
-                .w_full()
-                .pt(8.0)
-                .pr(8.0)
-                .pb(8.0)
-                .pl(8.0)
-                .gap(2.0)
-                .radius(14.0)
-                .continuous_corners()
-                .fill(Color::srgb(palette.surface))
-                .border(1.0, Color::srgb(palette.border_subtle));
-            card = card.child(
+            song_list(palette).child(
                 virtual_songs(
                     items.len(),
                     w,
@@ -2575,24 +2511,11 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                     |item, _| format!("liked-row-{}", item.id),
                 )
                 .key("local-liked-rows"),
-            );
-            card
+            )
         }
     };
 
-    let header = if w < 480.0 {
-        col()
-            .gap(8.0)
-            .child(section_header(
-                strings.nav_liked,
-                subtitle.as_deref(),
-                None,
-                palette,
-            ))
-            .child(tabs)
-    } else {
-        section_header(strings.nav_liked, subtitle.as_deref(), Some(tabs), palette)
-    };
+    let header = section_header(strings.nav_liked, subtitle.as_deref(), Some(tabs), palette);
     let mut actions = row()
         .gap(8.0)
         .child(list_buttons(strings, palette, true, w < 330.0, ready));
@@ -2633,45 +2556,20 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
 fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "fav-pl",
-                "seg-fav",
-                strings.nav_playlists,
-                s.pages.favorite_tab == FavoriteTab::Playlists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.favorite_tab = FavoriteTab::Playlists;
-                    }
-                },
-            ),
-            seg_tab(
-                "fav-al",
-                "seg-fav",
-                strings.nav_albums,
-                s.pages.favorite_tab == FavoriteTab::Albums,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.favorite_tab = FavoriteTab::Albums;
-                    }
-                },
-            ),
-            seg_tab(
-                "fav-ar",
-                "seg-fav",
-                strings.nav_artists,
-                s.pages.favorite_tab == FavoriteTab::Artists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.favorite_tab = FavoriteTab::Artists;
-                    }
-                },
-            ),
+        "seg-fav",
+        s.pages.favorite_tab,
+        [
+            ("fav-pl", FavoriteTab::Playlists, strings.nav_playlists),
+            ("fav-al", FavoriteTab::Albums, strings.nav_albums),
+            ("fav-ar", FavoriteTab::Artists, strings.nav_artists),
         ],
+        w < STACKED_TABS_WIDTH,
         palette,
+        |state: &mut State, tab| {
+            if let Some(s) = state {
+                s.pages.favorite_tab = tab;
+            }
+        },
     );
     let cols = grid_cols(w, 140.0, 14.0, 2, 4);
     let card_w = grid_card_w(w, cols, 14.0);
@@ -2682,11 +2580,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
                 let mut r = row().w_full().gap(14.0);
                 for pl in chunk {
                     let id = pl.id.clone();
-                    let count = if pl.is_online {
-                        pl.track_count
-                    } else {
-                        pl.track_ids.len()
-                    };
+                    let count = pl.song_count();
                     let key = format!("fav-card-{id}");
                     r = r.child(visible_cover(
                         s,
@@ -2831,11 +2725,7 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
         .gap(18.0)
         .child(section_header(
             strings.nav_favorites,
-            Some(if zh {
-                "歌单 / 专辑 / 歌手"
-            } else {
-                "Playlists / Albums / Artists"
-            }),
+            None,
             Some(tabs),
             palette,
         ))
@@ -2851,23 +2741,6 @@ fn favorites_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> E
 
 fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
-    let dates = ["今日推荐", "12月18日", "12月17日"];
-    let mut tabs = Vec::new();
-    for (i, d) in dates.iter().enumerate() {
-        tabs.push(seg_tab(
-            format!("daily-tab-{i}"),
-            "seg-daily",
-            d,
-            s.pages.daily_archive_index == i,
-            palette,
-            move |state: &mut State| {
-                if let Some(s) = state {
-                    s.pages.daily_archive_index = i;
-                }
-            },
-        ));
-    }
-
     let narrow_hero = w < 520.0;
     let hero = row()
         .w_full()
@@ -2927,6 +2800,8 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 ))
                 .child(
                     row()
+                        .w_full()
+                        .flex_wrap()
                         .gap(10.0)
                         .pt(6.0)
                         .child(pill_btn(
@@ -2970,22 +2845,27 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                                 },
                             )
                         } else {
-                            segmented_tabs(tabs, palette)
+                            segmented_tabs(
+                                "seg-daily",
+                                s.pages.daily_archive_index,
+                                [
+                                    ("daily-tab-0", 0, strings.tr("今日推荐", "Today")),
+                                    ("daily-tab-1", 1, strings.tr("12月18日", "Dec 18")),
+                                    ("daily-tab-2", 2, strings.tr("12月17日", "Dec 17")),
+                                ],
+                                narrow_hero,
+                                palette,
+                                |state: &mut State, index| {
+                                    if let Some(s) = state {
+                                        s.pages.daily_archive_index = index;
+                                    }
+                                },
+                            )
                         }),
                 ),
         );
 
-    let mut list = col()
-        .w_full()
-        .pt(8.0)
-        .pr(8.0)
-        .pb(8.0)
-        .pl(8.0)
-        .gap(2.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle));
+    let mut list = song_list(palette);
     let daily_source = if !s.pages.daily_songs.is_empty() {
         &s.pages.daily_songs
     } else {
@@ -2999,7 +2879,7 @@ fn daily_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             idx,
             format!("daily-row-{}-{idx}", item.id),
             palette,
-            w - 18.0,
+            w - SONG_LIST_INSET,
         ));
     }
     if daily_shown < daily_source.len() {
@@ -3148,17 +3028,7 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
             palette,
         )
     } else {
-        let mut card = col()
-            .w_full()
-            .pt(8.0)
-            .pr(8.0)
-            .pb(8.0)
-            .pl(8.0)
-            .gap(2.0)
-            .radius(14.0)
-            .continuous_corners()
-            .fill(Color::srgb(palette.surface))
-            .border(1.0, Color::srgb(palette.border_subtle))
+        let mut card = song_list(palette)
             .child(
                 row()
                     .w_full()
@@ -3216,7 +3086,7 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 idx,
                 format!("cloud-row-{}-{idx}", item.id),
                 palette,
-                w - 18.0,
+                w - SONG_LIST_INSET,
             ));
         }
         if cloud_shown < s.pages.cloud_tracks.len() {
@@ -3285,60 +3155,24 @@ fn cloud_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         .child(body)
 }
 
-fn download_view(s: &Session, strings: &Strings, palette: Palette, _w: f32) -> El {
+fn download_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "dl-all",
-                "seg-dl",
-                if zh { "全部" } else { "All" },
-                s.pages.download_tab == DownloadTab::All,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.download_tab = DownloadTab::All;
-                    }
-                },
-            ),
-            seg_tab(
-                "dl-active",
-                "seg-dl",
-                if zh { "下载中" } else { "Active" },
-                s.pages.download_tab == DownloadTab::Active,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.download_tab = DownloadTab::Active;
-                    }
-                },
-            ),
-            seg_tab(
-                "dl-failed",
-                "seg-dl",
-                if zh { "异常" } else { "Failed" },
-                s.pages.download_tab == DownloadTab::Failed,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.download_tab = DownloadTab::Failed;
-                    }
-                },
-            ),
-            seg_tab(
-                "dl-done",
-                "seg-dl",
-                if zh { "已完成" } else { "Done" },
-                s.pages.download_tab == DownloadTab::Done,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.download_tab = DownloadTab::Done;
-                    }
-                },
-            ),
+        "seg-dl",
+        s.pages.download_tab,
+        [
+            ("dl-all", DownloadTab::All, strings.tr("全部", "All")),
+            ("dl-active", DownloadTab::Active, strings.tr("下载中", "Active")),
+            ("dl-failed", DownloadTab::Failed, strings.tr("异常", "Failed")),
+            ("dl-done", DownloadTab::Done, strings.tr("已完成", "Done")),
         ],
+        w < STACKED_TABS_WIDTH,
         palette,
+        |state: &mut State, tab| {
+            if let Some(s) = state {
+                s.pages.download_tab = tab;
+            }
+        },
     );
     col()
         .w_full()
@@ -3366,60 +3200,24 @@ fn download_view(s: &Session, strings: &Strings, palette: Palette, _w: f32) -> E
         ))
 }
 
-fn streaming_view(s: &Session, strings: &Strings, palette: Palette, _w: f32) -> El {
+fn streaming_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     let zh = strings.zh;
     let tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "st-songs",
-                "seg-stream",
-                if zh { "歌曲" } else { "Songs" },
-                s.pages.streaming_tab == StreamingTab::Songs,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.streaming_tab = StreamingTab::Songs;
-                    }
-                },
-            ),
-            seg_tab(
-                "st-albums",
-                "seg-stream",
-                strings.nav_albums,
-                s.pages.streaming_tab == StreamingTab::Albums,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.streaming_tab = StreamingTab::Albums;
-                    }
-                },
-            ),
-            seg_tab(
-                "st-artists",
-                "seg-stream",
-                strings.nav_artists,
-                s.pages.streaming_tab == StreamingTab::Artists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.streaming_tab = StreamingTab::Artists;
-                    }
-                },
-            ),
-            seg_tab(
-                "st-playlists",
-                "seg-stream",
-                strings.nav_playlists,
-                s.pages.streaming_tab == StreamingTab::Playlists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.streaming_tab = StreamingTab::Playlists;
-                    }
-                },
-            ),
+        "seg-stream",
+        s.pages.streaming_tab,
+        [
+            ("st-songs", StreamingTab::Songs, strings.tr("歌曲", "Songs")),
+            ("st-albums", StreamingTab::Albums, strings.nav_albums),
+            ("st-artists", StreamingTab::Artists, strings.nav_artists),
+            ("st-playlists", StreamingTab::Playlists, strings.nav_playlists),
         ],
+        w < STACKED_TABS_WIDTH,
         palette,
+        |state: &mut State, tab| {
+            if let Some(s) = state {
+                s.pages.streaming_tab = tab;
+            }
+        },
     );
     col()
         .w_full()
@@ -3479,17 +3277,7 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
             palette,
         )
     } else {
-        let mut card = col()
-            .w_full()
-            .pt(8.0)
-            .pr(8.0)
-            .pb(8.0)
-            .pl(8.0)
-            .gap(2.0)
-            .radius(14.0)
-            .continuous_corners()
-            .fill(Color::srgb(palette.surface))
-            .border(1.0, Color::srgb(palette.border_subtle));
+        let mut card = song_list(palette);
         for (idx, item) in s.pages.history.iter().take(100).enumerate() {
             card = card.child(catalog_song_row(
                 s,
@@ -3497,7 +3285,7 @@ fn history_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 idx,
                 format!("hist-row-{}-{idx}", item.id),
                 palette,
-                w - 18.0,
+                w - SONG_LIST_INSET,
             ));
         }
         card
@@ -3705,17 +3493,7 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
                 ),
         );
 
-    let mut list = col()
-        .w_full()
-        .pt(8.0)
-        .pr(8.0)
-        .pb(8.0)
-        .pl(8.0)
-        .gap(2.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle));
+    let mut list = song_list(palette);
     if count > 0 {
         let online = pl.is_online;
         list = list.child(
@@ -3782,69 +3560,22 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
     };
     let matches = filter_catalog(&s.pages.library, query);
     let tabs = segmented_tabs(
-        vec![
-            seg_tab(
-                "sr-all",
-                "seg-search",
-                if zh { "全部" } else { "All" },
-                s.pages.search_tab == SearchTab::All,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.search_tab = SearchTab::All;
-                    }
-                },
-            ),
-            seg_tab(
-                "sr-songs",
-                "seg-search",
-                if zh { "歌曲" } else { "Songs" },
-                s.pages.search_tab == SearchTab::Songs,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.search_tab = SearchTab::Songs;
-                    }
-                },
-            ),
-            seg_tab(
-                "sr-alb",
-                "seg-search",
-                strings.nav_albums,
-                s.pages.search_tab == SearchTab::Albums,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.search_tab = SearchTab::Albums;
-                    }
-                },
-            ),
-            seg_tab(
-                "sr-art",
-                "seg-search",
-                strings.nav_artists,
-                s.pages.search_tab == SearchTab::Artists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.search_tab = SearchTab::Artists;
-                    }
-                },
-            ),
-            seg_tab(
-                "sr-pl",
-                "seg-search",
-                strings.nav_playlists,
-                s.pages.search_tab == SearchTab::Playlists,
-                palette,
-                |state: &mut State| {
-                    if let Some(s) = state {
-                        s.pages.search_tab = SearchTab::Playlists;
-                    }
-                },
-            ),
+        "seg-search",
+        s.pages.search_tab,
+        [
+            ("sr-all", SearchTab::All, strings.tr("全部", "All")),
+            ("sr-songs", SearchTab::Songs, strings.tr("歌曲", "Songs")),
+            ("sr-alb", SearchTab::Albums, strings.nav_albums),
+            ("sr-art", SearchTab::Artists, strings.nav_artists),
+            ("sr-pl", SearchTab::Playlists, strings.nav_playlists),
         ],
+        false,
         palette,
+        |state: &mut State, tab| {
+            if let Some(s) = state {
+                s.pages.search_tab = tab;
+            }
+        },
     );
 
     let mut history_row = row().w(w).h(28.0).scroll_x().gap(8.0).items_center();
@@ -3876,17 +3607,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         ));
     }
 
-    let mut list = col()
-        .w_full()
-        .pt(8.0)
-        .pr(8.0)
-        .pb(8.0)
-        .pl(8.0)
-        .gap(2.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle));
+    let mut list = song_list(palette);
     if matches.is_empty() && results.is_empty() {
         list = list.child(empty_state(
             &icons::SEARCH,
@@ -3911,7 +3632,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 idx,
                 format!("search-row-{}", item.id),
                 palette,
-                w - 18.0,
+                w - SONG_LIST_INSET,
             ));
         }
         if matches.len() > s.pages.search_local_limit {
@@ -3954,7 +3675,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 matches.len() + idx,
                 format!("search-ol-{}-{idx}", item.id),
                 palette,
-                w - 18.0,
+                w - SONG_LIST_INSET,
             ));
         }
         if results.len() > s.pages.search_online_limit {
@@ -4060,18 +3781,7 @@ fn search_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
 }
 
 fn queue_page_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
-    let mut card = col()
-        .w_full()
-        .pt(8.0)
-        .pr(8.0)
-        .pb(8.0)
-        .pl(8.0)
-        .gap(2.0)
-        .radius(14.0)
-        .continuous_corners()
-        .fill(Color::srgb(palette.surface))
-        .border(1.0, Color::srgb(palette.border_subtle));
-    card = card.child(
+    let card = song_list(palette).child(
         virtual_songs(
             s.hub.queue.len(),
             w,

@@ -860,6 +860,14 @@ impl Palette {
         }
     }
 
+    pub fn tinted_pill(self) -> PillStyle {
+        PillStyle {
+            bg: self.active_tint_bg(),
+            fg: self.accent_fg,
+            border: None,
+        }
+    }
+
     pub fn secondary_pill(self) -> PillStyle {
         PillStyle {
             bg: Color::srgb(self.surface_alt),
@@ -870,14 +878,14 @@ impl Palette {
 }
 
 /// 胶囊动作按钮（带可选左侧图标）。
-pub fn pill_btn<S: 'static>(
+pub fn pill_btn<M>(
     key: impl Into<String>,
     ic: Option<&'static Icon>,
     title: &str,
     height: f32,
     px: f32,
     PillStyle { bg, fg, border }: PillStyle,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl rune::IntoPressHandler<M>,
 ) -> El {
     let mut r = row()
         .key(key.into())
@@ -901,57 +909,6 @@ pub fn pill_btn<S: 'static>(
     apply_press_feel(r.child(label(title, 13.0, 500.0, fg))).on_press(on_press)
 }
 
-pub fn action_button<S: 'static>(
-    key: &'static str,
-    title: &str,
-    width: f32,
-    height: f32,
-    bg: u32,
-    fg: u32,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    apply_press_feel(
-        el().key(key)
-            .role("button")
-            .label(title.to_owned())
-            .focusable(true)
-            .size(width, height)
-            .radius(height * 0.5)
-            .center()
-            .fill(Color::srgb(bg))
-            .hover_brightness(1.06)
-            .child(label(title, 13.0, 600.0, fg)),
-    )
-    .on_press(on_press)
-}
-
-pub fn nav_pill<S: 'static>(
-    key: &'static str,
-    title: &str,
-    active: bool,
-    palette: Palette,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let (bg, fg) = if active {
-        (Color::srgb(palette.accent), palette.accent_ink)
-    } else {
-        (Color::srgb(palette.surface_alt), palette.muted)
-    };
-    apply_press_feel(
-        el().key(key)
-            .role("tab")
-            .label(title.to_owned())
-            .focusable(true)
-            .px(12.0)
-            .py(6.0)
-            .radius(14.0)
-            .fill(bg)
-            .hover_brightness(1.05)
-            .child(label(title, 12.5, if active { 600.0 } else { 500.0 }, fg)),
-    )
-    .on_press(on_press)
-}
-
 /// 精致小徽章（用于来源 LOCAL / 格式 WAV / 音质 SQ / 数量角标）。
 pub fn badge(text_val: &str, bg: Color, fg: u32, border: Option<Color>) -> El {
     let mut b = row()
@@ -967,35 +924,23 @@ pub fn badge(text_val: &str, bg: Color, fg: u32, border: Option<Color>) -> El {
     b
 }
 
-/// 侧边栏菜单项：使用共享元素滑动底色胶囊代替单侧竖条，切换页面时自然平滑过渡。
-pub fn sidebar_item(
+/// 侧栏和设置导航各自持有一个选中背景，两个区域可同时选中。
+pub fn nav_row(
     key: impl Into<String>,
-    ic: &'static Icon,
+    group: &'static str,
     title: &str,
     active: bool,
-    collapsed: bool,
     palette: Palette,
-    trailing: Option<El>,
 ) -> El {
-    let fg = if active {
-        palette.accent_fg
-    } else {
-        palette.muted
-    };
-    let text_fg = if active { palette.text } else { palette.muted };
     let mut item = row()
         .key(key.into())
         .role("tab")
         .label(title.to_owned())
         .focusable(true)
-        .h(32.0)
-        .w_full()
-        .px(if collapsed { 0.0 } else { 10.0 })
-        .gap(9.0)
+        .focus_selected(active)
         .radius(8.0)
         .continuous_corners()
         .items_center()
-        .justify_between()
         .press_scale(0.98)
         .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
         .hover_fill(if active {
@@ -1005,8 +950,8 @@ pub fn sidebar_item(
         });
     if active {
         item = item.child(
-            el().key("sidebar-active-bg")
-                .matched("sidebar-active-pill")
+            el().key(format!("{group}-active"))
+                .matched(group)
                 .matched_in_place()
                 .matched_motion(motion::SNAP)
                 .absolute(0.0, 0.0)
@@ -1014,45 +959,32 @@ pub fn sidebar_item(
                 .h_full()
                 .radius(8.0)
                 .continuous_corners()
-                .fill(palette.active_row_bg()),
+                .fill(palette.active_tint_bg()),
         );
     }
-    if collapsed {
-        item.justify_center().child(icon_el(ic, 17.0, fg))
-    } else {
-        let left = row()
-            .gap(9.0)
-            .items_center()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(icon_el(ic, 15.5, fg))
-            .child(label(title, 13.0, if active { 600.0 } else { 500.0 }, text_fg).max_lines(1));
-        if let Some(t) = trailing {
-            item = item.child(left).child(t);
-        } else {
-            item = item.child(left);
-        }
-        item
-    }
+    item
 }
 
-/// 区块标题行（上方留白大于下方，强化节奏与扫描效率）。
+/// 标题和右侧操作放不下时整组换行，满宽分段控件自然独占下一行。
 pub fn section_header(
     title: &str,
     subtitle: Option<&str>,
     trailing: Option<El>,
     palette: Palette,
 ) -> El {
-    let mut left = row().gap(10.0).items_center();
-    left = left.child(label(title, 18.0, 650.0, palette.text));
-    if let Some(sub) = subtitle {
-        left = left.child(label(sub, 12.5, 400.0, palette.subtle));
-    }
-    let mut r = row().w_full().items_center().justify_between().child(left);
-    if let Some(t) = trailing {
-        r = r.child(t);
-    }
-    r
+    let heading = row()
+        .gap(10.0)
+        .items_center()
+        .child(label(title, 18.0, 650.0, palette.text))
+        .children(subtitle.map(|text| label(text, 12.5, 400.0, palette.subtle).wrap()));
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .child(heading)
+        .children(trailing)
 }
 
 /// 封面容器：优先渲染真实缓存图片，缺失时以半透明主题色轻衬图标，底色随所在行变化。
@@ -1177,6 +1109,31 @@ pub fn like_action(zh: bool, liked: bool) -> &'static str {
     }
 }
 
+const SONG_LIST_PADDING: f32 = 8.0;
+const SONG_LIST_BORDER: f32 = 1.0;
+pub const SONG_COMPACT_WIDTH: f32 = 460.0;
+pub const SONG_LIST_INSET: f32 = 2.0 * (SONG_LIST_PADDING + SONG_LIST_BORDER);
+
+/// 虚拟列表和实际行使用相同的内容宽度，确保缩放窗口后滚动定位仍然准确。
+pub fn song_row_height(width: f32) -> f32 {
+    if width < SONG_COMPACT_WIDTH { 56.0 } else { 52.0 }
+}
+
+pub fn song_album_width(width: f32) -> Option<f32> {
+    (width >= 560.0).then(|| (width * 0.24).clamp(110.0, 210.0))
+}
+
+pub fn song_list(palette: Palette) -> El {
+    col()
+        .w_full()
+        .padding(SONG_LIST_PADDING)
+        .gap(2.0)
+        .radius(14.0)
+        .continuous_corners()
+        .fill(Color::srgb(palette.surface))
+        .border(SONG_LIST_BORDER, Color::srgb(palette.border_subtle))
+}
+
 pub struct SongRowProps<'a> {
     pub key: String,
     pub index: usize,
@@ -1210,7 +1167,7 @@ pub fn song_row<S: 'static>(
     } else {
         palette.text
     };
-    let compact_row = props.width < 460.0;
+    let compact_row = props.width < SONG_COMPACT_WIDTH;
     let gap = if compact_row { 9.0 } else { 12.0 };
     let mut r = row()
         .role("button")
@@ -1280,8 +1237,7 @@ pub fn song_row<S: 'static>(
                 ),
         );
 
-    if props.width >= 560.0 {
-        let album_w = (props.width * 0.24).clamp(110.0, 210.0);
+    if let Some(album_w) = song_album_width(props.width) {
         r = r.child(
             el().w(album_w).clip_rounded(0.0).child(
                 label(props.album, 12.5, 400.0, palette.muted)
@@ -1291,7 +1247,7 @@ pub fn song_row<S: 'static>(
         );
     }
 
-    if props.width >= 460.0 && !props.format.is_empty() {
+    if !compact_row && !props.format.is_empty() {
         r = r.child(badge(
             props.format,
             Color::srgb(palette.surface_alt),
@@ -1334,7 +1290,7 @@ pub fn song_row<S: 'static>(
         .key(props.key)
         .hover_group()
         .w(props.width)
-        .h(if compact_row { 56.0 } else { 52.0 })
+        .h(song_row_height(props.width))
         .pr(if compact_row { 4.0 } else { 8.0 })
         .gap(gap)
         .radius(8.0)
@@ -1455,9 +1411,19 @@ pub fn volume_bar<S: 'static>(
         })
 }
 
-/// 分段切换标签条（单一柔和底色，避免冗余边框叠加）。
-pub fn segmented_tabs(children: Vec<El>, palette: Palette) -> El {
-    let mut r = row()
+/// 单独占一行时用 fill 让 Rune 等分点击区域，行内控件按文字宽度排列。
+pub fn segmented_tabs<S: 'static, T: Copy + Eq + 'static>(
+    group: &'static str,
+    selected: T,
+    options: impl IntoIterator<Item = (&'static str, T, &'static str)>,
+    fill: bool,
+    palette: Palette,
+    select: fn(&mut S, T),
+) -> El {
+    let mut strip = row()
+        .key(group)
+        .role("tablist")
+        .focus_group()
         .h(34.0)
         .px(3.0)
         .gap(2.0)
@@ -1465,58 +1431,54 @@ pub fn segmented_tabs(children: Vec<El>, palette: Palette) -> El {
         .continuous_corners()
         .items_center()
         .fill(Color::srgb(palette.surface_alt));
-    for c in children {
-        r = r.child(c);
+    if fill {
+        strip = strip.w_full();
     }
-    r
-}
-
-pub fn seg_tab<S: 'static>(
-    key: impl Into<String>,
-    group: &'static str,
-    title: &str,
-    active: bool,
-    palette: Palette,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let mut tab = el()
-        .key(key.into())
-        .role("tab")
-        .label(title.to_owned())
-        .focusable(true)
-        .h(26.0)
-        .px(12.0)
-        .radius(7.0)
-        .continuous_corners()
-        .center()
-        .press_scale(0.96)
-        .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP);
-    if active {
-        tab = tab.child(
-            el().key(format!("{group}-active-pill"))
-                .matched(group)
-                .matched_in_place()
-                .matched_motion(motion::SNAP)
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .radius(7.0)
-                .continuous_corners()
-                .fill(Color::srgb(palette.surface))
-                .shadow(
-                    1.0,
-                    3.0,
-                    Color::srgba_u8(0, 0, 0, if palette.is_dark { 36 } else { 18 }),
-                ),
-        );
-    }
-    tab.child(label(
-        title,
-        12.5,
-        if active { 600.0 } else { 500.0 },
-        if active { palette.text } else { palette.muted },
-    ))
-    .on_press(on_press)
+    strip.children(options.into_iter().map(|(key, value, title)| {
+        let active = selected == value;
+        let mut tab = el()
+            .key(key)
+            .role("tab")
+            .label(title)
+            .focusable(true)
+            .focus_selected(active)
+            .h(28.0)
+            .radius(7.0)
+            .continuous_corners()
+            .center();
+        tab = if fill {
+            tab.grow(1.0).min_w(0.0)
+        } else {
+            tab.px(12.0)
+        };
+        if active {
+            tab = tab.child(
+                el().key(format!("{group}-active-pill"))
+                    .matched(group)
+                    .matched_in_place()
+                    .matched_motion(motion::SNAP)
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .radius(7.0)
+                    .continuous_corners()
+                    .fill(Color::srgb(palette.surface))
+                    .shadow(
+                        1.0,
+                        3.0,
+                        Color::srgba_u8(0, 0, 0, if palette.is_dark { 36 } else { 18 }),
+                    ),
+            );
+        }
+        apply_press_feel(tab)
+            .child(label(
+                title,
+                12.5,
+                if active { 600.0 } else { 500.0 },
+                if active { palette.text } else { palette.muted },
+            ))
+            .on_press(move |state: &mut S| select(state, value))
+    }))
 }
 
 /// 设置项分组卡片。
@@ -1720,15 +1682,18 @@ pub fn modal_card<S: 'static>(
             .w_full()
             .gap(16.0)
             .child(label(body_text, 13.5, 400.0, palette.muted).w_full().wrap())
-            .child(row().w_full().justify_end().child(action_button(
-                "modal-confirm-close",
-                close_label,
-                88.0,
-                34.0,
-                palette.accent,
-                palette.accent_ink,
-                move |s: &mut S| close_footer(s),
-            ))),
+            .child(row().w_full().justify_end().child(
+                pill_btn(
+                    "modal-confirm-close",
+                    None,
+                    close_label,
+                    34.0,
+                    12.0,
+                    palette.primary_pill(),
+                    move |s: &mut S| close_footer(s),
+                )
+                .min_w(88.0),
+            )),
         palette,
         move |s: &mut S| close(s),
     )

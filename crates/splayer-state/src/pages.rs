@@ -841,6 +841,17 @@ pub struct PlaylistBrief {
     pub accent: u32,
 }
 
+impl PlaylistBrief {
+    /// 在线歌单可能尚未加载详情，本地歌单以当前曲目列表为准。
+    pub fn song_count(&self) -> usize {
+        if self.is_online {
+            self.track_count
+        } else {
+            self.track_ids.len()
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtistSummary {
     pub name: String,
