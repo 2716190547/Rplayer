@@ -21,4 +21,4 @@ pub mod unm;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod update;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub mod zh;
+pub use splayer_zh as zh;

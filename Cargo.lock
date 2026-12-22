@@ -2129,11 +2129,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "splayer-core",
+ "splayer-zh",
  "tempfile",
  "tokio",
  "urlencoding",
  "walkdir",
 ]
+
+[[package]]
+name = "splayer-zh"
+version = "0.2.1-beta.1"
 
 [[package]]
 name = "stable_deref_trait"

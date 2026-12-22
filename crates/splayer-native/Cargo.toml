@@ -22,6 +22,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 reqwest = { version = "0.12", features = ["json"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+splayer-zh = { path = "../splayer-zh" }
 urlencoding = "2.1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 lofty = "0.21"
