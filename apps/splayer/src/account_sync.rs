@@ -1642,8 +1642,8 @@ mod imp {
             rt.click("comments-close");
             rt.frame(0.016);
             assert!(requests.borrow().is_none());
-            rt.click("full-mobile-toggle");
-            assert!(rt.state.as_ref().unwrap().full_mobile_lyrics);
+            rt.click("full-cover-wrap");
+            assert!(rt.find("lyric-offset-reset").is_some());
         }
 
         #[test]

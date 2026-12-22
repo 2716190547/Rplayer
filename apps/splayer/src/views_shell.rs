@@ -2271,6 +2271,39 @@ pub fn full_player(
     let palette = Palette::for_mode(crate::ui::ThemeMode::Dark, true, Some(palette.accent));
     let portrait = w - safe_left - safe_right < 820.0 || h - safe_top - safe_bottom < 500.0;
 
+    let cover_centered = if portrait {
+        !s.full_show_lyrics.unwrap_or(false)
+    } else {
+        s.effective_cover_centered()
+    };
+    let toggle_lyrics = move |state: &mut State| {
+        if let Some(s) = state {
+            s.set_full_lyrics(cover_centered);
+        }
+    };
+    let cover_button = |side: f32| {
+        let action = if cover_centered {
+            strings.tr("显示歌词", "Show lyrics")
+        } else {
+            strings.tr("居中封面", "Center cover")
+        };
+        icon_button_base("full-cover-wrap", action)
+            .scale(if playing { 1.0 } else { 0.94 })
+            .scale_motion(motion::SETTLE)
+            .press_scale(0.98)
+            .shadow(16.0, 44.0, Color::srgba_u8(0, 0, 0, 118))
+            .radius(22.0)
+            .continuous_corners()
+            .child(cover_art(
+                side,
+                22.0,
+                s.current_cover_full().as_ref(),
+                palette.accent_fg,
+                false,
+            ))
+            .on_press(toggle_lyrics)
+    };
+
     // 移动端 / 窄屏竖版沉浸播放器（对齐旧版 `FullPlayer/index.vue` 单列视图）。
     let comments_title = strings.tr("评论", "Comments");
     let toggle_comments = |state: &mut State| {
@@ -2288,7 +2321,31 @@ pub fn full_player(
         let bar_w = (usable_w - 40.0).max(220.0);
         let dur_s = s.audio.duration_ms / 1000;
 
-        let showing_lyrics = s.full_mobile_lyrics && !s.queue_open && s.comments.is_none();
+        let showing_lyrics = !cover_centered && !s.queue_open && s.comments.is_none();
+        let track = col()
+            .min_w(0.0)
+            .items_center()
+            .child(label(title, 13.5, 600.0, 0xfafafa).max_lines(1))
+            .child(label(artist, 11.5, 400.0, 0xd4d4dc).max_lines(1));
+        // 单栏歌词页把返回入口放在曲目信息上，歌词行仍可点击跳转。
+        let track_header = if showing_lyrics {
+            let action = strings.tr("显示封面", "Show cover");
+            row()
+                .key("full-mobile-track")
+                .role("button")
+                .label(format!("{title} · {action}"))
+                .help(action)
+                .focusable(true)
+                .h(44.0)
+                .gap(8.0)
+                .items_center()
+                .justify_center()
+                .child(cover_art(32.0, 6.0, s.current_cover().as_ref(), palette.accent_fg, false))
+                .child(track)
+                .on_press(toggle_lyrics)
+        } else {
+            track
+        };
         let mob_top = row()
             .w_full()
             .h(52.0)
@@ -2315,45 +2372,11 @@ pub fn full_player(
                     }
                 }),
             )
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .px(8.0)
-                    .items_center()
-                    .child(label(title, 13.5, 600.0, 0xfafafa).max_lines(1))
-                    .child(label(artist, 11.5, 400.0, 0xd4d4dc).max_lines(1)),
-            )
+            .child(track_header.grow(1.0).min_w(0.0).px(8.0))
             .child(
                 row()
                     .gap(2.0)
                     .items_center()
-                    .child(
-                        icon_btn(
-                            "full-mobile-toggle",
-                            if showing_lyrics {
-                                &icons::DISC_3
-                            } else {
-                                &icons::LIST
-                            },
-                            if showing_lyrics {
-                                strings.tr("显示封面", "Show cover")
-                            } else {
-                                strings.tr("显示歌词", "Show lyrics")
-                            },
-                            36.0,
-                            18.0,
-                            0xf4f4f6,
-                            Color::srgba_u8(255, 255, 255, 22),
-                        )
-                        .on_press(move |state: &mut State| {
-                            if let Some(s) = state {
-                                s.full_mobile_lyrics = !showing_lyrics;
-                                s.queue_open = false;
-                                s.close_comments();
-                            }
-                        }),
-                    )
                     .child(
                         icon_btn(
                             "full-comments-btn",
@@ -2397,7 +2420,7 @@ pub fn full_player(
             full_comments_panel(s, panel, strings, palette, usable_w - 24.0, body_h)
         } else if s.queue_open {
             full_queue_panel(s, strings, palette, usable_w - 24.0, body_h)
-        } else if s.full_mobile_lyrics {
+        } else if showing_lyrics {
             full_lyrics_panel(s, strings, usable_w - 32.0, body_h)
         } else {
             col()
@@ -2405,21 +2428,7 @@ pub fn full_player(
                 .h(body_h)
                 .gap(22.0)
                 .center()
-                .child(
-                    el().key("full-cover-wrap")
-                        .scale(if playing { 1.0 } else { 0.94 })
-                        .scale_motion(motion::SETTLE)
-                        .shadow(14.0, 38.0, Color::srgba_u8(0, 0, 0, 118))
-                        .radius(22.0)
-                        .continuous_corners()
-                        .child(cover_art(
-                            cover_side,
-                            22.0,
-                            s.current_cover_full().as_ref(),
-                            palette.accent_fg,
-                            false,
-                        )),
-                )
+                .child(cover_button(cover_side))
                 .child(
                     col()
                         .w(usable_w - 48.0)
@@ -2623,7 +2632,6 @@ pub fn full_player(
 
     let usable_w = (w - safe_left - safe_right).max(1.0);
     let usable_h = (h - safe_top - safe_bottom).max(1.0);
-    let cover_centered = s.effective_cover_centered();
     let tool = |key: &'static str, icon: &'static rune::Icon, help: &'static str, active: bool| {
         icon_btn(
             key,
@@ -2661,7 +2669,6 @@ pub fn full_player(
             }),
         );
 
-    let full_cover_img = s.current_cover_full();
     let meta_badges = row()
         .gap(6.0)
         .items_center()
@@ -2706,30 +2713,6 @@ pub fn full_player(
         (usable_w * 0.28).clamp(210.0, 340.0)
     }
     .min(usable_h - 310.0);
-    let cover_action = if cover_centered {
-        strings.tr("显示歌词", "Show lyrics")
-    } else {
-        strings.tr("居中封面", "Center cover")
-    };
-    let cover_el = icon_button_base("full-cover-wrap", cover_action)
-        .scale(if playing { 1.0 } else { 0.94 })
-        .scale_motion(motion::SETTLE)
-        .press_scale(0.98)
-        .shadow(16.0, 44.0, Color::srgba_u8(0, 0, 0, 118))
-        .radius(22.0)
-        .continuous_corners()
-        .child(cover_art(
-            side,
-            22.0,
-            full_cover_img.as_ref(),
-            palette.accent_fg,
-            false,
-        ))
-        .on_press(|state: &mut State| {
-            if let Some(s) = state {
-                s.toggle_full_lyrics();
-            }
-        });
     let metadata = if cover_centered {
         col().w(side.max(320.0)).items_center()
     } else {
@@ -2742,7 +2725,7 @@ pub fn full_player(
         .frame_motion(Curve::tween(0.38, Easing::cubic(0.22, 0.8, 0.24, 1.0)))
         .gap(22.0)
         .center()
-        .child(cover_el)
+        .child(cover_button(side))
         .child(
             metadata
                 .gap(8.0)

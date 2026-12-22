@@ -410,12 +410,6 @@ pub const LAYOUT_GRID: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></g>"#,
 };
 
-pub const LIST: Icon = Icon {
-    name: "list",
-    view: 24.0,
-    body: r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/>"#,
-};
-
 pub const ARROW_UP_RIGHT: Icon = Icon {
     name: "arrow-up-right",
     view: 24.0,

@@ -449,8 +449,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
             }
             rows.push(setting_row(tr("查看歌词", "Preview lyrics"), tr("在全屏播放器中查看同步效果。", "Preview timing in the full player."),
                 button("preview-lyrics", tr("预览", "Preview"), |s, _| {
-                    s.queue_open = false;
-                    s.full_mobile_lyrics = true;
+                    s.set_full_lyrics(true);
                     s.fullscreen = true;
                 }), palette));
             panel(tr("外部歌词", "Lyric files"), rows)

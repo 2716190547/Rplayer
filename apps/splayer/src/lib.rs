@@ -103,8 +103,8 @@ pub struct Session {
     pub cover_layout: CoverLayout,
     pub sidebar_collapsed: bool,
     pub mobile_drawer_open: bool,
-    pub full_mobile_lyrics: bool,
-    pub full_show_lyrics: bool,
+    // 尚未手动选择时，单栏默认看封面，双栏默认显示歌词。
+    full_show_lyrics: Option<bool>,
     full_lyrics_forced: bool,
     pub full_more_open: bool,
     pub queue_open: bool,
@@ -354,8 +354,7 @@ impl Session {
             cover_layout: CoverLayout::Centered,
             sidebar_collapsed: false,
             mobile_drawer_open: false,
-            full_mobile_lyrics: false,
-            full_show_lyrics: true,
+            full_show_lyrics: None,
             full_lyrics_forced: false,
             full_more_open: false,
             queue_open: false,
@@ -653,7 +652,7 @@ impl Session {
         if self.queue_open || self.comments.is_some() {
             return false;
         }
-        if !self.full_show_lyrics {
+        if self.full_show_lyrics == Some(false) {
             return true;
         }
         !self.full_lyrics_forced
@@ -663,12 +662,11 @@ impl Session {
             && self.hub.queue.current().is_some()
     }
 
-    fn toggle_full_lyrics(&mut self) {
-        let show = self.effective_cover_centered();
+    fn set_full_lyrics(&mut self, show: bool) {
         self.full_more_open = false;
         self.queue_open = false;
         self.close_comments();
-        self.full_show_lyrics = show;
+        self.full_show_lyrics = Some(show);
         self.full_lyrics_forced = show;
     }
 
@@ -3172,7 +3170,7 @@ mod tests {
         assert!(!s.effective_cover_centered());
         s.audio.state = PlayerState::Ready;
         assert!(s.effective_cover_centered());
-        s.toggle_full_lyrics();
+        s.set_full_lyrics(true);
         assert!(!s.effective_cover_centered());
     }
 
@@ -3794,12 +3792,15 @@ mod tests {
         assert!(middle > 0.0 && middle < y, "展开时应逐渐上移，y={middle}");
         advance_frames(&mut rt, 24);
         assert!(rt.presented("fullscreen-overlay").unwrap().0[1].abs() < 0.1);
-        assert!(rt.find("full-mobile-toggle").is_some());
-        let (tx, ty) = rt.find("full-mobile-toggle").unwrap();
+        assert!(rt.find("full-mobile-toggle").is_none());
+        let (tx, ty) = rt.find("full-cover-wrap").unwrap();
         rt.pointer_down(tx, ty);
         rt.pointer_up(tx, ty);
         rt.frame(0.016);
-        assert!(rt.state.as_ref().unwrap().full_mobile_lyrics);
+        assert!(rt.find("lyric-offset-reset").is_some());
+        rt.click("full-mobile-track");
+        rt.frame(0.016);
+        assert!(rt.find("full-cover-wrap").is_some());
         let (ex, ey) = rt.find("exit-fullscreen").unwrap();
         rt.pointer_down(ex, ey);
         rt.pointer_up(ex, ey);
