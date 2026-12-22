@@ -1110,18 +1110,22 @@ impl PageState {
     }
 
     pub fn replace_online_likes(&mut self, mut ids: Vec<String>, tracks: Vec<OnlineTrack>) {
-        let mut seen = HashSet::new();
-        ids.retain(|id| seen.insert(id.clone()));
-        let mut by_id = std::collections::HashMap::new();
-        for track in tracks {
-            by_id.entry(track.id.clone()).or_insert(track);
-        }
-        self.online_liked_tracks = ids
-            .iter()
-            .filter_map(|id| by_id.remove(id))
+        let mut seen_ids = HashSet::new();
+        ids.retain(|id| seen_ids.insert(id.clone()));
+        // 保留 tracks 自身的歌单顺序，避免旧缓存或 likelist 乱序 ID 重排曲目。
+        let mut seen_tracks = HashSet::new();
+        self.online_liked_tracks = tracks
+            .into_iter()
+            .filter(|track| seen_ids.contains(&track.id) && seen_tracks.insert(track.id.clone()))
             .map(catalog_row_from_online)
             .collect();
-        self.online_liked_ids = ids;
+        let mut aligned: Vec<String> = self
+            .online_liked_tracks
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        aligned.extend(ids.into_iter().filter(|id| !seen_tracks.contains(id)));
+        self.online_liked_ids = aligned;
         self.sync_liked_playlist();
     }
 

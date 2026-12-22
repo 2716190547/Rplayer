@@ -264,18 +264,55 @@ mod imp {
         send_event(tx, wake, AccountEvent::AccountHydrated(to_payload(cache)));
     }
 
-    fn replace_liked_detail(cache: &mut AccountCache, detail: PlaylistDetail, fresh_ids: bool) {
-        // 优先使用本轮获取的完整红心列表。单独刷新歌单时也要保留未加载详情的 ID。
-        let ids: HashSet<_> = cache.liked_ids.iter().collect();
-        if !fresh_ids
-            || (ids.len() == detail.track_ids.len()
-                && detail.track_ids.iter().all(|id| ids.contains(id)))
+    /// 用服务端 likelist 更新红心 ID 集合，尽量保留既有歌单顺序。
+    /// 网易云 `/api/song/like/get` 返回顺序与歌单 `trackIds` 不同，不能直接覆写顺序。
+    fn merge_liked_ids(current: &[String], fresh: Vec<String>) -> (Vec<String>, bool) {
+        let mut fresh_set = HashSet::with_capacity(fresh.len());
+        let fresh_unique: Vec<String> = fresh
+            .into_iter()
+            .filter(|id| fresh_set.insert(id.clone()))
+            .collect();
+        let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+        if current.len() == fresh_set.len()
+            && current_set.len() == fresh_set.len()
+            && fresh_set.iter().all(|id| current_set.contains(id.as_str()))
         {
+            return (current.to_vec(), false);
+        }
+        // 新红心插在前面，仍在集合中的旧 ID 保持原有歌单顺序。
+        let mut seen = HashSet::with_capacity(fresh_set.len());
+        let mut merged: Vec<String> = fresh_unique
+            .into_iter()
+            .filter(|id| !current_set.contains(id.as_str()) && seen.insert(id.clone()))
+            .collect();
+        merged.extend(
+            current
+                .iter()
+                .filter(|id| fresh_set.contains(id.as_str()) && seen.insert((*id).clone()))
+                .cloned(),
+        );
+        (merged, true)
+    }
+
+    fn replace_liked_detail(cache: &mut AccountCache, detail: PlaylistDetail, fresh_ids: bool) {
+        // 歌单详情的 trackIds 才是真实顺序；likelist 仅作集合校验，避免乱序覆盖。
+        if !fresh_ids {
             cache.liked_ids = detail.track_ids;
+        } else if !cache.liked_ids.is_empty() {
+            let (merged, _) =
+                merge_liked_ids(&detail.track_ids, std::mem::take(&mut cache.liked_ids));
+            cache.liked_ids = merged;
         }
         // 刚取消最后一首时，歌单接口可能仍返回旧曲目。
         if cache.liked_ids.is_empty() {
             cache.liked_tracks.clear();
+        } else if fresh_ids {
+            let id_set: HashSet<&str> = cache.liked_ids.iter().map(String::as_str).collect();
+            cache.liked_tracks = detail
+                .tracks
+                .into_iter()
+                .filter(|t| id_set.contains(t.id.as_str()))
+                .collect();
         } else {
             cache.liked_tracks = detail.tracks;
         }
@@ -285,10 +322,19 @@ mod imp {
     }
 
     fn liked_details_stale(cache: &AccountCache) -> bool {
-        // 旧版本可能已写入新 ID，却仍保留过期或截断的详情。
+        // 旧版本可能已写入乱序 ID，或保留过期、截断的详情。
         let mut ids: HashSet<_> = cache.liked_ids.iter().collect();
-        cache.liked_tracks.len() < ids.len()
+        if cache.liked_tracks.len() < ids.len()
             || cache.liked_tracks.iter().any(|t| !ids.remove(&t.id))
+        {
+            return true;
+        }
+        cache.liked_tracks.len() == cache.liked_ids.len()
+            && cache
+                .liked_ids
+                .iter()
+                .zip(&cache.liked_tracks)
+                .any(|(id, t)| id != &t.id)
     }
 
     fn update_liked_cache(cache: &mut AccountCache, change: &LikeChange) {
@@ -408,17 +454,18 @@ mod imp {
             updated_parts.push("歌单");
         }
 
-        // 2. 红心 ID 变化或旧缓存与详情不一致时，重新拉取喜欢歌单。
+        // 2. 红心 ID 集合变化或旧缓存详情/顺序不一致时，重新拉取喜欢歌单。
         let mut liked_changed = liked_details_stale(cache);
         let likes = client.likelist(uid).await;
         let fresh_ids = likes.is_ok();
-        if let Ok(ids) = likes
-            && ids != cache.liked_ids
-        {
-            cache.liked_ids = ids;
-            liked_changed = true;
-            changed = true;
-            updated_parts.push("红心");
+        if let Ok(ids) = likes {
+            let (merged, set_changed) = merge_liked_ids(&cache.liked_ids, ids);
+            if set_changed {
+                cache.liked_ids = merged;
+                liked_changed = true;
+                changed = true;
+                updated_parts.push("红心");
+            }
         }
         if liked_changed && let Some(liked_pid) = cache.playlists.first().map(|p| p.id.clone()) {
             match load_playlist(client, &liked_pid, tx, wake).await {
@@ -634,7 +681,10 @@ mod imp {
         let likes = client.likelist(uid).await;
         let fresh_ids = likes.is_ok();
         match likes {
-            Ok(ids) => cache.liked_ids = ids,
+            Ok(ids) => {
+                let (merged, _) = merge_liked_ids(&cache.liked_ids, ids);
+                cache.liked_ids = merged;
+            }
             Err(e) => errors.push(format!("红心列表：{e}")),
         }
         match client.recommend_songs().await {
@@ -2203,6 +2253,62 @@ mod imp {
             assert_eq!(s.pages.online_liked_ids, ["41", "42"]);
             assert_eq!(s.pages.playlists[0].tracks[1].id, "42");
             assert!(s.current_track_liked());
+        }
+
+        #[test]
+        fn unordered_likelist_does_not_shuffle_liked_order() {
+            let (mut s, mut cache, _commands) = fixture();
+            let base = s
+                .active_online_track
+                .as_ref()
+                .unwrap()
+                .online_track
+                .clone()
+                .unwrap();
+            let make = |id: &str| {
+                let mut t = (*base).clone();
+                t.id = id.into();
+                t
+            };
+            // 模拟旧缓存：liked_tracks 为歌单顺序，liked_ids 为 likelist 乱序。
+            cache.liked_ids = vec!["43".into(), "41".into(), "42".into()];
+            cache.liked_tracks = vec![make("41"), make("42"), make("43")];
+            assert!(liked_details_stale(&cache));
+            s.apply_account_event(AccountEvent::AccountHydrated(to_payload(&cache)));
+            assert_eq!(s.pages.online_liked_ids, ["41", "42", "43"]);
+            assert_eq!(
+                s.pages
+                    .online_liked_tracks
+                    .iter()
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["41", "42", "43"]
+            );
+
+            // 集合相同但顺序不同时不视为变更，也不覆盖现有歌单顺序。
+            let ordered = vec!["41".into(), "42".into(), "43".into()];
+            let (merged, changed) = merge_liked_ids(&ordered, vec!["43".into(), "41".into(), "42".into()]);
+            assert!(!changed);
+            assert_eq!(merged, ordered);
+
+            // likelist 与歌单详情存在差异时，新增放前、已取消过滤、其余保留歌单顺序。
+            cache.liked_ids = vec!["43".into(), "44".into(), "41".into()];
+            let detail = PlaylistDetail {
+                meta: cache.playlists[0].clone(),
+                tracks: vec![make("41"), make("42"), make("43")],
+                track_ids: vec!["41".into(), "42".into(), "43".into()],
+                missing_track_ids: vec![],
+            };
+            replace_liked_detail(&mut cache, detail, true);
+            assert_eq!(cache.liked_ids, ["44", "41", "43"]);
+            assert_eq!(
+                cache
+                    .liked_tracks
+                    .iter()
+                    .map(|t| t.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["41", "43"]
+            );
         }
     }
 }
