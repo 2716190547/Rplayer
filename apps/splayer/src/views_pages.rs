@@ -4261,12 +4261,71 @@ fn onboarding_view(s: &Session, _strings: &Strings, palette: Palette, w: f32) ->
     )
 }
 
+const PLAYLIST_TARGET_H: f32 = 56.0;
+
+fn playlist_target(
+    s: &Session,
+    pl: &PlaylistBrief,
+    track_id: &str,
+    liked: bool,
+    palette: Palette,
+) -> El {
+    let strings = Strings::for_locale(s.locale);
+    let readonly = pl.is_online && pl.subscribed;
+    let kind = if readonly {
+        strings.tr("只读", "Read only")
+    } else if liked {
+        strings.tr("红心", "Liked")
+    } else if pl.is_online {
+        strings.tr("在线", "Online")
+    } else {
+        strings.tr("本地", "Local")
+    };
+    let count = pl.track_count.max(pl.track_ids.len());
+    let subtitle = format!("{count} {} · {kind}", strings.tr("首", "songs"));
+    let image = s.image_for(pl.cover_url.as_deref(), 40.0);
+    let item = row()
+        .key(format!("add-pl-{}", pl.id))
+        .w_full()
+        .h(PLAYLIST_TARGET_H)
+        .px(8.0)
+        .gap(12.0)
+        .radius(10.0)
+        .items_center()
+        .child(cover_art(40.0, 7.0, image.as_ref(), palette.accent_fg, false))
+        .child(
+            col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(3.0)
+                .child(label(&pl.name, 14.0, 550.0, palette.text).max_lines(1))
+                .child(label(&subtitle, 11.5, 400.0, palette.muted).max_lines(1)),
+        );
+    if readonly {
+        return item.opacity(0.6);
+    }
+    let pl_id = pl.id.clone();
+    let tid = track_id.to_owned();
+    item.role("button")
+        .label(pl.name.clone())
+        .focusable(true)
+        .hover_fill(palette.hover_bg())
+        .child(icon_el(&icons::PLUS, 16.0, palette.muted))
+        .on_press(move |state: &mut State| {
+            if let Some(s) = state {
+                s.add_track_to_playlist(&pl_id, &tid);
+                s.modal_kind = None;
+            }
+        })
+}
+
 /// 统一渲染功能弹窗层（所有弹窗宽度自动钳制至当前视口安全范围内）。
 pub fn render_modal(
     s: &Session,
     strings: &Strings,
     palette: Palette,
     viewport_w: f32,
+    viewport_h: f32,
 ) -> Option<El> {
     if let Some((title, body)) = &s.modal {
         return Some(modal_card(
@@ -4696,62 +4755,47 @@ pub fn render_modal(
             )
         }
         ModalKind::AddToPlaylist { track_id } => {
-            let mut list = col().w_full().gap(6.0);
-            let liked_playlist = s.pages.playlists.iter().find(|pl| pl.is_online && !pl.subscribed);
-            for pl in &s.pages.playlists {
-                let is_liked = liked_playlist.is_some_and(|liked| liked.id == pl.id);
-                let readonly = pl.is_online && pl.subscribed && !is_liked;
-                let pl_id = pl.id.clone();
-                let tid = track_id.clone();
-                let count_label = if is_liked {
-                    format!("{} 首 · 红心", pl.track_count.max(pl.track_ids.len()))
-                } else if readonly {
-                    format!("{} 首 · 只读", pl.track_count.max(pl.track_ids.len()))
-                } else if pl.is_online {
-                    format!("{} 首 · 在线", pl.track_count.max(pl.track_ids.len()))
-                } else {
-                    format!("{} 首 · 本地", pl.track_ids.len())
-                };
-                list = list.child(
-                    row()
-                        .key(format!("add-pl-{}", pl.id))
-                        .role("button")
-                        .label(pl.name.clone())
-                        .focusable(!readonly)
-                        .w_full()
-                        .h(44.0)
-                        .px(12.0)
-                        .gap(12.0)
-                        .radius(10.0)
-                        .items_center()
-                        .justify_between()
-                        .opacity(if readonly { 0.55 } else { 1.0 })
-                        .fill(Color::srgb(palette.bg))
-                        .hover_fill(if readonly {
-                            Color::srgb(palette.bg)
-                        } else {
-                            Color::srgb(palette.surface_alt)
-                        })
-                        .child(
-                            row()
-                                .gap(10.0)
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .items_center()
-                                .child(cover_art(28.0, 6.0, None, palette.accent_fg, false))
-                                .child(label(&pl.name, 13.5, 500.0, palette.text).max_lines(1)),
-                        )
-                        .child(label(&count_label, 11.5, 400.0, palette.subtle))
-                        .on_press(move |state: &mut State| {
-                            if let Some(s) = state {
-                                s.add_track_to_playlist(&pl_id, &tid);
-                                s.modal_kind = None;
-                            }
-                        }),
-                );
-            }
+            let palette = if s.fullscreen {
+                Palette::for_mode(crate::ui::ThemeMode::Dark, true, Some(palette.accent))
+            } else {
+                palette
+            };
+            let count = s.pages.playlists.len();
+            let list = if count == 0 {
+                label(strings.tr("暂无歌单", "No playlists yet"), 14.0, 400.0, palette.muted)
+            } else {
+                // 标题和关闭按钮固定在滚动区外，短窗口也保留上下边距。
+                let height = (count.min(8) as f32 * PLAYLIST_TARGET_H)
+                    .min((viewport_h - 120.0).max(1.0));
+                let track_id = track_id.clone();
+                let liked = s.pages.playlists.iter().position(|p| p.is_online && !p.subscribed);
+                col()
+                    .key("add-playlist-scroll")
+                    .w_full()
+                    .h(height)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .scroll_edge_fade(12.0)
+                    .child(
+                        col()
+                            .w_full()
+                            .growth(rune::GrowthSpec::default())
+                            .virtual_rows(
+                                count,
+                                PLAYLIST_TARGET_H,
+                                |state: &State, i| {
+                                    let pl = &state.as_ref().unwrap().pages.playlists[i];
+                                    format!("add-pl-{}", pl.id).into()
+                                },
+                                move |state: &State, i| {
+                                    let s = state.as_ref().unwrap();
+                                    let pl = &s.pages.playlists[i];
+                                    playlist_target(s, pl, &track_id, liked == Some(i), palette)
+                                },
+                            ),
+                    )
+            };
             modal_shell(
-                "添加到歌单",
+                strings.tr("添加到歌单", "Add to playlist"),
                 clamp_modal_width(viewport_w, 400.0),
                 list,
                 palette,

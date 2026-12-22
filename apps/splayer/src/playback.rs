@@ -301,7 +301,7 @@ impl Session {
         self.hub.origin = Origin::Single;
         self.lines.clear();
         self.line = None;
-        self.lyric_progress = 0.0;
+        self.lyric_ms = 0;
         self.second = 0;
         self.preview = None;
         self.progress.set(0.0);
@@ -323,6 +323,7 @@ impl Session {
         self.audio.seek(target_ms);
         self.second = target_ms / 1000;
         self.line = Some(index);
+        self.lyric_ms = line.start_time;
         self.lyric_manual_scroll = false;
         self.lyric_scroll_pending = true;
         self.progress

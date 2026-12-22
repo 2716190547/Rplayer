@@ -89,7 +89,7 @@ pub struct Session {
     cover: Option<Image>,
     lines: Vec<lyrics::Line>,
     pub line: Option<usize>,
-    lyric_progress: f32,
+    lyric_ms: u64,
     progress: Live<f32>,
     bar_width: Cell<f32>,
     preview: Option<u64>,
@@ -111,8 +111,7 @@ pub struct Session {
     queue_scroll_pending: bool,
     lyric_scroll_pending: bool,
     pub lyric_manual_scroll: bool,
-    lyric_step_h: Cell<f32>,
-    lyric_pad_top: Cell<f32>,
+    lyric_step_h: f32,
     comments: Option<CommentPanel>,
     comment_serial: u64,
     pub volume: f32,
@@ -345,7 +344,7 @@ impl Session {
             second: 0,
             elapsed_ms: 0,
             visible: false,
-            lyric_progress: 0.0,
+            lyric_ms: 0,
             progress: Live::new(0.0),
             bar_width: Cell::new(WIDTH),
             theme: ThemeMode::System,
@@ -363,8 +362,7 @@ impl Session {
             queue_scroll_pending: false,
             lyric_scroll_pending: false,
             lyric_manual_scroll: false,
-            lyric_step_h: Cell::new(76.0),
-            lyric_pad_top: Cell::new(120.0),
+            lyric_step_h: 0.0,
             comments: None,
             comment_serial: 0,
             volume: 0.25,
@@ -578,9 +576,11 @@ impl Session {
     }
 
     fn close_comments(&mut self) {
-        if self.comments.take().is_some_and(|p| p.pending.is_some())
-            && let Some(account) = &self.account
-        {
+        let Some(panel) = self.comments.take() else {
+            return;
+        };
+        self.queue_scroll_pending = self.queue_open;
+        if panel.pending.is_some() && let Some(account) = &self.account {
             account.request_comments(None);
         }
     }
@@ -642,15 +642,15 @@ impl Session {
 
     fn toggle_queue(&mut self) {
         self.full_more_open = false;
-        self.queue_open = !self.queue_open;
-        if self.queue_open {
-            self.queue_scroll_pending = true;
-        }
+        // 评论可临时覆盖队列，点队列按钮时直接切回队列。
+        self.queue_open = self.comments.is_some() || !self.queue_open;
+        self.close_comments();
+        self.queue_scroll_pending = self.queue_open;
     }
 
-    /// 队列展开时暂回双栏，关闭后恢复用户选择；加载中不随空歌词来回跳动。
+    /// 评论和队列暂用右栏，关闭后恢复用户选择；加载中不随空歌词来回跳动。
     pub(crate) fn effective_cover_centered(&self) -> bool {
-        if self.queue_open {
+        if self.queue_open || self.comments.is_some() {
             return false;
         }
         if !self.full_show_lyrics {
@@ -664,22 +664,12 @@ impl Session {
     }
 
     fn toggle_full_lyrics(&mut self) {
+        let show = self.effective_cover_centered();
         self.full_more_open = false;
-        if self.queue_open {
-            self.queue_open = false;
-            self.full_show_lyrics = true;
-            self.full_lyrics_forced = true;
-            self.lyric_manual_scroll = false;
-            self.lyric_scroll_pending = true;
-        } else if self.effective_cover_centered() {
-            self.full_show_lyrics = true;
-            self.full_lyrics_forced = true;
-            self.lyric_manual_scroll = false;
-            self.lyric_scroll_pending = true;
-        } else {
-            self.full_show_lyrics = false;
-            self.full_lyrics_forced = false;
-        }
+        self.queue_open = false;
+        self.close_comments();
+        self.full_show_lyrics = show;
+        self.full_lyrics_forced = show;
     }
 
     fn start_qr(&mut self) {
@@ -1415,7 +1405,7 @@ impl Session {
         self.line = None;
         self.preview = None;
         self.second = 0;
-        self.lyric_progress = 0.0;
+        self.lyric_ms = 0;
         self.progress.set(0.0);
     }
 
@@ -1519,39 +1509,27 @@ impl Session {
 
     fn refresh(&mut self, ms: u64, tx: &mut Tx) -> bool {
         let line = self.lyric_index_at(ms);
-        // 播放时钟驱动的更新没有输入事件，Rune 默认直接落位。只为正常切行启用过渡。
-        if self.fullscreen
-            && self.motion_enabled
-            && self.preview.is_none()
-            && self.line.zip(line).is_some_and(|(a, b)| a.abs_diff(b) == 1)
-        {
-            tx.animated();
-        }
         let second = ms / 1000;
-        let changed = self.line != line || self.second != second;
         let line_moved = self.line != line;
+        let changed = line_moved || self.second != second;
+        let advance = self.line.zip(line).is_some_and(|(a, b)| b == a + 1);
         self.line = line;
         self.second = second;
-        if self.fullscreen {
-            let shifted = ms.saturating_add_signed(self.lyric_offset_ms);
-            let chars = line.map_or(0.0, |i| lyrics::filled_chars(&self.lines[i], shifted));
-            self.lyric_progress = chars;
-            if line_moved && !self.lyric_manual_scroll && self.preview.is_none() {
-                self.lyric_scroll_pending = true;
+        self.lyric_ms = ms.saturating_add_signed(self.lyric_offset_ms);
+        if self.fullscreen && self.lyric_step_h > 0.0 && self.preview.is_none() {
+            // 仅连续播放时平滑跟行，拖动或跳转直接定位，避免快速滚过整段歌词。
+            let glide = self.motion_enabled && advance && !self.lyric_scroll_pending;
+            if glide {
+                tx.animated();
             }
-            if !self.queue_open
-                && !self.effective_cover_centered()
-                && !self.lyric_manual_scroll
-                && self.lyric_scroll_pending
-                && !self.lines.is_empty()
-            {
+            if !self.lyric_manual_scroll && (line_moved || self.lyric_scroll_pending) {
                 self.lyric_scroll_pending = false;
-                let target = self.line.unwrap_or(0) as f32 * self.lyric_step_h.get();
-                let scroll_key = format!("lyrics-scroll-{}", self.current_track_id());
-                if self.motion_enabled {
-                    tx.scroll_to(scroll_key, 0.0, target);
+                let target = line.unwrap_or(0) as f32 * self.lyric_step_h;
+                let key = format!("lyrics-scroll-{}", self.current_track_id());
+                if glide {
+                    tx.scroll_to_with(key, 0.0, target, rune::Spring::new(0.44, 0.0));
                 } else {
-                    tx.scroll_to_y(scroll_key, target);
+                    tx.scroll_to_y(key, target);
                 }
             }
         }
@@ -1972,11 +1950,6 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             overlay.child(full_player(s, &strings, palette, w, h, safe, chrome).mount_whole()),
         );
     }
-    if let Some(panel) = &s.comments {
-        root = root.child(views_shell::comments_overlay(
-            s, panel, &strings, palette, w, h, safe,
-        ));
-    }
     if let Some(message) = &s.playback.notice {
         let width = usable_w.min(400.0) - 32.0;
         root = root.child(
@@ -1996,7 +1969,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             s, item, point, &strings, palette, w, h,
         ));
     }
-    if let Some(modal) = render_modal(s, &strings, palette, usable_w) {
+    if let Some(modal) = render_modal(s, &strings, palette, usable_w, usable_h) {
         root = root.child(
             el().absolute(left, top)
                 .size(usable_w, usable_h)
@@ -2781,7 +2754,7 @@ mod tests {
         assert!(
             (after - anchor).abs() < 0.5,
             "anchor={anchor} during={during} before={before} after={after} step={}",
-            rt.state.as_ref().unwrap().lyric_step_h.get()
+            rt.state.as_ref().unwrap().lyric_step_h
         );
     }
 
@@ -3088,7 +3061,8 @@ mod tests {
         let (ex, ey) = rt.find("exit-fullscreen").unwrap();
         assert!(ey > 650.0 && ex < 120.0, "collapse should live on bottom-left bar");
         assert!(rt.find("toggle-cover-layout").is_none());
-        assert!(rt.find("toggle-cover-center").is_some());
+        assert!(rt.find("toggle-cover-center").is_none());
+        assert!(rt.find("full-lyric-btn").is_none());
         for key in ["full-comments-btn", "full-queue-btn", "full-shuffle", "full-repeat"] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
@@ -3135,21 +3109,26 @@ mod tests {
         rt.click("lyric-line-0");
         assert_eq!(rt.state.as_ref().unwrap().second, 9);
         rt.state.as_mut().unwrap().preview = None;
-        // M09: 点左上角切换到居中封面。
-        rt.click("toggle-cover-center");
+        // 点击封面切换到居中模式。
+        rt.click("full-cover-wrap");
         rt.frame(0.016);
-        assert!(rt.find("full-centered-stage").is_some());
+        assert!(rt.state.as_ref().unwrap().effective_cover_centered());
         let ([cx, _, cw, _], _) = rt.presented("full-cover-wrap").unwrap();
         assert!(
             ((cx + cw * 0.5) - 560.0).abs() <= 2.0,
             "cover center={} w={cw}",
             cx + cw * 0.5
         );
+        rt.click("full-cover-wrap");
+        rt.frame(0.016);
+        assert!(rt.find("lyric-line-0").is_some());
+        rt.click("full-cover-wrap");
+        rt.frame(0.016);
         // 打开队列暂回双栏，关闭后恢复居中。
         rt.click("full-queue-btn");
         rt.frame(0.016);
         assert!(rt.find("full-queue-panel").is_some());
-        assert!(rt.find("full-centered-stage").is_none());
+        assert!(!rt.state.as_ref().unwrap().effective_cover_centered());
         // M08: 移除当前项并确认清空停止播放。
         rt.click("full-q-remove-1");
         rt.frame(0.016);
@@ -3166,7 +3145,7 @@ mod tests {
         assert!(rt.find("queue-empty").is_some());
         rt.click("close-queue-drawer");
         rt.frame(0.016);
-        assert!(rt.find("full-centered-stage").is_some());
+        assert!(rt.state.as_ref().unwrap().effective_cover_centered());
         // M11: 检查宽屏和窄桌面下播放键始终居中，更多菜单可打开详情。
         for width in [1440.0, 900.0] {
             let mut s2 = Session::open(PathBuf::from("missing.wav"), Arc::new(|| {}));

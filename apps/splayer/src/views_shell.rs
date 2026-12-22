@@ -897,6 +897,8 @@ fn timeline(
             if phase == Phase::Up || cancelled {
                 s.preview = None;
                 if !cancelled {
+                    s.lyric_manual_scroll = false;
+                    s.lyric_scroll_pending = true;
                     s.audio.seek(ms);
                 }
             } else {
@@ -1951,41 +1953,29 @@ fn full_queue_panel(
         ))
 }
 
-/// 独立评论阅读层：桌面宽屏居中弹窗（≤ 860），窄屏整页覆盖。
-pub(crate) fn comments_overlay(
+fn full_comments_panel(
     s: &Session,
     panel: &CommentPanel,
     strings: &Strings,
     palette: Palette,
-    window_w: f32,
-    window_h: f32,
-    safe: [f32; 4],
+    width: f32,
+    height: f32,
 ) -> El {
-    let [safe_top, safe_right, safe_bottom, safe_left] = safe;
-    let usable_w = (window_w - safe_left - safe_right).max(1.0);
-    let usable_h = (window_h - safe_top - safe_bottom).max(1.0);
-    let compact = usable_w < 768.0;
-    let card_w = if compact {
-        usable_w
-    } else {
-        (usable_w * 0.92).min(860.0)
-    };
-    let card_h = if compact {
-        usable_h
-    } else {
-        (usable_h * 0.84).min(720.0)
-    };
     let title = strings.tr("评论", "Comments");
-    let total = panel.page.as_ref().and_then(|p| p.total);
-    let heading = match total {
-        Some(n) => format!("{} · {title} {n}", s.current_title()),
-        None => format!("{} · {title}", s.current_title()),
+    let heading = match panel.page.as_ref().and_then(|p| p.total) {
+        Some(n) => format!("{title}  {n}"),
+        None => title.to_owned(),
     };
     let hot_count = panel.page.as_ref().map_or(0, |p| p.hot.len());
     let latest_count = panel.page.as_ref().map_or(0, |p| p.latest.len());
-    let muted = palette.muted;
-    let text_w = (card_w - 88.0).max(140.0);
-    let mut list = col().w_full().px(20.0).py(16.0).gap(16.0);
+    let muted = 0xc4c4cc;
+    let text_w = (width - 64.0).max(1.0);
+    let mut list = col().w_full().px(8.0).py(16.0).gap(24.0);
+    let pill = |active| PillStyle {
+        bg: Color::srgba_u8(255, 255, 255, if active { 44 } else { 14 }),
+        fg: if active { 0xffffff } else { muted },
+        border: None,
+    };
     let hint = |msg: &str| label(msg, 13.5, 450.0, muted).w_full().wrap();
     if s.active_online_track.is_none() {
         list = list.child(
@@ -2035,14 +2025,14 @@ pub(crate) fn comments_overlay(
                                     .items_center()
                                     .gap(8.0)
                                     .child(
-                                        label(author, 13.0, 600.0, palette.text)
+                                        label(author, 13.0, 600.0, 0xf4f4f6)
                                             .min_w(0.0)
                                             .grow(1.0)
                                             .max_lines(1),
                                     )
                                     .child(label(&date, 11.5, 400.0, muted)),
                             )
-                            .child(label(&c.content, 14.0, 400.0, palette.text).w_full().wrap())
+                            .child(label(&c.content, 14.5, 400.0, 0xf4f4f6).w_full().wrap())
                             .child(label(
                                 &format!("{} {}", strings.tr("赞", "Likes"), c.likes),
                                 11.5,
@@ -2083,7 +2073,7 @@ pub(crate) fn comments_overlay(
             },
             34.0,
             16.0,
-            palette.secondary_pill(),
+            pill(false),
             |state: &mut State| {
                 if let Some(s) = state {
                     s.load_comments();
@@ -2094,22 +2084,18 @@ pub(crate) fn comments_overlay(
 
     let tabs = row()
         .w_full()
-        .px(20.0)
+        .px(8.0)
         .pb(10.0)
         .gap(8.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], Color::srgb(palette.border_subtle))
+        .border_sides([0.0, 0.0, 1.0, 0.0], Color::srgba_u8(255, 255, 255, 24))
         .child(pill_btn(
             "comments-tab-hot",
             None,
             &format!("{} ({hot_count})", strings.tr("精彩评论", "Popular")),
             30.0,
             12.0,
-            if panel.tab == CommentTab::Hot {
-                palette.primary_pill()
-            } else {
-                palette.secondary_pill()
-            },
+            pill(panel.tab == CommentTab::Hot),
             |state: &mut State| {
                 if let Some(s) = state
                     && let Some(p) = &mut s.comments
@@ -2124,11 +2110,7 @@ pub(crate) fn comments_overlay(
             &format!("{} ({latest_count})", strings.tr("最新评论", "Latest")),
             30.0,
             12.0,
-            if panel.tab == CommentTab::Latest {
-                palette.primary_pill()
-            } else {
-                palette.secondary_pill()
-            },
+            pill(panel.tab == CommentTab::Latest),
             |state: &mut State| {
                 if let Some(s) = state
                     && let Some(p) = &mut s.comments
@@ -2138,33 +2120,19 @@ pub(crate) fn comments_overlay(
             },
         ));
 
-    let card = col()
+    col()
         .key("comments-panel")
-        .w(card_w)
-        .h(card_h)
-        .radius(if compact { 0.0 } else { 20.0 })
-        .continuous_corners()
-        .clip_rounded(if compact { 0.0 } else { 20.0 })
-        .fill(Color::srgb(palette.panel))
-        .border(
-            if compact { 0.0 } else { 1.0 },
-            Color::srgb(palette.border_subtle),
-        )
-        .shadow(
-            0.0,
-            if compact { 0.0 } else { 24.0 },
-            Color::srgba_u8(0, 0, 0, if palette.is_dark { 130 } else { 42 }),
-        )
+        .size(width, height)
         .child(
             row()
                 .w_full()
-                .px(20.0)
+                .px(8.0)
                 .h(54.0)
                 .gap(10.0)
                 .justify_between()
                 .items_center()
                 .child(
-                    label(&heading, 16.0, 650.0, palette.text)
+                    label(&heading, 20.0, 650.0, 0xffffff)
                         .min_w(0.0)
                         .grow(1.0)
                         .max_lines(1),
@@ -2219,40 +2187,6 @@ pub(crate) fn comments_overlay(
                 })
                 .scroll_edge_fade(12.0)
                 .child(list),
-        );
-
-    el().key("comments-overlay")
-        .absolute(0.0, 0.0)
-        .size(window_w, window_h)
-        .child(
-            el().key("comments-backdrop")
-                .role("button")
-                .label(strings.close)
-                .absolute(0.0, 0.0)
-                .size(window_w, window_h)
-                .fill(Color::srgba_u8(
-                    0,
-                    0,
-                    0,
-                    if compact {
-                        0
-                    } else if palette.is_dark {
-                        152
-                    } else {
-                        92
-                    },
-                ))
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.close_comments();
-                    }
-                }),
-        )
-        .child(
-            el().absolute(safe_left, safe_top)
-                .size(usable_w, usable_h)
-                .center()
-                .child(card),
         )
 }
 
@@ -2354,7 +2288,7 @@ pub fn full_player(
         let bar_w = (usable_w - 40.0).max(220.0);
         let dur_s = s.audio.duration_ms / 1000;
 
-        let showing_lyrics = s.full_mobile_lyrics && !s.queue_open;
+        let showing_lyrics = s.full_mobile_lyrics && !s.queue_open && s.comments.is_none();
         let mob_top = row()
             .w_full()
             .h(52.0)
@@ -2443,7 +2377,11 @@ pub fn full_player(
                             strings.nav_queue,
                             36.0,
                             18.0,
-                            if s.queue_open { cover_fg } else { 0xf4f4f6 },
+                            if s.queue_open && s.comments.is_none() {
+                                cover_fg
+                            } else {
+                                0xf4f4f6
+                            },
                             Color::srgba_u8(255, 255, 255, 22),
                         )
                         .on_press(|state: &mut State| {
@@ -2455,7 +2393,9 @@ pub fn full_player(
             );
 
         let body_h = (usable_h - 216.0).max(1.0);
-        let mob_body = if s.queue_open {
+        let mob_body = if let Some(panel) = &s.comments {
+            full_comments_panel(s, panel, strings, palette, usable_w - 24.0, body_h)
+        } else if s.queue_open {
             full_queue_panel(s, strings, palette, usable_w - 24.0, body_h)
         } else if s.full_mobile_lyrics {
             full_lyrics_panel(s, strings, usable_w - 32.0, body_h)
@@ -2701,29 +2641,8 @@ pub fn full_player(
         .pl(20.0 + chrome.leading)
         .pr(20.0 + chrome.trailing)
         .items_center()
-        .justify_between()
+        .justify_end()
         .window_drag()
-        .child(
-            tool(
-                "toggle-cover-center",
-                if cover_centered {
-                    &icons::TEXT_QUOTE
-                } else {
-                    &icons::DISC_3
-                },
-                if cover_centered {
-                    strings.tr("恢复歌词", "Show lyrics")
-                } else {
-                    strings.tr("居中封面", "Center cover")
-                },
-                cover_centered,
-            )
-            .on_press(|state: &mut State| {
-                if let Some(s) = state {
-                    s.toggle_full_lyrics();
-                }
-            }),
-        )
         .child(
             tool(
                 "toggle-motion",
@@ -2780,88 +2699,79 @@ pub fn full_player(
             el()
         });
 
-    let center_stage = if cover_centered {
-        let side = (usable_w * 0.34).min(usable_h - 300.0).clamp(220.0, 396.0);
-        let cover_el = el()
-            .key("full-cover-wrap")
-            .scale(if playing { 1.0 } else { 0.94 })
-            .scale_motion(motion::SETTLE)
-            .shadow(16.0, 48.0, Color::srgba_u8(0, 0, 0, 128))
-            .radius(24.0)
-            .continuous_corners()
-            .child(cover_art(
-                side,
-                24.0,
-                full_cover_img.as_ref(),
-                palette.accent_fg,
-                false,
-            ));
-        col()
-            .key("full-centered-stage")
-            .w_full()
-            .gap(22.0)
-            .items_center()
-            .justify_center()
-            .child(cover_el)
-            .child(
-                col()
-                    .w(side.max(320.0).min(usable_w - 64.0))
-                    .gap(8.0)
-                    .items_center()
-                    .child(meta_badges)
-                    .child(label(title, 28.0, 700.0, 0xfafafa).max_lines(2))
-                    .child(
-                        label(&format!("{artist} · {album}"), 14.5, 500.0, 0xd4d4dc).max_lines(1),
-                    ),
-            )
+    // 封面始终留在同一棵子树，切换布局时沿用同一张图和按压目标。
+    let side = if cover_centered {
+        (usable_w * 0.34).clamp(220.0, 396.0)
     } else {
-        // 双栏视图：左侧封面与曲目信息，右侧切换歌词或透明融入背景的播放队列。
-        let side = (usable_w * 0.28)
-            .clamp(210.0, 340.0)
-            .min(usable_h - 310.0);
-        let cover_el = el()
-            .key("full-cover-wrap")
-            .scale(if playing { 1.0 } else { 0.94 })
-            .scale_motion(motion::SETTLE)
-            .shadow(16.0, 44.0, Color::srgba_u8(0, 0, 0, 118))
-            .radius(22.0)
-            .continuous_corners()
-            .child(cover_art(
-                side,
-                22.0,
-                full_cover_img.as_ref(),
-                palette.accent_fg,
-                false,
-            ));
-        let left_col = col()
-            .w((usable_w * 0.42).max(290.0))
-            .gap(22.0)
-            .center()
-            .child(cover_el)
-            .child(
-                col()
-                    .w(side.max(280.0))
-                    .gap(8.0)
-                    .child(meta_badges)
-                    .child(label(title, 26.0, 700.0, 0xfafafa).max_lines(2))
-                    .child(label(&format!("{artist} · {album}"), 14.0, 500.0, 0xd4d4dc).max_lines(1)),
-            );
-        let right_w = (usable_w * 0.48).clamp(320.0, 560.0);
-        let right_h = (usable_h - 216.0).max(220.0);
-        let right_col = if s.queue_open {
+        (usable_w * 0.28).clamp(210.0, 340.0)
+    }
+    .min(usable_h - 310.0);
+    let cover_action = if cover_centered {
+        strings.tr("显示歌词", "Show lyrics")
+    } else {
+        strings.tr("居中封面", "Center cover")
+    };
+    let cover_el = icon_button_base("full-cover-wrap", cover_action)
+        .scale(if playing { 1.0 } else { 0.94 })
+        .scale_motion(motion::SETTLE)
+        .press_scale(0.98)
+        .shadow(16.0, 44.0, Color::srgba_u8(0, 0, 0, 118))
+        .radius(22.0)
+        .continuous_corners()
+        .child(cover_art(
+            side,
+            22.0,
+            full_cover_img.as_ref(),
+            palette.accent_fg,
+            false,
+        ))
+        .on_press(|state: &mut State| {
+            if let Some(s) = state {
+                s.toggle_full_lyrics();
+            }
+        });
+    let metadata = if cover_centered {
+        col().w(side.max(320.0)).items_center()
+    } else {
+        col().w(side.max(280.0))
+    };
+    let left_w = usable_w * 0.42;
+    let artwork = col()
+        .key("full-artwork")
+        .w(if cover_centered { usable_w - 64.0 } else { left_w })
+        .frame_motion(Curve::tween(0.38, Easing::cubic(0.22, 0.8, 0.24, 1.0)))
+        .gap(22.0)
+        .center()
+        .child(cover_el)
+        .child(
+            metadata
+                .gap(8.0)
+                .child(meta_badges)
+                .child(
+                    label(title, if cover_centered { 28.0 } else { 26.0 }, 700.0, 0xfafafa)
+                        .max_lines(2),
+                )
+                .child(label(&format!("{artist} · {album}"), 14.0, 500.0, 0xd4d4dc).max_lines(1)),
+        );
+    let mut center_stage = row()
+        .w_full()
+        .px(32.0)
+        .gap(32.0)
+        .items_center()
+        .justify_center()
+        .child(artwork);
+    if !cover_centered {
+        let right_w = (usable_w * 0.48).min(560.0).min(usable_w - left_w - 96.0);
+        let right_h = usable_h - 216.0;
+        let panel = if let Some(panel) = &s.comments {
+            full_comments_panel(s, panel, strings, palette, right_w, right_h)
+        } else if s.queue_open {
             full_queue_panel(s, strings, palette, right_w, right_h)
         } else {
             full_lyrics_panel(s, strings, right_w, right_h)
         };
-        row()
-            .w_full()
-            .px(32.0)
-            .gap(32.0)
-            .items_center()
-            .justify_center()
-            .child(left_col)
-            .child(right_col)
-    };
+        center_stage = center_stage.child(panel);
+    }
 
     // 底部三组控件：左右等宽，保证主播放键严格对齐窗口中线。
     let pad_x = 24.0;
@@ -2869,7 +2779,6 @@ pub fn full_player(
     let side_w = ((usable_w - pad_x * 2.0 - center_w) * 0.5).max(0.0);
     let show_vol_slider = side_w >= 230.0;
     let show_add_pl = side_w >= 175.0;
-    let show_lyric_btn = side_w >= 175.0;
     let bar_w = (center_w - 96.0).max(120.0);
     let dur_s = s.audio.duration_ms / 1000;
     let time_start = if s.show_remaining {
@@ -2904,6 +2813,7 @@ pub fn full_player(
             .on_press(|state: &mut State| {
                 if let Some(s) = state {
                     s.full_more_open = false;
+                    s.close_comments();
                     s.fullscreen = false;
                 }
             }),
@@ -3144,31 +3054,12 @@ pub fn full_player(
         } else {
             el()
         })
-        .child(if show_lyric_btn {
-            tool(
-                "full-lyric-btn",
-                &icons::TEXT_QUOTE,
-                if cover_centered {
-                    strings.tr("显示歌词", "Show lyrics")
-                } else {
-                    strings.tr("隐藏歌词", "Hide lyrics")
-                },
-                !cover_centered && !s.queue_open,
-            )
-            .on_press(|state: &mut State| {
-                if let Some(s) = state {
-                    s.toggle_full_lyrics();
-                }
-            })
-        } else {
-            el()
-        })
         .child(
             tool(
                 "full-queue-btn",
                 &icons::LIST_MUSIC,
                 strings.nav_queue,
-                s.queue_open,
+                s.queue_open && s.comments.is_none(),
             )
             .on_press(|state: &mut State| {
                 if let Some(s) = state {
@@ -3219,7 +3110,7 @@ pub fn full_player(
                 .child(icon_el(icon, 16.0, 0xe4e4e7))
                 .child(label(text, 13.0, 500.0, 0xfafafa))
         };
-        let mut menu = col()
+        let menu = col()
             .key("full-more-menu")
             .absolute((w - safe_right - pad_x - 196.0).max(16.0), (h - safe_bottom - 260.0).max(60.0))
             .w(196.0)
@@ -3285,24 +3176,6 @@ pub fn full_player(
                     }
                 }),
             );
-        if !show_lyric_btn {
-            menu = menu.child(
-                item(
-                    "full-more-lyric",
-                    &icons::TEXT_QUOTE,
-                    if cover_centered {
-                        strings.tr("恢复歌词", "Show lyrics")
-                    } else {
-                        strings.tr("居中封面", "Center cover")
-                    },
-                )
-                .on_press(|state: &mut State| {
-                    if let Some(s) = state {
-                        s.toggle_full_lyrics();
-                    }
-                }),
-            );
-        }
         el().absolute(0.0, 0.0)
             .size(w, h)
             .child(
@@ -3346,6 +3219,28 @@ pub fn full_player(
         .child(more_menu)
 }
 
+/// 用同一条渐亮曲线覆盖当前字和下一字，跨过字界时保持亮度连续。
+fn karaoke_text(text: &str, font: f32, progress: f32) -> El {
+    const DIM: u8 = 146;
+    let mut chars = text.char_indices().skip(progress as usize);
+    let mut start = chars.next().map_or(text.len(), |(i, _)| i);
+    let mut spans = Vec::with_capacity(3);
+    if start > 0 {
+        spans.push(rune::Span::new(0, start).color(Color::srgb(0xffffff)));
+    }
+    for offset in [0.0, 1.0] {
+        if start == text.len() {
+            break;
+        }
+        let end = chars.next().map_or(text.len(), |(i, _)| i);
+        let brightness = crate::ui::smoothstep(-0.55, 1.0, progress.fract() - offset);
+        let alpha = DIM + ((255 - DIM) as f32 * brightness).round() as u8;
+        spans.push(rune::Span::new(start, end).color(Color::srgba_u8(255, 255, 255, alpha)));
+        start = end;
+    }
+    label_color(text, font, 700.0, Color::srgba_u8(255, 255, 255, DIM)).spans(spans)
+}
+
 fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) -> El {
     let mut actions = row().gap(6.0).items_center();
     if s.lyric_manual_scroll && !s.lines.is_empty() {
@@ -3366,7 +3261,7 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                     if let Some(s) = state {
                         s.lyric_manual_scroll = false;
                         s.lyric_scroll_pending = false;
-                        let target = s.line.unwrap_or(0) as f32 * s.lyric_step_h.get();
+                        let target = s.line.unwrap_or(0) as f32 * s.lyric_step_h;
                         let scroll_key = format!("lyrics-scroll-{}", s.current_track_id());
                         tx.scroll_to(scroll_key, 0.0, target);
                     }
@@ -3438,20 +3333,18 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
     }
 
     let cur = s.line.unwrap_or(0);
-    let font = (width * 0.062).clamp(24.0, 32.0);
+    // 按实际文字区留出约 16 个全角字，减少长句只剩一个字换行。
+    let font = ((width - 40.0) / 16.2).clamp(21.0, 32.0);
     let viewport = (height - 38.0).max(1.0);
     let translated = s.show_translation && s.lines.iter().any(|l| !l.translated_lyric.is_empty());
-    let step = font * 2.55 + if translated { 24.0 } else { 0.0 };
+    let step = font * 2.85 + if translated { 24.0 } else { 0.0 };
     let pad_top = ((viewport - step) * 0.36).max(0.0);
     let pad_bottom = (viewport - pad_top - step).max(0.0);
-    s.lyric_step_h.set(step);
-    s.lyric_pad_top.set(pad_top);
     let scroll_key = format!("lyrics-scroll-{}", s.current_track_id());
     let scroll_key_cb = scroll_key.clone();
     let count = s.lines.len();
     let seek_enabled = s.preview.is_none();
-    const UNHEARD_A: u8 = 88;
-    let slide = Curve::tween(0.32, Easing::EASE_OUT);
+    let slide = Curve::tween(0.38, Easing::cubic(0.22, 0.8, 0.24, 1.0));
 
     let list = col()
         .w_full()
@@ -3471,56 +3364,17 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                         let line = &s.lines[idx];
                         let text = line.text();
                         let dist = idx.abs_diff(cur);
-                        let word_sweep = s.line == Some(idx) && s.lyric_progress > 0.0;
-                        let mut main = if word_sweep {
-                            label_color(
-                                &text,
-                                font,
-                                700.0,
-                                Color::srgba_u8(255, 255, 255, UNHEARD_A),
-                            )
-                            .w_full()
-                            .max_lines(2)
+                        // 普通 LRC 只有整句时间，不能按字数推断演唱节奏。
+                        let main = if s.line == Some(idx) && s.motion_enabled && line.words.len() > 1
+                        {
+                            karaoke_text(&text, font, lyrics::filled_chars(line, s.lyric_ms))
                         } else {
-                            label(&text, font, 700.0, 0xffffff).w_full().max_lines(2)
+                            label(&text, font, 700.0, 0xffffff)
                         };
-                        if word_sweep {
-                            let mut chars = text.char_indices().skip(s.lyric_progress as usize);
-                            let end = chars.next().map_or(text.len(), |(i, _)| i);
-                            let frac = s.lyric_progress.fract();
-                            let mut spans = Vec::with_capacity(3);
-                            if end > 0 {
-                                spans.push(
-                                    rune::Span::new(0, end)
-                                        .color(Color::srgba_u8(255, 255, 255, 255)),
-                                );
-                            }
-                            if end < text.len() {
-                                let next = chars.next().map_or(text.len(), |(i, _)| i);
-                                let cur_a = (UNHEARD_A as f32 + (255.0 - UNHEARD_A as f32) * frac)
-                                    .round() as u8;
-                                spans.push(
-                                    rune::Span::new(end, next)
-                                        .color(Color::srgba_u8(255, 255, 255, cur_a)),
-                                );
-                                if next < text.len() && frac > 0.35 {
-                                    let after = chars.next().map_or(text.len(), |(i, _)| i);
-                                    let lead = ((frac - 0.35) / 0.65).clamp(0.0, 1.0) * 0.45;
-                                    let next_a =
-                                        (UNHEARD_A as f32 + (255.0 - UNHEARD_A as f32) * lead)
-                                            .round() as u8;
-                                    spans.push(
-                                        rune::Span::new(next, after)
-                                            .color(Color::srgba_u8(255, 255, 255, next_a)),
-                                    );
-                                }
-                            }
-                            main = main.spans(spans);
-                        }
                         let mut item = col()
                             .key(format!("lyric-line-{idx}"))
                             .role("button")
-                            .label(text.clone())
+                            .label(text)
                             .focusable(true)
                             .w_full()
                             .h(step)
@@ -3529,7 +3383,7 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                             .justify_center()
                             .gap(5.0)
                             .origin(0.0, 0.5)
-                            .scale(if dist == 0 { 1.0 } else { 0.90 })
+                            .scale(if dist == 0 { 1.0 } else { 0.95 })
                             .scale_motion(slide)
                             .hover_fill(Color::srgba_u8(255, 255, 255, 14))
                             .opacity(if s.lyric_manual_scroll {
@@ -3537,13 +3391,13 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                             } else {
                                 match dist {
                                     0 => 1.0,
-                                    1 => 0.38,
-                                    2 => 0.24,
-                                    _ => 0.16,
+                                    1 => 0.46,
+                                    2 => 0.30,
+                                    _ => 0.19,
                                 }
                             })
                             .opacity_motion(slide)
-                            .child(main);
+                            .child(main.w_full().max_lines(2));
                         if translated && !line.translated_lyric.is_empty() {
                             item = item.child(
                                 label_color(
@@ -3581,18 +3435,27 @@ fn full_lyrics_panel(s: &Session, strings: &Strings, width: f32, height: f32) ->
                     stick_bottom: false,
                 })
                 .mask_fade_y(0.14, 0.16)
-                .on_scroll_offset_state(move |state: &mut State, pos, tx| {
+                .on_layout_tx(move |state: &mut State, _, tx| {
                     let Some(s) = state else { return };
-                    match pos.source {
-                        ScrollSource::Direct | ScrollSource::Momentum => {
-                            s.lyric_manual_scroll = true;
-                        }
-                        ScrollSource::None if s.lyric_scroll_pending && pos.viewport[1] > 0.0 => {
-                            s.lyric_scroll_pending = false;
-                            let target = s.line.unwrap_or(0) as f32 * step;
-                            tx.scroll_to_y(&scroll_key_cb, target);
-                        }
-                        _ => {}
+                    // 从封面、评论或队列切回时，即使暂停也要定位到当前行。
+                    s.lyric_step_h = step;
+                    if !s.lyric_manual_scroll {
+                        s.lyric_scroll_pending = false;
+                        tx.scroll_to_y(&scroll_key_cb, s.line.unwrap_or(0) as f32 * step);
+                    }
+                })
+                .on_unmount(|state: &mut State, tx| {
+                    if let Some(s) = state {
+                        s.lyric_step_h = 0.0;
+                        s.lyric_manual_scroll = false;
+                    }
+                    tx.live_only();
+                })
+                .on_scroll_offset_state(|state: &mut State, pos, _| {
+                    if let Some(s) = state
+                        && matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum)
+                    {
+                        s.lyric_manual_scroll = true;
                     }
                 })
                 .child(list),

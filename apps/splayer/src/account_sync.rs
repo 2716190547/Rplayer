@@ -1725,23 +1725,25 @@ mod imp {
                 rt.invalidate();
                 rt.frame(0.1);
                 assert!(rt.find("comment-latest-4").is_some());
-                // 返回先关闭独立评论层，保留原有队列状态和播放进度。
+                // 返回先关闭评论栏，保留原有队列状态和播放进度。
                 assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
                 rt.frame(0.016);
                 assert!(rt.state.as_ref().unwrap().comments.is_none());
-                assert!(rt.find("comments-overlay").is_none());
+                assert!(rt.find("comments-panel").is_none());
                 rt.key(rune::Key::Text("q".into()).into());
                 rt.frame(0.016);
                 assert!(rt.state.as_ref().unwrap().queue_open);
-                // 打开独立评论层不关闭背后的队列，关闭后回到队列。
+                // 评论暂时代替队列，关闭后回到队列。
                 rt.click("full-comments-btn");
                 assert!(rt.state.as_ref().unwrap().queue_open);
                 assert!(rt.state.as_ref().unwrap().comments.is_some());
-                let panel_w = rt.presented("comments-panel").unwrap().0[2];
-                if size.0 >= 768.0 {
-                    assert!(panel_w <= 860.0 + 0.5, "panel_w={panel_w}");
-                } else {
-                    assert!((panel_w - size.0).abs() < 1.0, "panel_w={panel_w}");
+                assert!(rt.find("full-queue-panel").is_none());
+                let [x, y, w, h] = rt.presented("comments-panel").unwrap().0;
+                assert!(y > 0.0 && y + h < rt.find("play").unwrap().1);
+                assert!(x + w <= size.0);
+                if size.0 >= 820.0 {
+                    let [left, _, side, _] = rt.presented("full-cover-wrap").unwrap().0;
+                    assert!(x > left + side);
                 }
                 assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
                 rt.frame(0.016);
