@@ -1,0 +1,8 @@
+[package]
+name = "splayer-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rune = { workspace = true, features = ["icons", "svg", "svg-raster"] }

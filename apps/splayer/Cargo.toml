@@ -10,6 +10,7 @@ legacy-vue = []
 [dependencies]
 fastrand = "2"
 splayer-core = { path = "../../crates/splayer-core" }
+splayer-ui = { path = "../../crates/splayer-ui" }
 rune = { workspace = true, features = ["uber-shaders", "layer-effects", "png", "jpeg", "webp", "icons", "svg", "svg-raster", "text-edit", "virtual-list"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

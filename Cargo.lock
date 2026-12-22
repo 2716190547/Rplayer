@@ -2100,6 +2100,7 @@ dependencies = [
  "serde_json",
  "splayer-core",
  "splayer-native",
+ "splayer-ui",
  "tokio",
  "urlencoding",
  "wasm-bindgen",
@@ -2134,6 +2135,13 @@ dependencies = [
  "tokio",
  "urlencoding",
  "walkdir",
+]
+
+[[package]]
+name = "splayer-ui"
+version = "0.2.1-beta.1"
+dependencies = [
+ "rune",
 ]
 
 [[package]]

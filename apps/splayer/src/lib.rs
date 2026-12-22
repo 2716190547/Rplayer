@@ -1,22 +1,20 @@
 pub mod account_sync;
 mod audio;
-mod brand;
-pub mod color;
 pub mod desktop;
 mod hotkeys;
-pub mod icons;
 pub mod local_state;
 mod lyrics;
 pub mod pages;
 mod playback;
 mod settings;
 pub mod tray;
-pub mod ui;
 pub mod updater;
 mod views_pages;
 mod views_shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+pub use splayer_ui::{brand, color, icons, ui};
 
 use account_sync::{
     AccountCmd, AccountEvent, AccountHandle, CommentRequest, DetailRequest, DetailSource,
