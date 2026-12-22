@@ -1763,13 +1763,12 @@ fn mobile_shell(
 
     if s.mobile_drawer_open {
         let drawer_w = (usable_w * 0.80).clamp(240.0, 288.0);
-        // 窄窗菜单的两端都能点击，碰到窗口控件时将菜单放在标题栏下方。
+        // 抽屉背景铺满可用高度，只有菜单内容需要避让标题栏两端的窗口控件。
         let inset = if chrome.leading > 0.0 || drawer_w + chrome.trailing > usable_w {
             chrome.height
         } else {
             0.0
         };
-        let drawer_h = (usable_h - inset).max(1.0);
         root = root
             .child(
                 el().key("mobile-drawer-backdrop")
@@ -1797,9 +1796,8 @@ fn mobile_shell(
             )
             .child(
                 el().key("mobile-drawer-panel")
-                    .absolute(left, top + inset)
-                    .w(drawer_w)
-                    .h(drawer_h)
+                    .absolute(left, top)
+                    .size(drawer_w, usable_h)
                     .transition(Transition::offset(-28.0, 0.0).combined(Transition::opacity()))
                     .transition_motion(
                         Curve::tween(0.22, Easing::EASE_OUT),
@@ -1810,15 +1808,10 @@ fn mobile_shell(
                         38.0,
                         Color::srgba_u8(0, 0, 0, if palette.is_dark { 110 } else { 36 }),
                     )
-                    .child(sidebar(
-                        s,
-                        strings,
-                        palette,
-                        drawer_h,
-                        false,
-                        Some(drawer_w),
-                        false,
-                    )),
+                    .child(
+                        sidebar(s, strings, palette, usable_h, false, Some(drawer_w), false)
+                            .pt(inset),
+                    ),
             );
     }
 
@@ -3427,6 +3420,10 @@ mod tests {
                     rt.click("tab-more");
                     rt.settle_all();
                     rt.frame(0.016);
+                    for key in ["mobile-drawer-panel", "desktop-sidebar"] {
+                        let ([_, y, _, h], _) = rt.presented(key).unwrap();
+                        assert_eq!((y, h), (0.0, 820.0), "{key}");
+                    }
                     check(&rt, "sidebar-logo");
                     check(&rt, "close-mobile-drawer");
                     rt.click("close-mobile-drawer");
