@@ -64,12 +64,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo >> "docs/releases/$TAG.md"
-          echo "[构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID) · [源码提交]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$BUILD_SHA)" >> "docs/releases/$TAG.md"
+          notes=$(mktemp)
+          trap 'rm -f "$notes"' EXIT
+          cat "docs/releases/$TAG.md" > "$notes"
+          printf '\n[构建记录](%s/%s/actions/runs/%s) · [源码提交](%s/%s/commit/%s)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RUN_ID" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BUILD_SHA" >> "$notes"
           if [[ "$TAG" == *-* ]]; then
             gh release create "$TAG" --target "$BUILD_SHA" --prerelease --latest=false \
-              --title "Rplayer $TAG" --notes-file "docs/releases/$TAG.md" packages/Rplayer-* packages/SHA256SUMS
+              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
           else
             gh release create "$TAG" --target "$BUILD_SHA" --latest=true \
-              --title "Rplayer $TAG" --notes-file "docs/releases/$TAG.md" packages/Rplayer-* packages/SHA256SUMS
+              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
           fi

@@ -2,6 +2,11 @@ name: Rplayer packages
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 打包并通过校验后直接创建 GitHub Release（需要 main 分支且已提交发布说明）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -10,6 +15,7 @@ jobs:
   build:
     name: ${{ matrix.platform }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -18,70 +24,165 @@ jobs:
           - { platform: linux, os: ubuntu-24.04 }
           - { platform: linux, os: ubuntu-24.04-arm }
           - { platform: android, os: ubuntu-24.04, targets: "aarch64-linux-android x86_64-linux-android" }
-          - { platform: macos, os: macos-latest }
-          - { platform: ios, os: macos-latest, targets: "aarch64-apple-ios aarch64-apple-ios-sim" }
+          - { platform: apple, os: macos-latest, targets: "aarch64-apple-ios aarch64-apple-ios-sim" }
           - { platform: web, os: ubuntu-24.04, targets: wasm32-unknown-unknown }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Rust 1.100.0
+      - name: 安装 Rust 工具链
         shell: bash
         run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
-          if [[ -n "${{ matrix.targets }}" ]]; then rustup target add ${{ matrix.targets }}; fi
+          channel=$(awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          if [[ -n "${{ matrix.targets }}" ]]; then rustup target add --toolchain "$channel" ${{ matrix.targets }}; fi
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}-${{ runner.arch }}
           cache-on-failure: true
       - if: matrix.platform == 'windows'
-        run: choco install nsis --no-progress -y
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis --no-progress -y
+          }
       - if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev libasound2-dev
+          sudo apt-get install -y --no-install-recommends libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev libasound2-dev
+      - if: matrix.platform == 'android'
+        id: cache-kotlin
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kotlinc
+          key: kotlinc-2.2.21-${{ runner.os }}-${{ runner.arch }}
       - if: matrix.platform == 'android'
         run: |
-          curl -fLsS --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip -o kotlin.zip
-          echo "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714  kotlin.zip" | sha256sum -c -
-          unzip -q kotlin.zip -d "$RUNNER_TEMP"
+          if [[ "${{ steps.cache-kotlin.outputs.cache-hit }}" != "true" ]]; then
+            curl -fLsS --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip -o kotlin.zip
+            echo "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714  kotlin.zip" | sha256sum -c -
+            unzip -q kotlin.zip -d "$RUNNER_TEMP"
+            rm -f kotlin.zip
+          fi
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
           test -d "$ANDROID_NDK_LATEST_HOME"
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
       - if: matrix.platform == 'web'
+        id: cache-wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
+          key: wasm-bindgen-0.2.129-${{ runner.os }}-${{ runner.arch }}
+      - if: matrix.platform == 'web'
         run: |
           name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
-          curl -fLsS --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz" -o "$name.tar.gz"
-          echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $name.tar.gz" | sha256sum -c -
-          tar -xzf "$name.tar.gz"
-          echo "$PWD/$name" >> "$GITHUB_PATH"
+          if [[ "${{ steps.cache-wasm-bindgen.outputs.cache-hit }}" != "true" ]]; then
+            curl -fLsS --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz" -o "$name.tar.gz"
+            echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $name.tar.gz" | sha256sum -c -
+            tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP"
+            rm -f "$name.tar.gz"
+          fi
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - name: 打包
         shell: bash
-        run: bash scripts/package_release.sh ${{ matrix.platform }}
+        run: |
+          if [[ "${{ matrix.platform }}" == "apple" ]]; then
+            bash scripts/package_release.sh macos
+            bash scripts/package_release.sh ios
+          else
+            bash scripts/package_release.sh ${{ matrix.platform }}
+          fi
+      - name: 生成平台校验摘要
+        shell: bash
+        run: |
+          mkdir -p target/checksums
+          (
+            cd target/packages
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Rplayer-*
+            else
+              shasum -a 256 Rplayer-*
+            fi
+          ) | tr -d '\r' | sed 's/ \*/  /' > "target/checksums/${{ matrix.platform }}-${{ runner.arch }}.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: Rplayer-${{ matrix.platform }}-${{ runner.arch }}
-          path: target/packages/*
+          path: target/packages/Rplayer-*
           if-no-files-found: error
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksum-${{ matrix.platform }}-${{ runner.arch }}
+          path: target/checksums/${{ matrix.platform }}-${{ runner.arch }}.sha256
+          if-no-files-found: error
 
   checksums:
     runs-on: ubuntu-24.04
     needs: build
+    timeout-minutes: 5
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Rplayer-*
+          pattern: checksum-*
           merge-multiple: true
-          path: packages
-      - working-directory: packages
+          path: checksums
+      - name: 合并并核对校验条目
+        working-directory: checksums
         run: |
-          test "$(find . -type f -name 'Rplayer-*' | wc -l)" -eq 13
-          sha256sum Rplayer-* > SHA256SUMS
+          cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 13
+          test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 13
       - uses: actions/upload-artifact@v4
         with:
           name: checksums
-          path: packages/SHA256SUMS
+          path: checksums/SHA256SUMS
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: checksums
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 检查版本与发布说明
+        run: |
+          tag=v$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+          test -s "docs/releases/$tag.md"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages
+      - name: 核对文件集合与完整性
+        working-directory: packages
+        run: |
+          files=(Rplayer-"$TAG"-{macos-arm64.{dmg,zip},windows-x86_64{.zip,-setup.exe},linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
+          sha256sum "${files[@]}" | LC_ALL=C sort -k2 | diff - SHA256SUMS
+          for file in *.zip *.apk *.ipa; do unzip -tq "$file"; done
+          for file in *.tar.gz; do tar -tzf "$file" | grep -x 'Rplayer/bin/splayer'; done
+          for file in *.deb; do dpkg-deb --info "$file"; done
+      - name: 公开发布版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(mktemp)
+          trap 'rm -f "$notes"' EXIT
+          cat "docs/releases/$TAG.md" > "$notes"
+          printf '\n[构建记录](%s/%s/actions/runs/%s) · [源码提交](%s/%s/commit/%s)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
+          if [[ "$TAG" == *-* ]]; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --latest=true \
+              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
+          fi
