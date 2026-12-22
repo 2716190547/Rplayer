@@ -1,6 +1,26 @@
-# SPlayer-Tauri 仓库指引
+# Rplayer / SPlayer-Tauri 仓库指引
 
 使用简体中文沟通。代码标识符、命令和路径保留原文。
+
+## Rplayer（Rust + Rune 主工程）
+
+- **工具链与版本真源**：根目录 `rust-toolchain.toml` 锁定 Rust 工具链（`1.100.0`），脚本与 CI 统一读取它，不再散落 `cargo +1.100.0`。版本号、edition 和 `publish` 集中在根 `Cargo.toml` 的 `[workspace.package]`，成员使用 `*.workspace = true`。
+- **Cargo Profile**：根 `Cargo.toml` 的 `[profile.dev]` 采用 `debug = "line-tables-only"` 并对外部依赖启用 `opt-level = 2`；`[profile.release]` 保留快速编译默认值；`[profile.dist]`（继承 `release`，启用 thin LTO、`codegen-units = 4`）供按需显式使用 `--profile dist`。
+- **工作区结构**：
+  - `apps/splayer`：主应用入口与窗口/账号/视图层（`splayer` lib + bin），重导出拆出的子 crate 模块保持 `crate::*` 路径兼容。
+  - `crates/splayer-core`：跨平台纯逻辑（播放时钟、队列、歌词解析、网易云响应解析与 `LikeChange`、更新逻辑）。
+  - `crates/splayer-native`：桌面/移动端原生服务（网络客户端、SQLite、扫描、标签、UNM、代理、离线缓存）。
+  - `crates/splayer-zh`：独立的零依赖繁简映射表 crate（由 `splayer-native::zh` 重导出）。
+  - `crates/splayer-ui`：跨平台共享设计令牌、色彩、图标、品牌 SVG 与复用组件（`brand`/`color`/`icons`/`ui`）。
+  - `crates/splayer-state`：页面状态模型、本地现场恢复、听歌统计与桌面控制中心（`desktop`/`local_state`/`pages`）。
+  - `packaging/android`：Android `cdylib` 入口。
+- **常用脚本**：
+  - `bash scripts/install_macos_app.sh [--package-only] [--dev]`：构建并打包 `/Applications/Rplayer.app`（默认 Release，图标按哈希缓存于 `target/macos/.icon-cache`）。
+  - `node scripts/generate_p0_samples.mjs [--bundle-only] [--force]`：生成测试样本；打包使用 `--bundle-only` 跳过 `album.wav` 与 `.yrc`，文件最新时自动跳过。
+  - `bash scripts/package_release.sh macos|ios|android|web|linux|windows`：统一输出到 `target/packages/`；`ios` 支持 `build_p2_ios.sh all` 单次解析 `RUNE_ROOT`，`android` 缓存 `target/rune-cli/debug/rune`。
+- **CI 与发布**：`.github/workflows/ci.yml` 拆分 Linux 核心库测试与 macOS 应用测试，启用 `Swatinem/rust-cache@v2`、`concurrency` 与 `paths-ignore`。`packages.yml` 合并 `macos`/`ios` 为 `apple` job、缓存外部工具、每平台生成 `.sha256` 供 `checksums` 轻量合并，并提供可选 `publish` 输入；`prerelease.yml` 保留为先打包后发布的入口。
+
+## 旧版 SPlayer-Tauri / Vue 基线（仅本地保留）
 
 ## 开发与构建
 
