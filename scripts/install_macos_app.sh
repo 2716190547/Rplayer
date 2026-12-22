@@ -70,7 +70,7 @@ if [[ -n "$xcode_major" && "$xcode_major" -ge 26 ]]; then
   icon_key=$(
     {
       echo "xcode=$xcode_major min=13.0"
-      find "$ICON_DIR/AppIcon.icon" -type f | LC_ALL=C sort | xargs shasum -a 256
+      find "$ICON_DIR/AppIcon.icon" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
     } | shasum -a 256 | awk '{print $1}'
   )
   # 仅当图标输入或 Xcode 主版本变化时才重新调用 actool 编译 Assets.car。

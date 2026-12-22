@@ -41,10 +41,6 @@ jobs:
                 ((.status != "renamed") or ((.previous_filename // "") | test("^README([.](zh-CN|en))?[.]md$"))) and
                 (.filename | test("^(README([.](zh-CN|en))?[.]md$|llms[.]txt$|docs/|[.]github/workflows/(prerelease|pages)[.]yml$)")))'
           fi
-          tag=v$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
-          test -s "docs/releases/$tag.md"
-          echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
@@ -52,28 +48,7 @@ jobs:
           run-id: ${{ inputs.run_id }}
           merge-multiple: true
           path: packages
-      - name: 核对文件集合与完整性
-        working-directory: packages
-        run: |
-          files=(Rplayer-"$TAG"-{macos-arm64.{dmg,zip},windows-x86_64{.zip,-setup.exe},linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
-          sha256sum "${files[@]}" | LC_ALL=C sort -k2 | diff - SHA256SUMS
-          for file in *.zip *.apk *.ipa; do unzip -tq "$file"; done
-          for file in *.tar.gz; do tar -tzf "$file" | grep -x 'Rplayer/bin/splayer'; done
-          for file in *.deb; do dpkg-deb --info "$file"; done
-      - name: 公开发布版本
+      - name: 核对产物并公开发布
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          notes=$(mktemp)
-          trap 'rm -f "$notes"' EXIT
-          cat "docs/releases/$TAG.md" > "$notes"
-          printf '\n[构建记录](%s/%s/actions/runs/%s) · [源码提交](%s/%s/commit/%s)\n' \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RUN_ID" \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BUILD_SHA" >> "$notes"
-          if [[ "$TAG" == *-* ]]; then
-            gh release create "$TAG" --target "$BUILD_SHA" --prerelease --latest=false \
-              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
-          else
-            gh release create "$TAG" --target "$BUILD_SHA" --latest=true \
-              --title "Rplayer $TAG" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
-          fi
+        run: bash scripts/publish_release.sh "$RUN_ID" "$BUILD_SHA"

@@ -3383,11 +3383,7 @@ fn collection_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> 
     };
     let load = s.playlist_loads.get(&pl.id);
     let ready = count > 0 && (!pl.is_online || (pl.tracks_loaded && load.is_none()));
-    let total = if pl.is_online {
-        pl.track_count
-    } else {
-        pl.track_ids.len()
-    };
+    let total = pl.song_count();
     let status = if load.is_none() && count == total {
         format!("{count} {}", strings.tr("首", "tracks"))
     } else {

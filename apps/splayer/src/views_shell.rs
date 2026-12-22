@@ -2151,15 +2151,18 @@ pub fn full_player(
     } else {
         s.effective_cover_centered()
     };
+    // 队列或评论占用右栏时歌词不可见，点封面应直接回到歌词。
+    let can_switch = !s.queue_open && s.comments.is_none();
+    let showing_lyrics = !cover_centered && can_switch;
     let toggle_lyrics = move |state: &mut State| {
         if let Some(s) = state
             && s.preview.is_none()
         {
-            s.set_full_lyrics(cover_centered);
+            s.set_full_lyrics(!showing_lyrics);
         }
     };
     let cover_button = |side: f32| {
-        let action = if cover_centered {
+        let action = if !showing_lyrics {
             strings.tr("显示歌词", "Show lyrics")
         } else {
             strings.tr("居中封面", "Center cover")
@@ -2198,8 +2201,6 @@ pub fn full_player(
         let bar_w = (usable_w - 40.0).max(220.0);
         let dur_s = s.audio.duration_ms / 1000;
 
-        let can_switch = !s.queue_open && s.comments.is_none();
-        let showing_lyrics = !cover_centered && can_switch;
         let track = col()
             .min_w(0.0)
             .items_center()
