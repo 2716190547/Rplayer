@@ -102,7 +102,7 @@ Rplayer/
 
 Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** or the **[Rplayer Official Website](https://2716190547.github.io/Rplayer/download/)**, and verify integrity with `SHA256SUMS`.
 
-**Latest release: `v0.2.0`** ([Release notes](docs/releases/v0.2.0.md)) — adds QR code login, song comments (desktop & native mobile), global playback hotkeys with conflict rollback, artist/album detail pagination, 3-state theme toggle, Windows fused titlebar & icon padding, linked fullscreen open/close motion, mobile floating dock, redesigned **Settings → About** with official website links, and an opt-in **Receive Beta Updates** switch.
+**Latest release: `v0.2.1`** ([Release notes](docs/releases/v0.2.1.md)) — tap the cover to toggle lyrics, sing-along and play/pause motion, inline comments panel, unified narrow-window navigation and song lists, custom hotkeys, background lite mode, plus workspace split and faster packaging.
 
 | Platform | Package | Verification Status | Install Instructions |
 | --- | --- | --- | --- |

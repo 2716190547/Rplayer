@@ -36,6 +36,8 @@ case "$1" in
     (cd target/web && zip -qr "$base-web-wasm.zip" .)
     ;;
   android)
+    # 清单版本需与 Cargo 真源同步，versionCode 发版时手动递增。
+    grep -q "android:versionName=\"$version\"" packaging/android/AndroidManifest.xml
     export ANDROID_ABIS=arm64-v8a,x86_64
     bash scripts/build_p2_android.sh apk --split-per-abi --out-dir "$PWD/target/apk"
     signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
