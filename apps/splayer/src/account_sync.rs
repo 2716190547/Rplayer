@@ -2407,6 +2407,7 @@ mod online {
 
     /// Windows Media Foundation 对 `https://` 音频直接返回 E_INVALIDARG，远程地址改经本地代理转发。
     /// 仅向网易云 CDN 发送网易云 Referer，其他来源不附带无关 Referer。
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn proxied_audio_url(url: String, source: AudioSource, proxy_port: u16) -> String {
         if proxy_port == 0 || url.starts_with("http://127.0.0.1:") {
@@ -2417,6 +2418,7 @@ mod online {
         splayer_native::proxy::format_proxy_url(proxy_port, &url, referer)
     }
 
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     fn proxied_audio_url_picks_referer_and_skips_local() {
         let official = proxied_audio_url(
