@@ -99,6 +99,8 @@ pub struct Session {
     pub cover_layout: CoverLayout,
     pub sidebar_collapsed: bool,
     pub mobile_drawer_open: bool,
+    /// 移动端顶栏搜索框是否从图标展开；有输入内容时始终保持展开。
+    pub mobile_search_open: bool,
     // 尚未手动选择时，单栏默认看封面，双栏默认显示歌词。
     full_show_lyrics: Option<bool>,
     full_lyrics_forced: bool,
@@ -351,6 +353,7 @@ impl Session {
             cover_layout: CoverLayout::Centered,
             sidebar_collapsed: false,
             mobile_drawer_open: false,
+            mobile_search_open: false,
             full_show_lyrics: None,
             full_lyrics_forced: false,
             full_more_open: false,

@@ -397,6 +397,15 @@ pub fn top_header(
                 }
             }
         })
+        .on_focus_change(|state: &mut State, focused, _| {
+            // 移动端失焦且没有输入时收回成图标。
+            if !focused
+                && let Some(s) = state
+                && s.search_input.text.is_empty()
+            {
+                s.mobile_search_open = false;
+            }
+        })
         .on_submit(|state: &mut State, _| {
             if let Some(s) = state {
                 let q = s.search_input.text.trim().to_string();
@@ -487,7 +496,26 @@ pub fn top_header(
             }),
         );
     }
-    left_group = left_group.child(search_box);
+    let search_collapsed = mobile && !s.mobile_search_open && s.search_input.text.is_empty();
+    left_group = left_group.child(if search_collapsed {
+        icon_btn(
+            "header-search-toggle",
+            &icons::SEARCH,
+            strings.nav_search,
+            32.0,
+            16.0,
+            palette.muted,
+            palette.hover_bg(),
+        )
+        .on_press(|state: &mut State, tx: &mut rune::Tx| {
+            if let Some(s) = state {
+                s.mobile_search_open = true;
+                tx.focus("header-search-input", false);
+            }
+        })
+    } else {
+        search_box
+    });
 
     let mut right_group = row().gap(if mobile { 4.0 } else { 6.0 }).items_center();
     #[cfg(all(target_arch = "wasm32", feature = "legacy-vue"))]
