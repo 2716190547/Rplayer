@@ -2289,6 +2289,9 @@ pub fn on_quit_request(state: &mut State, reason: QuitReason, tx: &mut Tx) -> Qu
     let Some(s) = state else {
         return QuitResponse::Quit;
     };
+    if s.updater.installing {
+        return QuitResponse::Quit;
+    }
     s.cancel_qr();
     match s.close_behavior {
         CloseBehavior::Quit => QuitResponse::Quit,
@@ -2335,6 +2338,7 @@ pub fn on_visibility(state: &mut State, visible: bool, _tx: &mut Tx) {
 /// 进程退出前立刻移除系统菜单栏托盘图标，避免残留。
 pub fn on_quit(state: &mut State, _tx: &mut Tx) {
     if let Some(s) = state {
+        s.updater.cleanup_ready_package();
         s.cancel_qr();
         s.tray = None;
     }

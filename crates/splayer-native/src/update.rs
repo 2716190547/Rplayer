@@ -29,12 +29,29 @@ pub fn preferred_asset_name(version: &str) -> String {
             "aarch64" => "aarch64",
             _ => "x86_64",
         };
-        return format!("Rplayer-v{version}-linux-{arch}.tar.gz");
+        let extension = if is_dpkg_managed_install() {
+            "deb"
+        } else {
+            "tar.gz"
+        };
+        return format!("Rplayer-v{version}-linux-{arch}.{extension}");
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         format!("Rplayer-v{version}")
     }
+}
+
+#[cfg(target_os = "linux")]
+fn is_dpkg_managed_install() -> bool {
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    std::process::Command::new("dpkg-query")
+        .arg("-S")
+        .arg(executable)
+        .output()
+        .is_ok_and(|result| result.status.success())
 }
 
 /// 解析发布包中的 SHA-256 清单，只接受标准的 64 位十六进制摘要。

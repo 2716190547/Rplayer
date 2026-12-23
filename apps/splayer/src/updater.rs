@@ -6,6 +6,9 @@ pub use splayer_core::update::{
     website_url,
 };
 use std::path::PathBuf;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[path = "updater_install.rs"]
+mod install;
 
 const INITIAL_CHECK_DELAY_MS: u64 = 30_000;
 const CHECK_INTERVAL_MS: u64 = 6 * 3600 * 1000;
@@ -24,6 +27,9 @@ pub enum UpdateStatus {
     Ready {
         info: ReleaseInfo,
         path: PathBuf,
+    },
+    Installing {
+        info: ReleaseInfo,
     },
     Error(String),
 }
@@ -56,6 +62,7 @@ pub struct UpdateState {
     pub status: UpdateStatus,
     pub checking: bool,
     pub downloading: bool,
+    pub installing: bool,
     serial: u64,
     next_check_ms: Option<u64>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -80,6 +87,7 @@ impl Default for UpdateState {
             status: UpdateStatus::Idle,
             checking: false,
             downloading: false,
+            installing: false,
             serial: 0,
             next_check_ms: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -103,8 +111,12 @@ impl Default for UpdateState {
 impl UpdateState {
     fn discard_ready_file(&self) {
         if let UpdateStatus::Ready { path, .. } = &self.status {
-            let _ = std::fs::remove_file(path);
+            remove_download_file(path);
         }
+    }
+
+    pub fn cleanup_ready_package(&self) {
+        self.discard_ready_file();
     }
 
     /// 桌面端是否支持在线检测新版本（移动与 Web 由各自宿主或站点分发生效）。
@@ -136,7 +148,11 @@ impl UpdateState {
         self.next_check_ms = Some(now_ms.saturating_add(CHECK_INTERVAL_MS));
         if !self.checking
             && !self.downloading
-            && !matches!(self.status, UpdateStatus::Available(_) | UpdateStatus::Ready { .. })
+            && !self.installing
+            && !matches!(
+                self.status,
+                UpdateStatus::Available(_) | UpdateStatus::Ready { .. }
+            )
         {
             self.start_check(include_beta, false, wake.clone());
         }
@@ -144,6 +160,9 @@ impl UpdateState {
     }
 
     pub fn start_check(&mut self, include_beta: bool, manual: bool, wake: Waker) {
+        if self.installing {
+            return;
+        }
         if !Self::supported() {
             if manual {
                 self.status = UpdateStatus::Error("请在官网或应用发布页查看新版本".into());
@@ -207,7 +226,7 @@ impl UpdateState {
 
     /// 下载已发现的当前平台资产，并在完成后保留经过 SHA-256 校验的临时文件。
     pub fn start_download(&mut self, info: ReleaseInfo, include_beta: bool, wake: Waker) {
-        if !Self::supported() || self.downloading {
+        if !Self::supported() || self.downloading || self.installing {
             return;
         }
         self.serial = self.serial.wrapping_add(1);
@@ -235,7 +254,41 @@ impl UpdateState {
                 return;
             };
             let asset_name = splayer_native::update::preferred_asset_name(&info.version);
-            let path = std::env::temp_dir().join(format!("rplayer-update-{serial}-{asset_name}"));
+            let nonce = match std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+            {
+                Ok(duration) => duration.as_nanos(),
+                Err(err) => {
+                    self.downloading = false;
+                    self.status = UpdateStatus::Error(format!("无法创建更新下载目录: {err}"));
+                    return;
+                }
+            };
+            let download_dir = std::env::temp_dir().join(format!(
+                "rplayer-update-download-{}-{serial}-{nonce}",
+                std::process::id()
+            ));
+            if let Err(err) = std::fs::create_dir(&download_dir) {
+                self.downloading = false;
+                self.status = UpdateStatus::Error(format!("无法创建更新下载目录: {err}"));
+                return;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Err(err) = std::fs::set_permissions(
+                    &download_dir,
+                    std::fs::Permissions::from_mode(0o700),
+                ) {
+                    let _ = std::fs::remove_dir(&download_dir);
+                    self.downloading = false;
+                    self.status = UpdateStatus::Error(format!("无法设置更新下载目录权限: {err}"));
+                    return;
+                }
+            }
+            let path = download_dir.join(asset_name);
+            let worker_path = path.clone();
+            let progress_wake = wake.clone();
             let spawned = std::thread::Builder::new()
                 .name("rplayer-update-download".into())
                 .spawn(move || {
@@ -246,7 +299,7 @@ impl UpdateState {
                         .and_then(|rt| {
                             rt.block_on(splayer_native::update::download_release_asset(
                                 &info,
-                                &path,
+                                &worker_path,
                                 |downloaded, total| {
                                     let _ = sender.send(DownloadEvent::Progress {
                                         serial,
@@ -254,10 +307,14 @@ impl UpdateState {
                                         downloaded,
                                         total,
                                     });
+                                    progress_wake();
                                 },
                             ))
                         })
-                        .map(|_| path.clone());
+                        .map(|_| worker_path.clone());
+                    if result.is_err() {
+                        remove_download_file(&worker_path);
+                    }
                     if sender
                         .send(DownloadEvent::Finished {
                             serial,
@@ -267,20 +324,47 @@ impl UpdateState {
                         })
                         .is_err()
                     {
-                        let _ = std::fs::remove_file(path);
+                        remove_download_file(&worker_path);
                     }
                     wake();
                 });
             if let Err(err) = spawned {
                 self.downloading = false;
                 self.status = UpdateStatus::Error(err.to_string());
+                remove_download_file(&path);
             }
         }
         #[cfg(any(test, target_arch = "wasm32", target_os = "ios", target_os = "android"))]
         let _ = (serial, include_beta, info, wake);
     }
 
+    /// 启动平台安装辅助进程，等待当前应用退出后替换安装文件并重新启动。
+    pub fn start_install(&mut self) -> Result<(), String> {
+        if self.installing {
+            return Err("更新安装已在进行中".into());
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+        {
+            let (info, path) = match &self.status {
+                UpdateStatus::Ready { info, path } => (info.clone(), path.clone()),
+                _ => return Err("当前没有可安装的更新".into()),
+            };
+            if let Err(err) = install::start(&path, &info.url) {
+                remove_download_file(&path);
+                return Err(err);
+            }
+            self.installing = true;
+            self.status = UpdateStatus::Installing { info };
+            Ok(())
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        Err("当前平台不支持应用内安装更新".into())
+    }
+
     pub fn on_channel_changed(&mut self, include_beta: bool) {
+        if self.installing {
+            return;
+        }
         self.discard_ready_file();
         if let UpdateStatus::Available(info) = &self.status
             && !is_newer_for_channel(
@@ -401,7 +485,7 @@ impl UpdateState {
             DownloadEvent::Finished {
                 result: Ok(path), ..
             } => {
-                let _ = std::fs::remove_file(path);
+                remove_download_file(&path);
                 false
             }
             _ => false,
@@ -411,6 +495,22 @@ impl UpdateState {
     #[cfg(test)]
     pub fn apply_event_for_test(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
         self.apply_event(evt, current_include_beta)
+    }
+}
+
+fn remove_download_file(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let temp_dir = std::env::temp_dir();
+    if parent.parent() == Some(temp_dir.as_path())
+        && parent
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("rplayer-update-download-"))
+    {
+        let _ = std::fs::remove_dir(parent);
     }
 }
 
@@ -527,5 +627,69 @@ mod tests {
             false,
         ));
         assert!(!path.exists());
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[test]
+    fn current_download_progress_updates_the_visible_status() {
+        let info = ReleaseInfo {
+            tag: "v0.2.2".into(),
+            version: "0.2.2".into(),
+            url: format!("{RELEASES_URL}/tag/v0.2.2"),
+            is_prerelease: false,
+            assets: Vec::new(),
+        };
+        let mut st = UpdateState {
+            serial: 3,
+            downloading: true,
+            status: UpdateStatus::Downloading {
+                info: info.clone(),
+                downloaded: 0,
+                total: Some(100),
+            },
+            ..Default::default()
+        };
+        assert!(st.apply_download_event(
+            DownloadEvent::Progress {
+                serial: 3,
+                include_beta: false,
+                downloaded: 75,
+                total: Some(100),
+            },
+            false,
+        ));
+        assert_eq!(
+            st.status,
+            UpdateStatus::Downloading {
+                info,
+                downloaded: 75,
+                total: Some(100),
+            }
+        );
+    }
+
+    #[test]
+    fn install_requires_a_verified_ready_package() {
+        let mut st = UpdateState::default();
+        assert!(st.start_install().is_err());
+        assert!(!st.installing);
+        assert_eq!(st.status, UpdateStatus::Idle);
+    }
+
+    #[test]
+    fn cleanup_removes_only_private_update_download_directories() {
+        let dir = std::env::temp_dir().join(format!(
+            "rplayer-update-download-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let package = dir.join("update.zip");
+        std::fs::write(&package, b"test").unwrap();
+        remove_download_file(&package);
+        assert!(!dir.exists());
     }
 }

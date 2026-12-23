@@ -1115,14 +1115,22 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             ),
             Some(info.clone()),
         ),
+        UpdateStatus::Installing { info } => (
+            format!(
+                "{} {}",
+                tr("正在退出并安装更新", "Closing to install update"),
+                info.tag
+            ),
+            None,
+        ),
         UpdateStatus::Error(err) => (
-            format!("{}: {err}", tr("检查失败", "Update check failed")),
+            format!("{}: {err}", tr("更新失败", "Update failed")),
             None,
         ),
         UpdateStatus::Idle if updater::UpdateState::supported() => (
             tr(
-                "通过 GitHub Releases 检测更新，安全跳转官方下载页",
-                "Checks GitHub Releases and links safely to the download page",
+                "通过 GitHub Releases 检测更新，并支持校验后应用内安装",
+                "Checks GitHub Releases and installs verified updates in the app",
             )
             .into(),
             None,
@@ -1143,7 +1151,7 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
         let text = if downloading {
             tr("下载中…", "Downloading…")
         } else if ready {
-            tr("前往发布页安装", "Open Release Page")
+            tr("重启并更新", "Restart and Update")
         } else {
             tr("下载更新", "Download Update")
         };
@@ -1160,7 +1168,10 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                     s.updater
                         .start_download(info.clone(), s.include_beta_updates, s.wake.clone());
                 } else if ready {
-                    let _ = tx.open_url(&info.url);
+                    match s.updater.start_install() {
+                        Ok(()) => tx.quit(),
+                        Err(err) => s.updater.status = UpdateStatus::Error(err),
+                    }
                 }
             },
         )
@@ -1169,6 +1180,8 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             tr("检查中…", "Checking…")
         } else if s.updater.downloading {
             tr("下载中…", "Downloading…")
+        } else if s.updater.installing {
+            tr("正在安装…", "Installing…")
         } else {
             tr("检查更新", "Check for Updates")
         };
@@ -1183,6 +1196,7 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                 if let Some(s) = state
                     && !s.updater.checking
                     && !s.updater.downloading
+                    && !s.updater.installing
                 {
                     s.updater
                         .start_check(s.include_beta_updates, true, s.wake.clone());
