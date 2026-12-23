@@ -1,0 +1,15 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import { getLatestRelease } from '../lib/release';
+
+const { tag } = await getLatestRelease();
+const commands = `# macOS
+shasum -a 256 Rplayer-${tag}-macos-arm64.dmg
+
+# Linux
+sha256sum Rplayer-${tag}-linux-x86_64.deb
+
+# Windows (PowerShell)
+Get-FileHash Rplayer-${tag}-windows-x86_64-setup.exe -Algorithm SHA256`;
+---
+<Code code={commands} lang="sh" />

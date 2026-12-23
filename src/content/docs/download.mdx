@@ -4,21 +4,13 @@ description: Download Rplayer packages for macOS, Windows, Linux, Android, iOS, 
 tableOfContents: false
 ---
 import DownloadTable from '../../components/DownloadTable.astro';
+import ChecksumExamples from '../../components/ChecksumExamples.astro';
 
 <DownloadTable />
 
 All releases and checksums are published on [GitHub Releases](https://github.com/2716190547/Rplayer/releases). Always verify downloaded archives against `SHA256SUMS`:
 
-```sh
-# macOS
-shasum -a 256 Rplayer-v0.2.0-macos-arm64.dmg
-
-# Linux
-sha256sum Rplayer-v0.2.0-linux-x86_64.deb
-
-# Windows (PowerShell)
-Get-FileHash Rplayer-v0.2.0-windows-x86_64-setup.exe -Algorithm SHA256
-```
+<ChecksumExamples />
 
 ## Platform Notes
 
@@ -32,5 +24,5 @@ Get-FileHash Rplayer-v0.2.0-windows-x86_64-setup.exe -Algorithm SHA256
 | **Web (WASM)** | Extract and serve over HTTP, e.g. `python3 -m http.server 8080`, then open `http://localhost:8080/`. |
 
 :::note
-Mac and Web (Chromium 156) builds are verified locally. Windows, Linux, Android, and iOS packages are built in CI and awaiting physical device verification.
+The macOS and iOS packages are built on an Apple Silicon Mac. GitHub Actions builds the Windows, Linux, Android and Web packages.
 :::

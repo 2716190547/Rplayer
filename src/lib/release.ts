@@ -1,7 +1,7 @@
 export const REPO_URL = 'https://github.com/2716190547/Rplayer';
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASES_API_URL = 'https://api.github.com/repos/2716190547/Rplayer/releases?per_page=10';
-export const FALLBACK_RELEASE_TAG = 'v0.2.0';
+export const FALLBACK_RELEASE_TAG = 'v0.2.2';
 
 export type ReleaseAssetKey =
 	| 'macos-dmg'

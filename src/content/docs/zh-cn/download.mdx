@@ -4,21 +4,13 @@ description: 下载适用于 macOS、Windows、Linux、Android、iOS 与 WebAsse
 tableOfContents: false
 ---
 import DownloadTable from '../../../components/DownloadTable.astro';
+import ChecksumExamples from '../../../components/ChecksumExamples.astro';
 
 <DownloadTable zh />
 
 全部安装包与校验清单均发布在 [GitHub Releases](https://github.com/2716190547/Rplayer/releases)。下载后请使用 `SHA256SUMS` 核对文件完整性：
 
-```sh
-# macOS
-shasum -a 256 Rplayer-v0.2.0-macos-arm64.dmg
-
-# Linux
-sha256sum Rplayer-v0.2.0-linux-x86_64.deb
-
-# Windows (PowerShell)
-Get-FileHash Rplayer-v0.2.0-windows-x86_64-setup.exe -Algorithm SHA256
-```
+<ChecksumExamples />
 
 ## 各平台安装说明
 
@@ -32,5 +24,5 @@ Get-FileHash Rplayer-v0.2.0-windows-x86_64-setup.exe -Algorithm SHA256
 | **Web（WASM）** | 解压后使用 HTTP 静态服务访问，例如 `python3 -m http.server 8080`，然后打开 `http://localhost:8080/`。 |
 
 :::note
-macOS 与 Web（Chromium 156）已完成本机验证；Windows、Linux、Android 和 iOS 由 GitHub Actions 自动打包，仍待实机验收。
+macOS 和 iOS 安装包在 Apple Silicon Mac 上构建，Windows、Linux、Android 和 Web 安装包由 GitHub Actions 构建。
 :::
