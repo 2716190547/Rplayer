@@ -2,11 +2,6 @@ name: Rplayer packages
 
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 打包并通过校验后直接创建 GitHub Release（需要 main 分支且已提交发布说明）
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -89,7 +84,6 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.platform }}" == "apple" ]]; then
-            bash scripts/package_release.sh macos
             bash scripts/package_release.sh ios
           else
             bash scripts/package_release.sh ${{ matrix.platform }}
@@ -132,30 +126,9 @@ jobs:
         working-directory: checksums
         run: |
           cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 13
-          test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 13
+          test "$(wc -l < SHA256SUMS)" -eq 11
+          test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 11
       - uses: actions/upload-artifact@v4
         with:
           name: checksums
           path: checksums/SHA256SUMS
-
-  publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    needs: checksums
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-          path: packages
-      - name: 核对产物并公开发布
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish_release.sh "$GITHUB_RUN_ID" "$GITHUB_SHA"

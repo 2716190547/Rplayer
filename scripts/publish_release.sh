@@ -10,11 +10,28 @@ test -s "docs/releases/$tag.md"
 
 (
   cd packages
-  files=(Rplayer-"$tag"-{macos-arm64.{dmg,zip},windows-x86_64{.zip,-setup.exe},linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
-  sha256sum "${files[@]}" | LC_ALL=C sort -k2 | diff - SHA256SUMS
+  files=(Rplayer-"$tag"-{windows-x86_64.zip,windows-x86_64-setup.exe,linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
+  for file in "${files[@]}"; do test -s "$file"; done
   for file in *.zip *.apk *.ipa; do unzip -tq "$file"; done
   for file in *.tar.gz; do tar -tzf "$file" | grep -x 'Rplayer/bin/splayer'; done
   for file in *.deb; do dpkg-deb --info "$file"; done
+)
+
+release=$(gh release view "$tag" --json tagName,isDraft,targetCommitish,assets)
+[[ $(jq -r .tagName <<<"$release") == "$tag" && $(jq -r .isDraft <<<"$release") == true &&
+   $(jq -r .targetCommitish <<<"$release") == "$sha" ]]
+for name in "Rplayer-$tag-macos-arm64.dmg" "Rplayer-$tag-macos-arm64.zip"; do
+  jq -e --arg name "$name" 'any(.assets[]; .name == $name)' <<<"$release" >/dev/null
+  gh release download "$tag" --pattern "$name" --dir packages
+done
+(
+  cd packages
+  files=(Rplayer-"$tag"-{macos-arm64.{dmg,zip},windows-x86_64{.zip,-setup.exe},linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
+  test "${#files[@]}" -eq 13
+  for file in "${files[@]}"; do test -s "$file"; done
+  sha256sum "${files[@]}" | LC_ALL=C sort -k2 > SHA256SUMS
+  test "$(wc -l < SHA256SUMS)" -eq 13
+  test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 13
 )
 
 notes=$(mktemp)
@@ -28,5 +45,7 @@ if [[ "$tag" == *-* ]]; then
 else
   channel=(--latest=true)
 fi
-gh release create "$tag" --target "$sha" "${channel[@]}" \
-  --title "Rplayer $tag" --notes-file "$notes" packages/Rplayer-* packages/SHA256SUMS
+upload_files=(packages/Rplayer-"$tag"-{windows-x86_64.zip,windows-x86_64-setup.exe,linux-{x86_64,aarch64}.{tar.gz,deb},android-{arm64-v8a,x86_64}-test.apk,ios-arm64-unsigned.ipa,ios-simulator-arm64.zip,web-wasm.zip})
+gh release upload "$tag" "${upload_files[@]}" packages/SHA256SUMS
+gh release edit "$tag" --verify-tag --draft=false "${channel[@]}" \
+  --title "Rplayer $tag" --notes-file "$notes"

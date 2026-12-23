@@ -39,7 +39,7 @@ jobs:
               .status == "ahead" and (.files | length < 300) and
               all(.files[];
                 ((.status != "renamed") or ((.previous_filename // "") | test("^README([.](zh-CN|en))?[.]md$"))) and
-                (.filename | test("^(README([.](zh-CN|en))?[.]md$|llms[.]txt$|docs/|[.]github/workflows/(prerelease|pages)[.]yml$)")))'
+                (.filename | test("^(README([.](zh-CN|en))?[.]md$|llms[.]txt$|docs/|scripts/(publish_release|stage_macos_release)[.]sh$|[.]github/workflows/(packages|prerelease|pages)[.]yml$)")))'
           fi
           echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
