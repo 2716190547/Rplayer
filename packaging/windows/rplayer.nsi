@@ -2,10 +2,16 @@ Unicode true
 Name "Rplayer"
 OutFile "..\..\target\packages\Rplayer-v${VERSION}-windows-x86_64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Rplayer"
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rplayer" "InstallLocation"
 RequestExecutionLevel user
 Icon "rplayer.ico"
 UninstallIcon "rplayer.ico"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rplayer"
+
+Page directory
+Page instfiles
+UninstPage uninstConfirm
+UninstPage instfiles
 
 Section
   SetOutPath "$INSTDIR"
@@ -15,6 +21,7 @@ Section
   WriteRegStr HKCU "${KEY}" "DisplayName" "Rplayer"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\rplayer.ico"
+  WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 
