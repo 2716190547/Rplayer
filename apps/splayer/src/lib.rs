@@ -1890,6 +1890,12 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     };
 
     let palette = s.active_palette(system_dark);
+    #[cfg(target_os = "windows")]
+    cx.caption_color(if s.fullscreen || palette.is_dark {
+        Color::srgb_u8(255, 255, 255)
+    } else {
+        Color::srgb_u8(0, 0, 0)
+    });
     let strings = Strings::for_locale(s.locale);
     let hover_enter = Curve::tween(0.14, Easing::EASE_OUT);
     let hover_exit = Curve::tween(0.18, Easing::EASE_OUT);
