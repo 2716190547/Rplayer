@@ -38,12 +38,12 @@ wasm-bindgen = "=0.2.129"
 [target.'cfg(target_os = "ios")'.dependencies]
 rune = { workspace = true, features = ["metal-backend", "media"] }
 # 锁定版本的 rune 未转发 ios-media，需要对同一提交的音频库显式启用。
-rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false, features = ["ios-media"] }
-rune-objc = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false, features = ["foundation", "av-foundation"] }
+rune-media-av = { workspace = true, features = ["ios-media"] }
+rune-objc = { workspace = true, features = ["foundation", "av-foundation"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 rune = { workspace = true, features = ["media", "direct-vulkan", "accessibility"] }
 
 [build-dependencies]
 # 仅开启 win-resources 时为零外部依赖的纯 Rust .res 生成器，保留在通用 build-dependencies 以支持非 Windows 宿主交叉编译。
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "4434ae9f6e82bdee833be66cec7bae3db52e33b3", default-features = false, features = ["win-resources"] }
+rune-update = { workspace = true, features = ["win-resources"] }

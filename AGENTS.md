@@ -4,7 +4,7 @@
 
 ## Rplayer（Rust + Rune 主工程）
 
-- **工具链与版本真源**：根目录 `rust-toolchain.toml` 锁定 Rust 工具链（`1.100.0`），脚本与 CI 统一读取它，不再散落 `cargo +1.100.0`。版本号、edition 和 `publish` 集中在根 `Cargo.toml` 的 `[workspace.package]`，成员使用 `*.workspace = true`。
+- **工具链与版本真源**：根目录 `rust-toolchain.toml` 锁定 Rust 工具链（`1.100.0`），脚本与 CI 统一读取它，不再散落 `cargo +1.100.0`。版本号、edition 和 `publish` 集中在根 `Cargo.toml` 的 `[workspace.package]`，成员使用 `*.workspace = true`。Rune 依赖在根 `Cargo.toml` 的 `[workspace.dependencies]` 使用同一 Git revision，升级时一并更新 `Cargo.lock`。
 - **Cargo Profile**：根 `Cargo.toml` 的 `[profile.dev]` 采用 `debug = "line-tables-only"` 并对外部依赖启用 `opt-level = 2`；`[profile.release]` 保留快速编译默认值；`[profile.dist]`（继承 `release`，启用 thin LTO、`codegen-units = 4`）供按需显式使用 `--profile dist`。
 - **工作区结构**：
   - `apps/splayer`：主应用入口与窗口/账号/视图层（`splayer` lib + bin），重导出拆出的子 crate 模块保持 `crate::*` 路径兼容。

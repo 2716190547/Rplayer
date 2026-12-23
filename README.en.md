@@ -70,7 +70,7 @@ flowchart LR
 | Layer | Technology | Role in Rplayer |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Single workspace targeting desktop, mobile, and WebAssembly (`Cargo.toml`). |
-| **Cross-Platform UI** | **Rune** (pinned commit `4434ae9`) | GPU-accelerated native rendering, media playback, tray, SVG/image caching, text editing, virtual lists, and `web-browser` WASM boot. |
+| **Cross-Platform UI** | **Rune** ([workspace pin](Cargo.toml)) | GPU-accelerated native rendering, media playback, tray, SVG/image caching, text editing, virtual lists, and `web-browser` WASM boot. |
 | **[Design system](crates/splayer-ui/README.md)** | `splayer-ui` | Theme colors, brand assets, responsive layouts, navigation, settings controls and song rows. |
 | **Shared Core (`splayer-core`)** | Pure Rust + `serde` + `roxmltree` | Host-independent playback clock, queue, `.ttml`/`.yrc`/`.qrc`/`.lrc` parsers, request sequence guards, cache policy, sanitized NetEase models, and SemVer update channel selection. |
 | **Native Services (`splayer-native`)** | `rusqlite`, `lofty`, `walkdir`, `reqwest`, `tokio`, `sha2`, `aes` | SQLite library, scanner, CUE parsing, tag editor, local audio proxy, UNM source resolver, offline cache, legacy account migration, EAPI client, and GitHub Releases update check. |

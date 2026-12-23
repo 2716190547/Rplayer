@@ -70,7 +70,7 @@ flowchart LR
 | 层级 | 技术栈 | 在 Rplayer 中的职责 |
 | --- | --- | --- |
 | **语言与工具链** | **Rust `1.100.0`** | 统一工作区构建桌面、移动与 WebAssembly 目标（见 [`Cargo.toml`](Cargo.toml)）。 |
-| **跨平台 UI 框架** | **Rune**（锁定提交 `4434ae9`） | GPU 原生绘制、音频播放、系统托盘、SVG/图像缓存、文本编辑、虚拟列表与 `web-browser` WASM 启动。 |
+| **跨平台 UI 框架** | **Rune**（[工作区锁定版本](Cargo.toml)） | GPU 原生绘制、音频播放、系统托盘、SVG/图像缓存、文本编辑、虚拟列表与 `web-browser` WASM 启动。 |
 | **[设计系统](crates/splayer-ui/README.md)** | `splayer-ui` | 主题色、品牌标识、响应式布局、导航、设置控件与歌曲行。 |
 | **共享核心（`splayer-core`）** | 纯 Rust + `serde` + `roxmltree` | 无宿主依赖的播放时钟、队列、歌词解析、请求编号防竞态、缓存策略、脱敏网易云模型与 SemVer 更新比较。 |
 | **原生服务（`splayer-native`）** | `rusqlite`、`lofty`、`walkdir`、`reqwest`、`tokio`、`sha2`、`aes` | SQLite 曲库、扫描器、CUE 解析、标签编辑、音频代理、UNM 解析、离线缓存、账号迁移、EAPI 客户端与更新检查。 |

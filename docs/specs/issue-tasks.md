@@ -31,7 +31,7 @@
   检查明暗封面、移出复位、键盘焦点和触屏点击。遮罩不拦截点击，触屏轻点即可展开。
 - [x] **T06　主题三态。** 在 `ui.rs`、`icons.rs`、`views_shell.rs` 按 `ThemeMode` 显示系统、太阳、月亮图标。按“跟随系统 → 浅色 → 深色 → 跟随系统”循环。
   设置页与顶栏双向同步，提示和 label 说明当前模式与下一步。系统变色时只有跟随模式响应，图标仍代表跟随系统。
-- [ ] **T07　接入并验证 Windows 融合标题栏（已接入，待实机）。** 锁定的 [Rune Titlebar](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/crates/rune-el/src/window/titlebar.rs) 默认提供 Windows 控制按钮。
+- [ ] **T07　接入并验证 Windows 融合标题栏（已接入，待实机）。** 锁定的 [Rune Titlebar](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-el/src/window/titlebar.rs) 默认提供 Windows 控制按钮。
   在 `main.rs` 启用，`lib.rs::view` 读取 `cx.chrome_insets()`，仅给普通、紧凑和沉浸顶栏预留控制区。先验证内置按钮，发现具体缺口再补适配。
   Windows 实测无重复标题栏，最小化、最大化与还原图标、关闭红色悬停、拖动、双击、贴靠、边缘缩放正常，搜索框和头像可点击。回归浅深色、窄窗和 macOS 红绿灯，保留 Linux 原有窗口策略。
 - [x] **T08　调整 Windows 图标留白。** 从 `scripts/generate-brand-assets.mjs` 派生标准和小尺寸图稿，用 0.78 与现有 Dock 的 36/44 比较实际尺寸和视觉重心。

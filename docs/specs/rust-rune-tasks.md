@@ -234,8 +234,7 @@ cargo +1.100.0 tree --locked -p splayer -e features
 `node scripts/generate_p0_samples.mjs`。默认不发声，传入路径时按同名 .png 和 .json 查找伴随文件。
 退出原型后运行 `pnpm tauri:dev` 可回到旧版。两个 workspace 独立，未改动旧端代码、锁文件或用户库。
 
-**构建与特性**　[清单](../../apps/splayer/Cargo.toml)和[根锁文件](../../Cargo.lock)固定
-Rune 0.0.1（MIT）完整提交 `4434ae9f6e82bdee833be66cec7bae3db52e33b3`。
+**构建与特性**　早期原型使用 Rune 0.0.1（MIT），当时的提交见[历史锁文件](https://github.com/2716190547/Rplayer/blob/c2d640d953520bf19ab5632ce1b026770f591751/Cargo.lock)。当前依赖见[工作区清单](../../Cargo.toml)。
 关闭默认特性，启用 `metal-backend`、`uber-shaders`、`png`、`macos-media`。
 第一组使用 `text-system` 而未启用 `uber-shaders`，中文和按钮正常，PNG 解码成功却未绘制。
 `png` 会带入 `text-full`，移除额外的 `text-system` 并启用完整内置着色器后，实窗显示青色唱片。
@@ -315,7 +314,7 @@ P2-01 至 P2-05 均依赖 P1-05。复用同一队列和操作记录，分别标�
 本机已装 Web 和 iOS 所需 Rust target，iOS 还缺设备或模拟器运行时。
 
 - [ ] **P2-01　Web。** 同源预览路径启动 WASM。验证用户手势首播、中文字体、WebGL2 回退、
-  Safari 离线拖动和返回原 Vue 入口。记录首次下载量及首帧耗时。锁定版本的
+  Safari 离线拖动和返回原 Vue 入口。记录首次下载量及首帧耗时。当时锁定版本的
   [Web 构建说明](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/WEB.md#L79-L95)
   描述了双产物，但 [Cargo 特性](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/crates/rune/Cargo.toml#L104-L105)
   将 `webgl` 标为无效果。[实测](#p2-01-web-实测)确认 CPU 画布使用 WebGL2 上传。

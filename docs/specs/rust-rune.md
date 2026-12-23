@@ -86,16 +86,16 @@ src/ + windows/ + functions/   现有客户端和 Web 服务，按平台逐步�
 1.100.0 已安装 macOS ARM64、wasm32、iOS ARM64 真机与模拟器 target。
 `simctl` 未列出已安装的模拟器运行时。
 
-候选上游版本为 [anomalyco/rune 的固定提交](https://github.com/anomalyco/rune/tree/4434ae9f6e82bdee833be66cec7bae3db52e33b3)。
-其 [开发工具链](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/rust-toolchain.toml)
-指定 1.99.1。先用本机 1.100.0 实测作为依赖编译，不复制上游工具链文件。
-Rune 仍是预发布版本，首次通过后将完整 Git revision 和 Cargo.lock 一起固定，升级时单独跑回归。
+当前工作区统一使用[根清单](../../Cargo.toml)锁定的 [Rune 提交](https://github.com/anomalyco/rune/tree/6e57ad774e94b3409cd24ba138678b43e7e9ff5a)。
+其 [开发工具链](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/rust-toolchain.toml)
+指定 1.99.1。本项目使用 [rust-toolchain.toml](../../rust-toolchain.toml) 指定的 1.100.0。
+升级时同步更新所有 Rune 依赖的 Git revision 和 [Cargo.lock](../../Cargo.lock)。
 
 | 时点 | 优先复用 | 何时新增 |
 | --- | --- | --- |
 | 规划和基线 | 当前两个有效锁文件、Node 24、pnpm、Cargo、Xcode | 不引入新的包或工具链 |
 | 核心抽取 | Rust 标准库、已有 serde、serde_json、原生侧 rusqlite、lofty、walkdir、reqwest、Tokio | 只启用用到的功能，Web 不继承整套原生依赖 |
-| UI 原型 | 首个新增的直接框架依赖为 Rune，优先使用内置文本、动画、列表和媒体 API | 根据[功能开关](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/crates/rune/Cargo.toml)从最小可运行组合实测，不默认携带 PDF、拼写检查、录制或完整开发工具 |
+| UI 原型 | 首个新增的直接框架依赖为 Rune，优先使用内置文本、动画、列表和媒体 API | 根据[功能开关](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune/Cargo.toml)从最小可运行组合实测，不默认携带 PDF、拼写检查、录制或完整开发工具 |
 | 音频 | 先验证 Rune Player 和已有平台接口，沿用现有代理处理需请求头的来源 | 仅当格式、输出设备或 PCM 获取实测不满足时，再单独选择解码、输出或 DSP 库 |
 | 各端工具 | Apple 复用 Xcode，Android 复用现有 JDK 17，Web 复用现有页面和服务端函数 | 仅在目标构建时补 Rust target、SDK、NDK、运行时或匹配锁文件的 wasm-bindgen 工具 |
 
@@ -112,11 +112,11 @@ Rune 仍是预发布版本，首次通过后将完整 Git revision 和 Cargo.loc
 | 平台 | 构建起点与复用项 | 主要验收项与失败处理 |
 | --- | --- | --- |
 | macOS | 本机 `aarch64-apple-darwin`、Xcode、Metal | 最先跑通主窗口和本地播放，再测托盘、全局快捷键、透明置顶、鼠标穿透及睡眠唤醒。跑不通时保留 Tauri |
-| Windows | Windows 主机和 MSVC，使用现有音频代理 | MP3、FLAC、CUE、Range 跳转、多屏缩放。核对 [Windows 请求头限制](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/crates/rune-media-av/src/video/windows/headless.rs#L112-L117) 和 [本地格式白名单](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/crates/rune-media-av/src/video/windows/target.rs#L157-L183)，APE 扫描与可播放性分开验收 |
+| Windows | Windows 主机和 MSVC，使用现有音频代理 | MP3、FLAC、CUE、Range 跳转、多屏缩放。核对 [Windows 请求头限制](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-media-av/src/video/windows/headless.rs#L112-L117) 和 [本地格式白名单](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-media-av/src/video/windows/target.rs#L168-L193)，APE 扫描与可播放性分开验收 |
 | Linux | Linux 主机，分别测试 Wayland 和 X11 | 检查 GStreamer 运行时与解码插件、托盘、快捷键和浮窗能力。缺少组件时显示原因，保留主窗口控制 |
-| iOS | [UIKit 宿主](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/IOS.md)，先选 `aarch64-apple-ios` 真机或 `aarch64-apple-ios-sim` 模拟器 | 测安全区、手势、锁屏、音频中断、蓝牙和后台续播。真机验证音频会话、签名及[远程控制](https://developer.apple.com/documentation/mediaplayer/handling-external-player-events-notifications) |
-| Android | [Kotlin 宿主](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/ANDROID.md)，首选 ARM64，核对 SDK、NDK、Kotlin 和 `aarch64-linux-android` | 验证[后台服务与媒体会话](https://developer.android.com/media/media3/session/background-playback)、通知、音频焦点、文件授权及 Activity 重建后不重复播放 |
-| Web / PWA | [WASM 目标](https://github.com/anomalyco/rune/blob/4434ae9f6e82bdee833be66cec7bae3db52e33b3/WEB.md)，`wasm32-unknown-unknown`，同源独立预览路径 | 验证 WebGPU、WebGL2 回退、中文字体、首屏下载量、首播手势、MediaSession、IndexedDB、Safari 离线拖动。初始化失败可回原 Vue 入口 |
+| iOS | [UIKit 宿主](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/IOS.md)，先选 `aarch64-apple-ios` 真机或 `aarch64-apple-ios-sim` 模拟器 | 测安全区、手势、锁屏、音频中断、蓝牙和后台续播。真机验证音频会话、签名及[远程控制](https://developer.apple.com/documentation/mediaplayer/handling-external-player-events-notifications) |
+| Android | [Kotlin 宿主](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/ANDROID.md)，首选 ARM64，核对 SDK、NDK、Kotlin 和 `aarch64-linux-android` | 验证[后台服务与媒体会话](https://developer.android.com/media/media3/session/background-playback)、通知、音频焦点、文件授权及 Activity 重建后不重复播放 |
+| Web / PWA | [WASM 目标](https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/WEB.md)，`wasm32-unknown-unknown`，同源独立预览路径 | 验证 WebGPU、CPU 渲染回退、中文字体、首屏下载量、首播手势、MediaSession、IndexedDB、Safari 离线拖动。初始化失败可回原 Vue 入口 |
 
 ### 数据迁移与回退
 
