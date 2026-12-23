@@ -154,11 +154,32 @@ pub fn is_newer_for_channel(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+}
+
+impl ReleaseAsset {
+    pub fn is_checksum_manifest(&self) -> bool {
+        self.name == "SHA256SUMS"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseInfo {
     pub tag: String,
     pub version: String,
     pub url: String,
     pub is_prerelease: bool,
+    #[serde(default)]
+    pub assets: Vec<ReleaseAsset>,
+}
+
+impl ReleaseInfo {
+    pub fn asset(&self, name: &str) -> Option<&ReleaseAsset> {
+        self.assets.iter().find(|asset| asset.name == name)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,6 +190,16 @@ struct GithubReleaseDto {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GithubAssetDto>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAssetDto {
+    name: Option<String>,
+    browser_download_url: Option<String>,
+    #[serde(default)]
+    size: u64,
 }
 
 fn safe_release_url(raw: Option<&str>, tag: &str) -> String {
@@ -185,6 +216,24 @@ fn safe_release_url(raw: Option<&str>, tag: &str) -> String {
     } else {
         fallback
     }
+}
+
+pub fn is_trusted_asset_url(raw: &str) -> bool {
+    let url = raw.trim();
+    if url.starts_with("https://github.com/2716190547/Rplayer/releases/download/")
+        && !url
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        true
+    } else {
+        false
+    }
+}
+
+fn safe_asset_url(raw: Option<&str>) -> Option<String> {
+    let url = raw?.trim();
+    is_trusted_asset_url(url).then(|| url.to_string())
 }
 
 /// 从 GitHub Releases API 列表中筛选当前通道最高的可升级版本。
@@ -213,6 +262,21 @@ pub fn pick_best_release_from_json(
         }
         let version = tag.strip_prefix('v').unwrap_or(tag).to_string();
         let url = safe_release_url(item.html_url.as_deref(), tag);
+        let assets = item
+            .assets
+            .into_iter()
+            .filter_map(|asset| {
+                let name = asset.name?.trim().to_string();
+                if name.is_empty() || name.contains('/') || name.contains('\\') {
+                    return None;
+                }
+                Some(ReleaseAsset {
+                    name,
+                    url: safe_asset_url(asset.browser_download_url.as_deref())?,
+                    size: asset.size,
+                })
+            })
+            .collect();
         let replace = best.as_ref().is_none_or(|(best_ver, _)| parsed > *best_ver);
         if replace {
             best = Some((
@@ -222,6 +286,7 @@ pub fn pick_best_release_from_json(
                     version,
                     url,
                     is_prerelease,
+                    assets,
                 },
             ));
         }
@@ -265,7 +330,7 @@ mod tests {
     fn picks_highest_eligible_release_and_sanitizes_url() {
         let payload = r#"[
             {"tag_name":"v0.3.0-beta.1","draft":true,"prerelease":true,"html_url":"https://github.com/2716190547/Rplayer/releases/tag/v0.3.0-beta.1"},
-            {"tag_name":"v0.2.1-beta.2","draft":false,"prerelease":true,"html_url":"https://evil.example/fake"},
+            {"tag_name":"v0.2.1-beta.2","draft":false,"prerelease":true,"html_url":"https://evil.example/fake","assets":[{"name":"Rplayer-v0.2.1-beta.2-windows-x86_64-setup.exe","browser_download_url":"https://github.com/2716190547/Rplayer/releases/download/v0.2.1-beta.2/Rplayer-v0.2.1-beta.2-windows-x86_64-setup.exe","size":1234},{"name":"bad.zip","browser_download_url":"https://evil.example/bad.zip","size":99}]},
             {"tag_name":"v0.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/2716190547/Rplayer/releases/tag/v0.2.0"}
         ]"#;
         let stable = pick_best_release_from_json(payload, "0.1.0", false)
@@ -283,6 +348,11 @@ mod tests {
             beta.url,
             "https://github.com/2716190547/Rplayer/releases/tag/v0.2.1-beta.2"
         );
+        let asset = beta
+            .asset("Rplayer-v0.2.1-beta.2-windows-x86_64-setup.exe")
+            .unwrap();
+        assert_eq!(asset.size, 1234);
+        assert!(beta.asset("bad.zip").is_none());
     }
 
     #[test]

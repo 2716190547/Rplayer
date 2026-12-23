@@ -1448,6 +1448,7 @@ mod tests {
                 version: "9.9.9-beta.1".into(),
                 url: format!("{}/tag/v9.9.9-beta.1", updater::RELEASES_URL),
                 is_prerelease: true,
+                assets: Vec::new(),
             });
         });
         rt.click("about-check-updates");
