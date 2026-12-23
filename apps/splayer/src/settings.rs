@@ -272,9 +272,6 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                 palette,
             )),
         SettingsTab::About => about(s, zh, palette, right_w),
-        SettingsTab::Services if cfg!(any(target_os = "ios", target_os = "android")) => panel(tr("网易云音乐", "NetEase Music"), vec![
-            setting_row(tr("在线音乐", "Online music"), tr("可搜索歌曲并查看评论，移动端暂不支持账号同步。", "Search songs and read comments without signing in."), button("services-search", strings.nav_search, |s, _| s.pages.navigate(PageId::Search)), palette),
-        ]),
         SettingsTab::Services if s.account.is_none() => panel(tr("离线播放", "Offline playback"), vec![
             setting_row(tr("本地音乐", "Local music"), tr("当前平台使用离线曲库，未连接账号服务。", "This platform uses the offline library."), button("offline-library", strings.nav_library, |s, _| s.pages.navigate(PageId::Library)), palette),
         ]),
@@ -398,7 +395,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
         SettingsTab::MediaSource => {
             let mut rows = vec![setting_row(strings.nav_library, &format!("{} {}", s.pages.library.len(), tr("首曲目", "tracks")),
                 button("source-library", tr("浏览", "Browse"), |s, _| s.pages.navigate(PageId::Library)), palette)];
-            if s.account.is_some() && !cfg!(any(target_os = "ios", target_os = "android")) {
+            if s.account.is_some() {
                 rows.push(setting_row(tr("网易云音乐", "NetEase Cloud Music"),
                     s.pages.user_profile().map(|p| p.nickname.as_str()).unwrap_or(tr("未登录", "Signed out")),
                     button("source-account", tr("账号管理", "Account"), |s, _| s.pages.settings_tab = SettingsTab::Services), palette));
@@ -849,43 +846,45 @@ fn services(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
         format!("{}（{err}）", s.pages.sync_status)
     } else if !s.pages.sync_status.is_empty() {
         s.pages.sync_status.clone()
+    } else if cfg!(any(target_os = "ios", target_os = "android")) {
+        "凭据保存在此设备的应用私有数据目录中，并受平台沙盒保护".to_string()
     } else {
         "凭据独立保存于 Rplayer 数据目录（0600 权限），不修改旧版 SPlayer.app".to_string()
     };
-    let action_row = row()
-        .gap(8.0)
-        .child(pill_btn(
-            "srv-import-legacy",
-            Some(&icons::REFRESH),
-            if zh { "旧版导入" } else { "Import Legacy" },
-            32.0,
-            12.0,
-            palette.primary_pill(),
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.send_account_cmd(AccountCmd::ImportLegacy);
-                }
-            },
-        ))
-        .child(pill_btn(
-            "srv-open-login",
-            Some(&icons::USER),
-            if s.pages.is_logged_in() {
-                if zh { "账号管理" } else { "Account" }
-            } else if zh {
-                "扫码 / Cookie"
-            } else {
-                "Sign in"
-            },
-            32.0,
-            12.0,
-            palette.secondary_pill(),
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.modal_kind = Some(ModalKind::Login);
-                }
-            },
-        ));
+    let import_legacy = pill_btn(
+        "srv-import-legacy",
+        Some(&icons::REFRESH),
+        if zh { "旧版导入" } else { "Import Legacy" },
+        32.0,
+        12.0,
+        palette.primary_pill(),
+        |state: &mut State| {
+            if let Some(s) = state {
+                s.send_account_cmd(AccountCmd::ImportLegacy);
+            }
+        },
+    );
+    let login = pill_btn(
+        "srv-open-login",
+        Some(&icons::USER),
+        if s.pages.is_logged_in() {
+            if zh { "账号管理" } else { "Account" }
+        } else {
+            if zh { "扫码 / Cookie" } else { "Sign in" }
+        },
+        32.0,
+        12.0,
+        palette.secondary_pill(),
+        |state: &mut State| {
+            if let Some(s) = state {
+                s.modal_kind = Some(ModalKind::Login);
+            }
+        },
+    );
+    let mut action_row = row().gap(8.0).child(login);
+    if !cfg!(any(target_os = "ios", target_os = "android")) {
+        action_row = action_row.child(import_legacy);
+    }
     let mut rows = vec![
         setting_row(
             if zh {
@@ -1496,10 +1495,11 @@ mod tests {
             });
         });
         rt.click("about-check-updates");
-        assert_eq!(
-            rt.take_url_requests(),
-            vec![format!("{}/tag/v9.9.9-beta.1", updater::RELEASES_URL)]
-        );
+        assert!(rt.take_url_requests().is_empty());
+        assert!(matches!(
+            rt.state.as_ref().unwrap().updater.status,
+            UpdateStatus::Downloading { .. }
+        ));
         rt.click("include_beta_updates");
         let s = rt.state.as_ref().unwrap();
         assert!(!s.include_beta_updates);

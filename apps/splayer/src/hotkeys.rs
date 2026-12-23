@@ -646,6 +646,11 @@ mod tests {
         }
     }
 
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "ios",
+        target_os = "android"
+    )))]
     #[test]
     fn global_shortcuts_validate_even_when_disabled_and_preferences_round_trip() {
         let mut rt = settings(1440.0);

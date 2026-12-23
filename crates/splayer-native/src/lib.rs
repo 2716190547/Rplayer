@@ -4,7 +4,7 @@ pub mod netease_client;
 pub mod cue;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod db;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod legacy_account;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod migration;

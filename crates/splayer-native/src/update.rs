@@ -99,40 +99,47 @@ where
         return Err("更新文件超过大小上限".into());
     }
 
-    let mut file = tokio::fs::File::create(destination)
-        .await
-        .map_err(|e| format!("无法创建更新临时文件: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
-    loop {
-        let chunk = response
-            .chunk()
+    let mut created = false;
+    let result = async {
+        let mut file = tokio::fs::File::create(destination)
             .await
-            .map_err(|e| format!("读取更新文件失败: {e}"))?;
-        let Some(chunk) = chunk else { break };
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-        if downloaded > MAX_DOWNLOAD_BYTES {
-            let _ = tokio::fs::remove_file(destination).await;
-            return Err("更新文件超过大小上限".into());
+            .map_err(|e| format!("无法创建更新临时文件: {e}"))?;
+        created = true;
+        let mut hasher = Sha256::new();
+        let mut downloaded = 0u64;
+        loop {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|e| format!("读取更新文件失败: {e}"))?;
+            let Some(chunk) = chunk else { break };
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_DOWNLOAD_BYTES {
+                return Err("更新文件超过大小上限".into());
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("保存更新文件失败: {e}"))?;
+            on_progress(downloaded, total);
         }
-        hasher.update(&chunk);
-        file.write_all(&chunk)
+        file.flush()
             .await
-            .map_err(|e| format!("保存更新文件失败: {e}"))?;
-        on_progress(downloaded, total);
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("写入更新文件失败: {e}"))?;
+            .map_err(|e| format!("写入更新文件失败: {e}"))?;
 
-    let actual = hex::encode(hasher.finalize());
-    if let Some(expected) = expected_sha256
-        && !actual.eq_ignore_ascii_case(expected.trim())
-    {
-        let _ = tokio::fs::remove_file(destination).await;
-        return Err("更新文件 SHA-256 校验失败".into());
+        let actual = hex::encode(hasher.finalize());
+        if let Some(expected) = expected_sha256
+            && !actual.eq_ignore_ascii_case(expected.trim())
+        {
+            return Err("更新文件 SHA-256 校验失败".into());
+        }
+        Ok(downloaded)
     }
-    Ok(downloaded)
+    .await;
+    if created && result.is_err() {
+        let _ = tokio::fs::remove_file(destination).await;
+    }
+    result
 }
 
 /// 下载一个发布版本的目标包并按同一 Release 的 SHA256SUMS 校验。

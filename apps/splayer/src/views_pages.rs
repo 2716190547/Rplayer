@@ -2374,7 +2374,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
         subtitle = logged_in
             .then(|| list_status(s, liked_id, shown, s.pages.online_liked_ids.len(), strings));
         if !logged_in
-            && (s.account.is_none() || cfg!(any(target_os = "ios", target_os = "android")))
+            && s.account.is_none()
         {
             empty_state(
                 &icons::GLOBE,
@@ -2387,9 +2387,7 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 palette,
             )
         } else if !logged_in {
-            let cta = row()
-                .gap(10.0)
-                .child(pill_btn(
+            let import_legacy = pill_btn(
                     "liked-import-legacy",
                     Some(&icons::REFRESH),
                     if zh {
@@ -2405,21 +2403,28 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                             s.send_account_cmd(AccountCmd::ImportLegacy);
                         }
                     },
-                ))
-                .child(pill_btn(
+                );
+            let login = pill_btn(
                     "liked-open-login",
                     Some(&icons::USER),
-                    if zh { "扫码登录" } else { "Sign in" },
+                    if zh {
+                        "账号登录"
+                    } else {
+                        "Sign in"
+                    },
                     34.0,
                     16.0,
                     palette.secondary_pill(),
                     |state: &mut State| {
                         if let Some(s) = state {
                             s.modal_kind = Some(ModalKind::Login);
-                            s.start_qr();
                         }
                     },
-                ));
+                );
+            let mut cta = row().gap(10.0).child(login);
+            if !cfg!(any(target_os = "ios", target_os = "android")) {
+                cta = cta.child(import_legacy);
+            }
             empty_state(
                 &icons::GLOBE,
                 if zh {
@@ -2427,7 +2432,13 @@ fn liked_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El {
                 } else {
                     "Not signed in"
                 },
-                if zh {
+                if cfg!(any(target_os = "ios", target_os = "android")) {
+                    if zh {
+                        "使用网易云音乐 App 扫码或粘贴 Cookie 来同步红心"
+                    } else {
+                        "Sign in via QR code or Cookie to sync likes."
+                    }
+                } else if zh {
                     "使用网易云音乐 App 扫码、Cookie 或导入旧版账号来同步红心"
                 } else {
                     "Sign in via QR code, Cookie or legacy import to sync likes."
@@ -4642,21 +4653,6 @@ pub fn render_modal(
                 }
             },
         ),
-        ModalKind::Login if cfg!(any(target_os = "ios", target_os = "android")) => modal_card(
-            strings.tr("网易云音乐", "NetEase Music"),
-            strings.tr(
-                "移动端暂不支持登录。可在搜索页查找在线歌曲，播放时查看评论。",
-                "Sign-in is unavailable. Search for online tracks to play them and read comments.",
-            ),
-            strings.close,
-            viewport_w,
-            palette,
-            |state: &mut State| {
-                if let Some(s) = state {
-                    s.modal_kind = None;
-                }
-            },
-        ),
         ModalKind::Login if s.account.is_none() => modal_card(
             if strings.zh {
                 "离线播放"
@@ -4954,44 +4950,51 @@ pub fn render_modal(
                     )
                 } else {
                     label(
-                        "粘贴完整 Cookie 或从旧版客户端导入登录态。",
+                        if cfg!(any(target_os = "ios", target_os = "android")) {
+                            "粘贴包含 MUSIC_U= 的完整 Cookie 登录。"
+                        } else {
+                            "粘贴完整 Cookie 或从旧版客户端导入登录态。"
+                        },
                         12.0,
                         400.0,
                         palette.muted,
                     )
                 };
+                let mut method_buttons = col().w_full().gap(14.0).child(pill_btn(
+                    "login-qr",
+                    Some(&icons::USER),
+                    strings.tr("使用网易云音乐 App 扫码登录", "Scan with NetEase Music"),
+                    38.0,
+                    16.0,
+                    palette.primary_pill(),
+                    |state: &mut State| {
+                        if let Some(s) = state {
+                            s.start_qr();
+                        }
+                    },
+                ));
+                if !cfg!(any(target_os = "ios", target_os = "android")) {
+                    method_buttons = method_buttons.child(pill_btn(
+                        "login-import-legacy",
+                        Some(&icons::REFRESH),
+                        "一键从旧版 SPlayer 导入",
+                        38.0,
+                        18.0,
+                        palette.secondary_pill(),
+                        |state: &mut State| {
+                            if let Some(s) = state {
+                                s.send_account_cmd(AccountCmd::ImportLegacy);
+                            }
+                        },
+                    ));
+                }
                 modal_shell(
                     "网易云账号登录",
                     clamp_modal_width(viewport_w, 430.0),
                     col()
                         .w_full()
                         .gap(14.0)
-                        .child(pill_btn(
-                            "login-qr",
-                            Some(&icons::USER),
-                            strings.tr("使用网易云音乐 App 扫码登录", "Scan with NetEase Music"),
-                            38.0,
-                            16.0,
-                            palette.primary_pill(),
-                            |state: &mut State| {
-                                if let Some(s) = state {
-                                    s.start_qr();
-                                }
-                            },
-                        ))
-                        .child(pill_btn(
-                            "login-import-legacy",
-                            Some(&icons::REFRESH),
-                            "一键从旧版 SPlayer 导入",
-                            38.0,
-                            18.0,
-                            palette.secondary_pill(),
-                            |state: &mut State| {
-                                if let Some(s) = state {
-                                    s.send_account_cmd(AccountCmd::ImportLegacy);
-                                }
-                            },
-                        ))
+                        .child(method_buttons)
                         .child(
                             el().w_full()
                                 .h(40.0)

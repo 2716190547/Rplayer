@@ -160,19 +160,24 @@ pub enum AccountEvent {
     LoggedOut,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use super::*;
     use rune::Waker;
     use splayer_core::netease::{PlaylistDetail, QrStatus, has_music_u};
     use splayer_native::{
         legacy_account::{
-            AccountCache, clear_account_files, cover_cache_path, cover_key,
-            find_legacy_tauri_localstorage, load_account_cache, load_cookie,
-            read_legacy_localstorage, rplayer_data_dir, save_account_cache, save_cookie,
+            AccountCache, clear_account_files, cover_cache_path, cover_key, load_account_cache,
+            load_cookie, save_account_cache, save_cookie,
         },
         netease_client::{NeteaseClient, SubArtistItem},
     };
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    use splayer_native::legacy_account::{
+        find_legacy_tauri_localstorage, read_legacy_localstorage,
+    };
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    use splayer_native::legacy_account::RPLAYER_APP_ID;
     use std::{
         collections::HashSet,
         fs,
@@ -250,6 +255,29 @@ mod imp {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
+    }
+
+    fn account_data_dir() -> Option<PathBuf> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            return rune::dirs::AppDirs::new(RPLAYER_APP_ID)
+                .map(|dirs| dirs.data().to_path_buf());
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            splayer_native::legacy_account::rplayer_data_dir()
+        }
+    }
+
+    fn legacy_import_available() -> bool {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            return find_legacy_tauri_localstorage().is_some();
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            false
+        }
     }
 
     fn persist_and_emit_cache(
@@ -784,31 +812,39 @@ mod imp {
         data_dir: &Option<PathBuf>,
         cache: &mut AccountCache,
     ) -> Result<String, String> {
-        let legacy_path = find_legacy_tauri_localstorage()
-            .ok_or_else(|| "未检测到旧版 SPlayer-Tauri 数据目录".to_string())?;
-        let data = read_legacy_localstorage(&legacy_path)?;
-        let Some(cookie) = data.cookie else {
-            return Err("旧版数据中未找到有效的 MUSIC_U 登录凭据".to_string());
-        };
-        save_cookie(data_dir.as_deref().ok_or("账号目录不可用")?, &cookie)?;
-        client.set_cookie(cookie);
-        if let Some(profile) = data.profile {
-            cache.profile = Some(profile);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let legacy_path = find_legacy_tauri_localstorage()
+                .ok_or_else(|| "未检测到旧版 SPlayer-Tauri 数据目录".to_string())?;
+            let data = read_legacy_localstorage(&legacy_path)?;
+            let Some(cookie) = data.cookie else {
+                return Err("旧版数据中未找到有效的 MUSIC_U 登录凭据".to_string());
+            };
+            save_cookie(data_dir.as_deref().ok_or("账号目录不可用")?, &cookie)?;
+            client.set_cookie(cookie);
+            if let Some(profile) = data.profile {
+                cache.profile = Some(profile);
+            }
+            if let Some(level) = data.level {
+                cache.level = Some(level);
+            }
+            if !data.history.is_empty() {
+                cache.history = data.history;
+                cache.history_total = data.history_total;
+            }
+            if !data.search_history.is_empty() {
+                cache.search_history = data.search_history;
+            }
+            Ok(format!(
+                "已从旧版导入凭据与 {} 条听歌记录",
+                cache.history_total
+            ))
         }
-        if let Some(level) = data.level {
-            cache.level = Some(level);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let _ = (client, data_dir, cache);
+            Err("旧版导入仅支持桌面版".to_string())
         }
-        if !data.history.is_empty() {
-            cache.history = data.history;
-            cache.history_total = data.history_total;
-        }
-        if !data.search_history.is_empty() {
-            cache.search_history = data.search_history;
-        }
-        Ok(format!(
-            "已从旧版导入凭据与 {} 条听歌记录",
-            cache.history_total
-        ))
     }
 
     fn qr_pixels(key: &str) -> Result<rune::Pixels, QrState> {
@@ -904,7 +940,7 @@ mod imp {
                     else {
                         return;
                     };
-                    let data_dir = rplayer_data_dir();
+                    let data_dir = account_data_dir();
                     let initial_cookie = data_dir
                         .as_deref()
                         .and_then(load_cookie)
@@ -926,12 +962,16 @@ mod imp {
 
                     rt.block_on(async move {
                         // 本地流代理负责转发防盗链音频流并维持 Range 206 拖动语义，退出时优雅关闭。
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
                         let proxy = splayer_native::proxy::ProxyServer::start(
                             splayer_native::proxy::ProxyConfig::default(),
                         )
                         .await
                         .ok();
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
                         let proxy_port = proxy.as_ref().map_or(0, |p| p.port());
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        let proxy_port = 0;
                         tokio::spawn(online::playback(
                             client.clone(),
                             audio_requests,
@@ -976,7 +1016,7 @@ mod imp {
                                 }
                                 AccountCmd::CancelQr => {}
                                 AccountCmd::Startup => {
-                                    let legacy_ok = find_legacy_tauri_localstorage().is_some();
+                                    let legacy_ok = legacy_import_available();
                                     send_event(&evt_tx, &wake, AccountEvent::LegacyAvailability(legacy_ok));
                                     if cache.profile.is_some()
                                         || !cache.playlists.is_empty()
@@ -1171,15 +1211,23 @@ mod imp {
                                 AccountCmd::Logout => {
                                     client.set_cookie(String::new());
                                     cache = AccountCache::default();
-                                    if let Some(dir) = &data_dir {
-                                        clear_account_files(dir);
-                                    }
-                                    let legacy_ok = find_legacy_tauri_localstorage().is_some();
+                                    let cleanup_error = data_dir
+                                        .as_ref()
+                                        .and_then(|dir| clear_account_files(dir).err());
+                                    let legacy_ok = legacy_import_available();
                                     send_event(&evt_tx, &wake, AccountEvent::LegacyAvailability(legacy_ok));
                                     send_event(&evt_tx, &wake, AccountEvent::LoggedOut);
+                                    if let Some(error) = cleanup_error {
+                                        send_event(&evt_tx, &wake, AccountEvent::SyncStatus {
+                                            syncing: false,
+                                            message: "已退出登录，但本地账号文件清理失败".into(),
+                                            error: Some(error),
+                                        });
+                                    }
                                 }
                             }
                         }
+                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
                         if let Some(mut proxy) = proxy {
                             proxy.shutdown().await;
                         }
@@ -1219,7 +1267,7 @@ mod imp {
                         .runtime
                         .block_on(source.client.fetch_bytes(&url, max))
                         .map_err(rune::ImageError)?;
-                    let _ = splayer_native::offline_cache::write_file_atomic(&path, &bytes);
+                    let _ = splayer_native::legacy_account::write_file_atomic(&path, &bytes);
                     Ok(bytes.into())
                 }),
             )
@@ -1560,8 +1608,25 @@ mod imp {
             assert!(client.has_session());
             assert!(load_cookie(&dir).is_some_and(|c| has_music_u(&c)));
             assert!(!commit(3, Some(&dir)).unwrap());
-            clear_account_files(&dir);
+            clear_account_files(&dir).unwrap();
             fs::remove_dir(dir).unwrap();
+        }
+
+        #[test]
+        fn logout_cleanup_failure_stays_visible_after_session_reset() {
+            let (mut s, _, _) = fixture();
+            s.apply_account_event(AccountEvent::LoggedOut);
+            s.apply_account_event(AccountEvent::SyncStatus {
+                syncing: false,
+                message: "已退出登录，但本地账号文件清理失败".into(),
+                error: Some("account_cookie.txt: permission denied".into()),
+            });
+            assert!(!s.pages.is_logged_in());
+            assert_eq!(s.pages.sync_status, "已退出登录，但本地账号文件清理失败");
+            assert_eq!(
+                s.pages.sync_error.as_deref(),
+                Some("account_cookie.txt: permission denied")
+            );
         }
 
         #[test]
@@ -1611,6 +1676,11 @@ mod imp {
             assert!(rt.state.as_ref().unwrap().qr.is_none());
             rt.click("login-import-legacy");
             assert!(matches!(cmds.try_recv(), Ok(AccountCmd::ImportLegacy)));
+            rt.set_keyboard_inset(300.0);
+            rt.invalidate();
+            rt.frame(0.016);
+            let ([_, submit_y, _, submit_h], _) = rt.presented("login-cookie-submit").unwrap();
+            assert!(submit_y + submit_h <= 280.0, "Cookie submit should stay above the keyboard");
             rt.state
                 .as_mut()
                 .unwrap()
@@ -1868,7 +1938,7 @@ mod imp {
             let url = "https://example.invalid/cover.png";
             let path = cover_cache_path(&dir, &cover_key(url));
             let png = include_bytes!("../../../packaging/linux/hicolor/128x128/apps/rplayer.png");
-            splayer_native::offline_cache::write_file_atomic(&path, png).unwrap();
+            splayer_native::legacy_account::write_file_atomic(&path, png).unwrap();
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -2002,6 +2072,9 @@ mod imp {
             rt.click("liked-online");
             assert!(rt.find("liked-open-login").is_some());
             assert_eq!(rt.state.as_ref().unwrap().pages.total_liked_count(), 2);
+            rt.click("liked-open-login");
+            assert!(rt.find("login-cookie-input").is_some());
+            assert!(rt.find("login-qr-code").is_none());
         }
 
         #[test]
@@ -2158,7 +2231,7 @@ mod imp {
             fs::create_dir(&dir).unwrap();
             save_account_cache(&dir, &cache).unwrap();
             let mut saved = load_account_cache(&dir).unwrap();
-            clear_account_files(&dir);
+            clear_account_files(&dir).unwrap();
             fs::remove_dir(dir).unwrap();
             assert_eq!(saved.liked_ids, ["42"]);
             assert_eq!(saved.liked_tracks, [(*change.track).clone()]);
@@ -2620,104 +2693,6 @@ mod online {
                     wake();
                 }
             }
-        }
-    }
-}
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-mod imp {
-    use super::*;
-    use splayer_native::netease_client::NeteaseClient;
-    use tokio::sync::{mpsc, watch};
-
-    pub struct AccountHandle {
-        tx: mpsc::UnboundedSender<AccountCmd>,
-        rx: std::sync::mpsc::Receiver<AccountEvent>,
-        pub(super) playback: tokio::sync::watch::Sender<Option<PlayRequest>>,
-        pub(super) comments: watch::Sender<Option<CommentRequest>>,
-        covers: Arc<std::sync::OnceLock<(NeteaseClient, tokio::runtime::Handle)>>,
-    }
-
-    impl AccountHandle {
-        pub fn start(wake: rune::Waker) -> Self {
-            let (tx, mut cmds) = mpsc::unbounded_channel();
-            let (events, rx) = std::sync::mpsc::channel();
-            let (playback, audio_requests) = tokio::sync::watch::channel(None);
-            let (comments, requests) = watch::channel(None);
-            let covers = Arc::new(std::sync::OnceLock::new());
-            let source = covers.clone();
-            std::thread::spawn(move || {
-                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
-                let Ok(client) = NeteaseClient::new(String::new()) else {
-                    return;
-                };
-                let _ = source.set((client.clone(), rt.handle().clone()));
-                rt.block_on(async move {
-                    tokio::spawn(online::playback(
-                        client.clone(),
-                        audio_requests,
-                        events.clone(),
-                        wake.clone(),
-                        0,
-                    ));
-                    tokio::spawn(online::comments(
-                        client.clone(),
-                        requests,
-                        events.clone(),
-                        wake.clone(),
-                    ));
-                    while let Some(cmd) = cmds.recv().await {
-                        let event = match cmd {
-                            AccountCmd::LoadDetail(req) => online::detail(&client, req).await,
-                            AccountCmd::SearchOnline(query) => online::search(&client, query).await,
-                            _ => continue,
-                        };
-                        if events.send(event).is_err() {
-                            break;
-                        }
-                        wake();
-                    }
-                });
-            });
-            Self {
-                tx,
-                rx,
-                playback,
-                comments,
-                covers,
-            }
-        }
-
-        pub fn send(&self, cmd: AccountCmd) -> bool {
-            matches!(cmd, AccountCmd::LoadDetail(_) | AccountCmd::SearchOnline(_))
-                && self.tx.send(cmd).is_ok()
-        }
-
-        pub fn drain(&self) -> Vec<AccountEvent> {
-            self.rx.try_iter().collect()
-        }
-
-        pub fn cover(&self, cache: &rune::ImageCache, url: &str, size: f32) -> Option<rune::Image> {
-            let (client, runtime) = self.covers.get()?.clone();
-            let url = url.to_owned();
-            let limits = rune::ImageLimits::new().with_max_encoded_bytes(8 * 1024 * 1024);
-            Some(cache.fetch_keyed_scaled_with_limits(
-                splayer_native::netease_client::cover_key(&url),
-                size,
-                2.0,
-                limits,
-                move |max| {
-                    runtime
-                        .block_on(client.fetch_bytes(&url, max))
-                        .map(Into::into)
-                        .map_err(rune::ImageError)
-                },
-            ))
         }
     }
 }

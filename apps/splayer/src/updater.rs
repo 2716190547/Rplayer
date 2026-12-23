@@ -5,7 +5,6 @@ pub use splayer_core::update::{
     LATEST_RELEASE_URL, LICENSE_URL, RELEASES_URL, REPO_URL, ReleaseInfo, is_newer_for_channel,
     website_url,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::path::PathBuf;
 
 const INITIAL_CHECK_DELAY_MS: u64 = 30_000;
@@ -37,6 +36,7 @@ pub struct UpdateEvent {
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[allow(dead_code)]
 enum DownloadEvent {
     Progress {
         serial: u64,
@@ -101,6 +101,12 @@ impl Default for UpdateState {
 }
 
 impl UpdateState {
+    fn discard_ready_file(&self) {
+        if let UpdateStatus::Ready { path, .. } = &self.status {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     /// 桌面端是否支持在线检测新版本（移动与 Web 由各自宿主或站点分发生效）。
     pub fn supported() -> bool {
         !cfg!(any(
@@ -144,6 +150,7 @@ impl UpdateState {
             }
             return;
         }
+        self.discard_ready_file();
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
         self.checking = true;
@@ -251,12 +258,17 @@ impl UpdateState {
                             ))
                         })
                         .map(|_| path.clone());
-                    let _ = sender.send(DownloadEvent::Finished {
-                        serial,
-                        include_beta,
-                        info,
-                        result,
-                    });
+                    if sender
+                        .send(DownloadEvent::Finished {
+                            serial,
+                            include_beta,
+                            info,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        let _ = std::fs::remove_file(path);
+                    }
                     wake();
                 });
             if let Err(err) = spawned {
@@ -269,6 +281,7 @@ impl UpdateState {
     }
 
     pub fn on_channel_changed(&mut self, include_beta: bool) {
+        self.discard_ready_file();
         if let UpdateStatus::Available(info) = &self.status
             && !is_newer_for_channel(
                 env!("CARGO_PKG_VERSION"),
@@ -288,10 +301,15 @@ impl UpdateState {
         }
     }
 
+    #[cfg_attr(
+        any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
+        allow(dead_code)
+    )]
     fn apply_event(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
         if evt.serial != self.serial || evt.include_beta != current_include_beta {
             return false;
         }
+        self.discard_ready_file();
         self.checking = false;
         self.status = match evt.result {
             Ok(Some(info)) => UpdateStatus::Available(info),
@@ -379,6 +397,12 @@ impl UpdateState {
                     Err(err) => UpdateStatus::Error(err),
                 };
                 true
+            }
+            DownloadEvent::Finished {
+                result: Ok(path), ..
+            } => {
+                let _ = std::fs::remove_file(path);
+                false
             }
             _ => false,
         }
@@ -469,5 +493,39 @@ mod tests {
             false,
         ));
         assert_eq!(st.status, UpdateStatus::Idle);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[test]
+    fn stale_download_completion_removes_the_unusable_package() {
+        let path = std::env::temp_dir().join(format!(
+            "rplayer-stale-update-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, b"stale update").unwrap();
+        let mut st = UpdateState {
+            serial: 2,
+            ..Default::default()
+        };
+        assert!(!st.apply_download_event(
+            DownloadEvent::Finished {
+                serial: 1,
+                include_beta: false,
+                info: ReleaseInfo {
+                    tag: "v0.2.2".into(),
+                    version: "0.2.2".into(),
+                    url: format!("{RELEASES_URL}/tag/v0.2.2"),
+                    is_prerelease: false,
+                    assets: Vec::new(),
+                },
+                result: Ok(path.clone()),
+            },
+            false,
+        ));
+        assert!(!path.exists());
     }
 }
