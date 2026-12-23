@@ -1,11 +1,12 @@
-//! 跨平台更新状态机与桌面端异步版本检测控制器。
-//! 当前仓库尚未配置 Ed25519 更新签名密钥，发现新版本后引导用户前往官方 Release 页面下载。
+//! 跨平台更新状态机与桌面端异步版本检测、下载控制器。
 
 use rune::Waker;
 pub use splayer_core::update::{
     LATEST_RELEASE_URL, LICENSE_URL, RELEASES_URL, REPO_URL, ReleaseInfo, is_newer_for_channel,
     website_url,
 };
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use std::path::PathBuf;
 
 const INITIAL_CHECK_DELAY_MS: u64 = 30_000;
 const CHECK_INTERVAL_MS: u64 = 6 * 3600 * 1000;
@@ -16,6 +17,15 @@ pub enum UpdateStatus {
     Checking,
     Latest,
     Available(ReleaseInfo),
+    Downloading {
+        info: ReleaseInfo,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Ready {
+        info: ReleaseInfo,
+        path: PathBuf,
+    },
     Error(String),
 }
 
@@ -26,9 +36,26 @@ pub struct UpdateEvent {
     pub result: Result<Option<ReleaseInfo>, String>,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+enum DownloadEvent {
+    Progress {
+        serial: u64,
+        include_beta: bool,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Finished {
+        serial: u64,
+        include_beta: bool,
+        info: ReleaseInfo,
+        result: Result<PathBuf, String>,
+    },
+}
+
 pub struct UpdateState {
     pub status: UpdateStatus,
     pub checking: bool,
+    pub downloading: bool,
     serial: u64,
     next_check_ms: Option<u64>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -38,6 +65,13 @@ pub struct UpdateState {
         not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
     ))]
     tx: Option<std::sync::mpsc::Sender<UpdateEvent>>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    download_rx: Option<std::sync::mpsc::Receiver<DownloadEvent>>,
+    #[cfg(all(
+        not(test),
+        not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
+    ))]
+    download_tx: Option<std::sync::mpsc::Sender<DownloadEvent>>,
 }
 
 impl Default for UpdateState {
@@ -45,6 +79,7 @@ impl Default for UpdateState {
         Self {
             status: UpdateStatus::Idle,
             checking: false,
+            downloading: false,
             serial: 0,
             next_check_ms: None,
             #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -54,6 +89,13 @@ impl Default for UpdateState {
                 not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
             ))]
             tx: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            download_rx: None,
+            #[cfg(all(
+                not(test),
+                not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
+            ))]
+            download_tx: None,
         }
     }
 }
@@ -86,7 +128,10 @@ impl UpdateState {
             return Some(due - now_ms);
         }
         self.next_check_ms = Some(now_ms.saturating_add(CHECK_INTERVAL_MS));
-        if !self.checking && !matches!(self.status, UpdateStatus::Available(_)) {
+        if !self.checking
+            && !self.downloading
+            && !matches!(self.status, UpdateStatus::Available(_) | UpdateStatus::Ready { .. })
+        {
             self.start_check(include_beta, false, wake.clone());
         }
         Some(CHECK_INTERVAL_MS)
@@ -153,6 +198,76 @@ impl UpdateState {
         let _ = (serial, include_beta, manual, wake);
     }
 
+    /// 下载已发现的当前平台资产，并在完成后保留经过 SHA-256 校验的临时文件。
+    pub fn start_download(&mut self, info: ReleaseInfo, include_beta: bool, wake: Waker) {
+        if !Self::supported() || self.downloading {
+            return;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        self.checking = false;
+        self.downloading = true;
+        self.status = UpdateStatus::Downloading {
+            info: info.clone(),
+            downloaded: 0,
+            total: None,
+        };
+        #[cfg(all(
+            not(test),
+            not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
+        ))]
+        {
+            if self.download_tx.is_none() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.download_tx = Some(tx);
+                self.download_rx = Some(rx);
+            }
+            let Some(sender) = self.download_tx.clone() else {
+                self.downloading = false;
+                self.status = UpdateStatus::Error("无法创建更新下载通道".into());
+                return;
+            };
+            let asset_name = splayer_native::update::preferred_asset_name(&info.version);
+            let path = std::env::temp_dir().join(format!("rplayer-update-{serial}-{asset_name}"));
+            let spawned = std::thread::Builder::new()
+                .name("rplayer-update-download".into())
+                .spawn(move || {
+                    let result = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| format!("无法创建下载运行时: {e}"))
+                        .and_then(|rt| {
+                            rt.block_on(splayer_native::update::download_release_asset(
+                                &info,
+                                &path,
+                                |downloaded, total| {
+                                    let _ = sender.send(DownloadEvent::Progress {
+                                        serial,
+                                        include_beta,
+                                        downloaded,
+                                        total,
+                                    });
+                                },
+                            ))
+                        })
+                        .map(|_| path.clone());
+                    let _ = sender.send(DownloadEvent::Finished {
+                        serial,
+                        include_beta,
+                        info,
+                        result,
+                    });
+                    wake();
+                });
+            if let Err(err) = spawned {
+                self.downloading = false;
+                self.status = UpdateStatus::Error(err.to_string());
+            }
+        }
+        #[cfg(any(test, target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        let _ = (serial, include_beta, info, wake);
+    }
+
     pub fn on_channel_changed(&mut self, include_beta: bool) {
         if let UpdateStatus::Available(info) = &self.status
             && !is_newer_for_channel(
@@ -167,6 +282,7 @@ impl UpdateState {
         // 作废仍在飞行的旧通道请求，避免切回正式版后又被测试版响应覆盖。
         self.serial = self.serial.wrapping_add(1);
         self.checking = false;
+        self.downloading = false;
         if !matches!(self.status, UpdateStatus::Available(_)) {
             self.status = UpdateStatus::Idle;
         }
@@ -210,12 +326,61 @@ impl UpdateState {
             for evt in events {
                 changed |= self.apply_event(evt, current_include_beta);
             }
+            let mut download_events = Vec::new();
+            if let Some(rx) = self.download_rx.as_ref() {
+                while let Ok(evt) = rx.try_recv() {
+                    download_events.push(evt);
+                }
+            }
+            for evt in download_events {
+                changed |= self.apply_download_event(evt, current_include_beta);
+            }
             changed
         }
         #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
         {
             let _ = current_include_beta;
             false
+        }
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    fn apply_download_event(&mut self, evt: DownloadEvent, current_include_beta: bool) -> bool {
+        match evt {
+            DownloadEvent::Progress {
+                serial,
+                include_beta,
+                downloaded,
+                total,
+            } if serial == self.serial
+                && include_beta == current_include_beta
+                && matches!(self.status, UpdateStatus::Downloading { .. }) =>
+            {
+                if let UpdateStatus::Downloading {
+                    downloaded: current,
+                    total: current_total,
+                    ..
+                } = &mut self.status
+                {
+                    *current = downloaded;
+                    *current_total = total;
+                }
+                true
+            }
+            DownloadEvent::Finished {
+                serial,
+                include_beta,
+                info,
+                result,
+            } if serial == self.serial && include_beta == current_include_beta => {
+                self.downloading = false;
+                self.status = match result {
+                    Ok(path) => UpdateStatus::Ready { info, path },
+                    Err(err) => UpdateStatus::Error(err),
+                };
+                true
+            }
+            _ => false,
         }
     }
 

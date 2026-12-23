@@ -135,6 +135,44 @@ where
     Ok(downloaded)
 }
 
+/// 下载一个发布版本的目标包并按同一 Release 的 SHA256SUMS 校验。
+pub async fn download_release_asset<F>(
+    info: &ReleaseInfo,
+    destination: &Path,
+    on_progress: F,
+) -> Result<u64, String>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let target_name = preferred_asset_name(&info.version);
+    let target = info
+        .asset(&target_name)
+        .ok_or_else(|| format!("发布版本缺少当前平台资产 {target_name}"))?;
+    let sums = info
+        .assets
+        .iter()
+        .find(|asset| asset.is_checksum_manifest())
+        .ok_or_else(|| "发布版本缺少 SHA256SUMS".to_string())?;
+
+    let manifest_path = destination.with_extension("SHA256SUMS.part");
+    let result = async {
+        download_asset_to_file(sums, &manifest_path, None, |_, _| {}).await?;
+        let manifest = tokio::fs::read(&manifest_path)
+            .await
+            .map_err(|e| format!("读取 SHA256SUMS 失败: {e}"))?;
+        let entries = parse_sha256sums(
+            std::str::from_utf8(&manifest).map_err(|_| "SHA256SUMS 不是有效文本".to_string())?,
+        )?;
+        let expected = entries
+            .get(&target.name)
+            .ok_or_else(|| format!("SHA256SUMS 缺少资产 {}", target.name))?;
+        download_asset_to_file(target, destination, Some(expected), on_progress).await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&manifest_path).await;
+    result
+}
+
 /// 查询 GitHub Releases 并按当前通道筛选更高版本。
 pub async fn check_for_updates(
     current_version: &str,

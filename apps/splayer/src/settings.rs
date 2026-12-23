@@ -1073,7 +1073,8 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                 ),
         );
 
-    let (update_desc, available_url): (String, Option<String>) = match &s.updater.status {
+    let (update_desc, download_info): (String, Option<updater::ReleaseInfo>) =
+        match &s.updater.status {
         UpdateStatus::Checking => (
             tr("正在检查新版本…", "Checking for updates…").into(),
             None,
@@ -1088,8 +1089,33 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             } else {
                 tr("发现新版本", "Update available")
             };
-            (format!("{kind} {}", info.tag), Some(info.url.clone()))
+            (format!("{kind} {}", info.tag), Some(info.clone()))
         }
+        UpdateStatus::Downloading {
+            info,
+            downloaded,
+            total,
+        } => {
+            let progress = total
+                .map(|size| format!("{downloaded} / {size} bytes"))
+                .unwrap_or_else(|| format!("{downloaded} bytes"));
+            (
+                format!(
+                    "{} {} · {progress}",
+                    tr("正在下载更新", "Downloading update"),
+                    info.tag
+                ),
+                None,
+            )
+        }
+        UpdateStatus::Ready { info, .. } => (
+            format!(
+                "{} {}",
+                tr("更新已下载并通过校验", "Update downloaded and verified"),
+                info.tag
+            ),
+            Some(info.clone()),
+        ),
         UpdateStatus::Error(err) => (
             format!("{}: {err}", tr("检查失败", "Update check failed")),
             None,
@@ -1110,23 +1136,40 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             .into(),
             None,
         ),
-    };
+        };
 
-    let check_btn = if let Some(url) = available_url {
+    let check_btn = if let Some(info) = download_info {
+        let downloading = matches!(s.updater.status, UpdateStatus::Downloading { .. });
+        let ready = matches!(s.updater.status, UpdateStatus::Ready { .. });
+        let text = if downloading {
+            tr("下载中…", "Downloading…")
+        } else if ready {
+            tr("前往发布页安装", "Open Release Page")
+        } else {
+            tr("下载更新", "Download Update")
+        };
         pill_btn(
             "about-check-updates",
             Some(&icons::DOWNLOAD),
-            tr("前往下载", "Download"),
+            text,
             32.0,
             12.0,
             palette.primary_pill(),
-            move |_: &mut State, tx: &mut Tx| {
-                let _ = tx.open_url(&url);
+            move |state: &mut State, tx: &mut Tx| {
+                let Some(s) = state else { return };
+                if matches!(s.updater.status, UpdateStatus::Available(_)) {
+                    s.updater
+                        .start_download(info.clone(), s.include_beta_updates, s.wake.clone());
+                } else if ready {
+                    let _ = tx.open_url(&info.url);
+                }
             },
         )
     } else {
         let text = if s.updater.checking {
             tr("检查中…", "Checking…")
+        } else if s.updater.downloading {
+            tr("下载中…", "Downloading…")
         } else {
             tr("检查更新", "Check for Updates")
         };
@@ -1140,6 +1183,7 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             |state: &mut State| {
                 if let Some(s) = state
                     && !s.updater.checking
+                    && !s.updater.downloading
                 {
                     s.updater
                         .start_check(s.include_beta_updates, true, s.wake.clone());
