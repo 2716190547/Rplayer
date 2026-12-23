@@ -3421,12 +3421,7 @@ mod tests {
                         "{key} x={x} w={w} width={width} {layout:?} insets={leading},{trailing}"
                     );
                 };
-                for key in [
-                    "nav-back",
-                    "header-search-input",
-                    "header-theme",
-                    "header-account",
-                ] {
+                for key in ["nav-back", "header-theme", "header-account"] {
                     check(&rt, key);
                 }
                 if width < LayoutClass::COMPACT_MAX {
@@ -3441,7 +3436,15 @@ mod tests {
                     check(&rt, "close-mobile-drawer");
                     rt.click("close-mobile-drawer");
                     assert!(!rt.state.as_ref().unwrap().mobile_drawer_open);
+                    rt.settle_all();
+                    rt.frame(0.016);
+                    check(&rt, "header-search-toggle");
+                    rt.click("header-search-toggle");
+                    rt.frame(0.016);
+                    rt.settle_all();
+                    rt.frame(0.016);
                 }
+                check(&rt, "header-search-input");
                 rt.click("header-search-input");
                 rt.key(rune::Key::Text("a".into()).into());
                 rt.frame(0.016);

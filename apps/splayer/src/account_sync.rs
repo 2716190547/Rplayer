@@ -1348,8 +1348,9 @@ mod imp {
                     ..(*base).clone()
                 })
                 .collect();
-            let ids = tracks.iter().map(|t| t.id.clone()).collect();
-            s.load_online_likes(ids, tracks.into_iter().rev().collect());
+            // 故意打乱 likelist 的顺序，队列应跟随歌单曲目顺序。
+            let ids = tracks.iter().rev().map(|t| t.id.clone()).collect();
+            s.load_online_likes(ids, tracks);
             let requests = s.account.as_ref().unwrap().playback.subscribe();
             (s, requests)
         }
