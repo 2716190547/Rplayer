@@ -13,7 +13,8 @@ fi
 APP_NAME="Rplayer"
 BUNDLE_ID="local.rplayer.desktop"
 EXECUTABLE="splayer"
-VERSION=$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
+source scripts/release_assets.sh
+VERSION=${version%%-*}
 DEST_DIR="/Applications"
 DEST_APP="${DEST_DIR}/${APP_NAME}.app"
 STAGE_BUILD="$PWD/target/macos/${APP_NAME}.app"

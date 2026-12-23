@@ -19,7 +19,6 @@ jobs:
           - { platform: linux, os: ubuntu-24.04 }
           - { platform: linux, os: ubuntu-24.04-arm }
           - { platform: android, os: ubuntu-24.04, targets: "aarch64-linux-android x86_64-linux-android" }
-          - { platform: apple, os: macos-latest, targets: "aarch64-apple-ios aarch64-apple-ios-sim" }
           - { platform: web, os: ubuntu-24.04, targets: wasm32-unknown-unknown }
     steps:
       - uses: actions/checkout@v6
@@ -82,12 +81,7 @@ jobs:
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - name: 打包
         shell: bash
-        run: |
-          if [[ "${{ matrix.platform }}" == "apple" ]]; then
-            bash scripts/package_release.sh ios
-          else
-            bash scripts/package_release.sh ${{ matrix.platform }}
-          fi
+        run: bash scripts/package_release.sh ${{ matrix.platform }}
       - name: 生成平台校验摘要
         shell: bash
         run: |
@@ -126,8 +120,8 @@ jobs:
         working-directory: checksums
         run: |
           cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 11
-          test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 11
+          test "$(wc -l < SHA256SUMS)" -eq 9
+          test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq 9
       - uses: actions/upload-artifact@v4
         with:
           name: checksums

@@ -164,6 +164,17 @@ bash scripts/install_macos_app.sh                 # 构建、安装并重启 /Ap
 bash scripts/package_release.sh <平台>            # macos | windows | linux | android | ios | web
 ```
 
+正式发版前，在 Apple Silicon Mac 上准备 Xcode、已登录的 GitHub CLI 和 jq，更新工作区版本、Android 清单和 `docs/releases/v<版本>.md`，提交并推送到 `main`。以下步骤使用同一提交。前两项构建可以并行，完成后用成功的打包运行编号发布。
+
+~~~sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+bash scripts/stage_macos_release.sh  # 本机上传 macOS DMG、ZIP 和 iOS 未签名 IPA、模拟器 ZIP 至草稿
+gh workflow run packages.yml --ref main  # 构建 Windows、Linux、Android 和 Web 的 9 个包
+gh workflow run prerelease.yml --ref main -f run_id=<运行编号>
+~~~
+
+发布工作流核对草稿和 CI 的 SHA256，生成 13 项 `SHA256SUMS` 并发布。正式版同时更新官网，带预发布后缀的版本不更新官网。
+
 安装脚本仅操作 `/Applications/Rplayer.app`，不会覆盖本机已有的 `/Applications/SPlayer.app`。完整构建依赖见 [`.github/workflows/packages.yml`](.github/workflows/packages.yml)，架构迁移规划见 [`docs/specs/rust-rune.md`](docs/specs/rust-rune.md)，品牌规范与自测记录见 [`docs/specs/rplayer-brand.md`](docs/specs/rplayer-brand.md)。
 
 ---

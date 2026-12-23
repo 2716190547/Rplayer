@@ -18,7 +18,7 @@
   - `bash scripts/install_macos_app.sh [--package-only] [--dev]`：构建并打包 `/Applications/Rplayer.app`（默认 Release，图标按哈希缓存于 `target/macos/.icon-cache`）。
   - `node scripts/generate_p0_samples.mjs [--bundle-only] [--force]`：生成测试样本；打包使用 `--bundle-only` 跳过 `album.wav` 与 `.yrc`，文件最新时自动跳过。
   - `bash scripts/package_release.sh macos|ios|android|web|linux|windows`：统一输出到 `target/packages/`；`ios` 支持 `build_p2_ios.sh all` 单次解析 `RUNE_ROOT`，`android` 缓存 `target/rune-cli/debug/rune`。
-- **CI 与发布**：`.github/workflows/ci.yml` 拆分 Linux 核心库测试与 macOS 应用测试，启用 `Swatinem/rust-cache@v2`、`concurrency` 与 `paths-ignore`。`packages.yml` 合并 `macos`/`ios` 为 `apple` job、缓存外部工具、每平台生成 `.sha256` 供 `checksums` 轻量合并，并提供可选 `publish` 输入；`prerelease.yml` 保留为先打包后发布的入口。
+- **CI 与发布**：`.github/workflows/ci.yml` 拆分 Linux 核心库测试与 macOS 应用测试，启用 `Swatinem/rust-cache@v2`、`concurrency` 与 `paths-ignore`。`bash scripts/stage_macos_release.sh` 在 Apple Silicon Mac 上打包 macOS 和 iOS 的 4 个文件并上传草稿。`packages.yml` 构建其余 9 个文件。`prerelease.yml` 接收同一 main 提交的成功打包运行编号，核对草稿与 CI 摘要，发布 13 个包和 `SHA256SUMS`，正式版同步部署官网。
 
 ## 旧版 SPlayer-Tauri / Vue 基线（仅本地保留）
 

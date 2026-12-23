@@ -18,6 +18,8 @@ jobs:
     permissions:
       actions: read
       contents: write
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
     env:
       RUN_ID: ${{ inputs.run_id }}
     steps:
@@ -25,6 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 核对构建来源与版本
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -33,15 +36,9 @@ jobs:
             select(.path == ".github/workflows/packages.yml" and .event == "workflow_dispatch"
               and .head_branch == "main" and .conclusion == "success") | .head_sha')
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$sha" != "$GITHUB_SHA" ]]; then
-            # 允许在打包后补齐发布说明或站点配置，不能混用不同源码的产物。
-            gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" | jq -e '
-              .status == "ahead" and (.files | length < 300) and
-              all(.files[];
-                ((.status != "renamed") or ((.previous_filename // "") | test("^README([.](zh-CN|en))?[.]md$"))) and
-                (.filename | test("^(README([.](zh-CN|en))?[.]md$|llms[.]txt$|docs/|scripts/(publish_release|stage_macos_release)[.]sh$|[.]github/workflows/(packages|prerelease|pages)[.]yml$)")))'
-          fi
-          echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
+          [[ "$sha" == "$GITHUB_SHA" ]]
+          source scripts/release_assets.sh
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -51,4 +48,15 @@ jobs:
       - name: 核对产物并公开发布
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish_release.sh "$RUN_ID" "$BUILD_SHA"
+        run: bash scripts/publish_release.sh "$RUN_ID" "$GITHUB_SHA"
+
+  website:
+    needs: publish
+    if: "!contains(needs.publish.outputs.tag, '-')"
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_tag: ${{ needs.publish.outputs.tag }}

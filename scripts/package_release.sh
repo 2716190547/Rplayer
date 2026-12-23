@@ -2,7 +2,7 @@
 # 在对应平台构建，输出统一放入 target/packages。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(awk '/^\[workspace\.package\]$/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version = /{split($0, a, "\""); print a[2]; exit}' Cargo.toml)
+source scripts/release_assets.sh
 out="$PWD/target/packages"
 base="$out/Rplayer-v$version"
 mkdir -p "$out"

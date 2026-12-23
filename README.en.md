@@ -164,6 +164,17 @@ bash scripts/install_macos_app.sh                 # Build, install, and relaunch
 bash scripts/package_release.sh <platform>        # macos | windows | linux | android | ios | web
 ```
 
+On an Apple Silicon Mac with Xcode, jq and an authenticated GitHub CLI, update the workspace version, Android manifest and `docs/releases/v<version>.md`. Push the clean release commit to `main`. Both builds can run in parallel. Publish from the same commit with the successful packages run ID.
+
+~~~sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+bash scripts/stage_macos_release.sh  # Upload macOS DMG and ZIP, unsigned iOS IPA and simulator ZIP to a draft
+gh workflow run packages.yml --ref main  # Build 9 Windows, Linux, Android and Web packages
+gh workflow run prerelease.yml --ref main -f run_id=<run-id>
+~~~
+
+The publish workflow verifies both sets of SHA256 digests and publishes all 13 packages with `SHA256SUMS`. Stable releases also redeploy the website.
+
 `install_macos_app.sh` only manages `/Applications/Rplayer.app` and never overwrites `/Applications/SPlayer.app`. See [`.github/workflows/packages.yml`](.github/workflows/packages.yml) for full CI environment dependencies, [`docs/specs/rust-rune.md`](docs/specs/rust-rune.md) for the migration roadmap, and [`docs/specs/rplayer-brand.md`](docs/specs/rplayer-brand.md) for brand guidelines and verification logs.
 
 ---
