@@ -102,7 +102,7 @@ Rplayer/
 
 Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** or the **[Rplayer Official Website](https://2716190547.github.io/Rplayer/download/)**, and verify integrity with `SHA256SUMS`.
 
-**Latest release: `v0.2.1`** ([Release notes](docs/releases/v0.2.1.md)) — tap the cover to toggle lyrics, sing-along and play/pause motion, inline comments panel, unified narrow-window navigation and song lists, custom hotkeys, background lite mode, plus workspace split and faster packaging.
+**Latest release: `v0.2.2`** ([Release notes](docs/releases/v0.2.2.md)) — NetEase Cloud account sync, verified cross-platform update downloads, and in-app desktop installation.
 
 | Platform | Package | Verification Status | Install Instructions |
 | --- | --- | --- | --- |
