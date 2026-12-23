@@ -31,8 +31,10 @@ pub fn preferred_asset_name(version: &str) -> String {
         };
         return format!("Rplayer-v{version}-linux-{arch}.tar.gz");
     }
-    #[allow(unreachable_code)]
-    format!("Rplayer-v{version}")
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        format!("Rplayer-v{version}")
+    }
 }
 
 /// 解析发布包中的 SHA-256 清单，只接受标准的 64 位十六进制摘要。
@@ -83,7 +85,7 @@ where
         .user_agent(format!("Rplayer/{version}", version = env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("无法初始化下载客户端: {e}"))?;
-    let response = client
+    let mut response = client
         .get(&asset.url)
         .header(reqwest::header::ACCEPT, "application/octet-stream")
         .send()
