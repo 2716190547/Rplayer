@@ -109,7 +109,7 @@ Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer
 | **macOS 13+ (Apple Silicon)** | `macos-arm64.dmg` / `.zip` | Verified locally | Drag `Rplayer.app` into `/Applications`. Ad-hoc signed (not Apple-notarized). |
 | **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | Cross-built & CI-packaged; awaiting device test | Run the installer or extract the ZIP and launch `Rplayer/bin/Rplayer.exe`. Unsigned. |
 | **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | CI-packaged on Ubuntu 24.04; awaiting device test | Install the `.deb` or run `Rplayer/bin/splayer` (requires desktop graphics and GStreamer plugins). |
-| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI-packaged; awaiting device test | Temporary test signature; future builds may not install over previous APKs. |
+| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | Awaiting device testing | Most phones use arm64-v8a. See [Android updates](#android-updates) before migrating. |
 | **iOS 15+ (Device / Simulator)** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI-packaged; awaiting device test | Device IPA is unsigned and requires your own Apple signing & provisioning profile. |
 | **Web (WASM)** | `web-wasm.zip` | Verified in Chromium 156 | Extract and serve over HTTP (e.g. `python3 -m http.server 8080`). |
 
@@ -156,6 +156,12 @@ cargo +1.100.0 test --locked --release --workspace
 
 You can pass any local audio path as the CLI argument. A sibling `.png` with the same stem is loaded as the cover art. Sidecar lyrics are matched in order: `.json` (P0 timeline), `.ttml`, `.yrc`, `.qrc` (plain text), `.lrc`, optionally paired with `.trans.lrc` and `.roma.lrc`.
 
+### Android updates
+
+The v0.2.1 and v0.2.2 test builds have different signing certificates. Install the first release with a permanent signature manually from GitHub Releases. It uses `local.rplayer.android` and can coexist with `local.rplayer.prototype`. Sign in again in the new app. Keep the old app until you have backed up any local data you need.
+
+For subsequent releases, use **Settings → About → Software Updates**. Rplayer checks the APK checksum, package name, signer and version before Android asks you to confirm installation. If Android asks for permission, return to Rplayer after granting it and tap Install again. The filename retains the `-test.apk` suffix for existing download links.
+
 ### macOS Local Packaging & Multi-Platform Releases
 
 ```sh
@@ -165,6 +171,8 @@ bash scripts/package_release.sh <platform>        # macos | windows | linux | an
 ```
 
 On an Apple Silicon Mac with Xcode, jq and an authenticated GitHub CLI, update the workspace version, Android manifest and `docs/releases/v<version>.md`. Push the clean release commit to `main`. Both builds can run in parallel. Publish from the same commit with the successful packages run ID.
+
+Configure [Android signing](packaging/android/SIGNING.md) first. Stable and beta releases share a signing key and a single increasing `versionCode`.
 
 ~~~sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim

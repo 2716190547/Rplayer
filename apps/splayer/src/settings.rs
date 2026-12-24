@@ -1,4 +1,4 @@
-//! 设置页与桌面偏好。移动端和 Web 预览只保留本次会话的更改。
+//! 设置页与桌面偏好。Android 单独持久化更新通道。
 use crate::{
     Session, State,
     account_sync::AccountCmd,
@@ -19,15 +19,25 @@ fn prefs_path() -> Option<std::path::PathBuf> {
     splayer_native::legacy_account::rplayer_data_dir().map(|dir| dir.join("preferences.json"))
 }
 
+#[cfg(target_os = "android")]
+fn prefs_path() -> Option<std::path::PathBuf> {
+    rune::android::files_dir().map(|dir| dir.join("preferences.json"))
+}
+
 pub fn load_preferences(s: &mut Session) {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     if let Some(prefs) = prefs_path()
         .and_then(|path| std::fs::read(path).ok())
-        .and_then(|data| serde_json::from_slice(&data).ok())
+        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
     {
+        #[cfg(not(target_os = "android"))]
         s.apply_preferences(&prefs);
+        #[cfg(target_os = "android")]
+        {
+            s.include_beta_updates = prefs["include_beta_updates"].as_bool().unwrap_or(false);
+        }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
     let _ = s;
 }
 
@@ -81,11 +91,11 @@ impl Session {
 
 // 只更新发生变化的字段，保留同一文件中的其他偏好。
 pub fn save_preference(key: &str, value: serde_json::Value) {
-    #[cfg(all(
-        not(test),
-        not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-    ))]
+    #[cfg(not(any(test, target_arch = "wasm32", target_os = "ios")))]
     {
+        if cfg!(target_os = "android") && key != "include_beta_updates" {
+            return;
+        }
         let Some(path) = prefs_path() else { return };
         let mut prefs = match std::fs::read(&path) {
             Ok(data) => {
@@ -99,15 +109,10 @@ pub fn save_preference(key: &str, value: serde_json::Value) {
         };
         prefs.insert(key.to_string(), value);
         if let Ok(bytes) = serde_json::to_vec_pretty(&prefs) {
-            let _ = splayer_native::offline_cache::write_file_atomic(&path, &bytes);
+            let _ = splayer_native::legacy_account::write_file_atomic(&path, &bytes);
         }
     }
-    #[cfg(any(
-        test,
-        target_arch = "wasm32",
-        target_os = "ios",
-        target_os = "android"
-    ))]
+    #[cfg(any(test, target_arch = "wasm32", target_os = "ios"))]
     let _ = (key, value);
 }
 
@@ -161,7 +166,9 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
     let use_picker = !split && rune::popup_menu_supported();
     let picker = use_picker.then(|| category_picker(current, strings, palette));
     let session_only = cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
-    let subtitle = if session_only {
+    let subtitle = if cfg!(target_os = "android") && current == SettingsTab::About {
+        None
+    } else if session_only {
         Some(strings.tr("更改仅在本次使用期间生效", "Changes apply to this session"))
     } else if split {
         Some(strings.tr("系统与外观", "System and appearance"))
@@ -1095,9 +1102,11 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
             downloaded,
             total,
         } => {
+            let mib = *downloaded as f64 / 1_048_576.0;
             let progress = total
-                .map(|size| format!("{downloaded} / {size} bytes"))
-                .unwrap_or_else(|| format!("{downloaded} bytes"));
+                .filter(|&size| size > 0)
+                .map(|size| format!("{}% · {mib:.1} MiB", downloaded.saturating_mul(100) / size))
+                .unwrap_or_else(|| format!("{mib:.1} MiB"));
             (
                 format!(
                     "{} {} · {progress}",
@@ -1107,6 +1116,13 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                 None,
             )
         }
+        UpdateStatus::Ready { info, .. } if cfg!(target_os = "android") => (
+            format!("{} · {}", info.tag, tr(
+                "校验通过。若系统要求授权，请允许此来源安装后返回，再点安装更新。",
+                "Verified. If prompted, allow installs from this source, then return and tap Install again.",
+            )),
+            Some(info.clone()),
+        ),
         UpdateStatus::Ready { info, .. } => (
             format!(
                 "{} {}",
@@ -1146,10 +1162,9 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
         };
 
     let check_btn = if let Some(info) = download_info {
-        let downloading = matches!(s.updater.status, UpdateStatus::Downloading { .. });
         let ready = matches!(s.updater.status, UpdateStatus::Ready { .. });
-        let text = if downloading {
-            tr("下载中…", "Downloading…")
+        let text = if ready && cfg!(target_os = "android") {
+            tr("安装更新", "Install")
         } else if ready {
             tr("重启并更新", "Restart and Update")
         } else {
@@ -1169,7 +1184,8 @@ fn about(s: &Session, zh: bool, palette: Palette, right_w: f32) -> El {
                         .start_download(info.clone(), s.include_beta_updates, s.wake.clone());
                 } else if ready {
                     match s.updater.start_install() {
-                        Ok(()) => tx.quit(),
+                        Ok(()) if s.updater.installing => tx.quit(),
+                        Ok(()) => {}
                         Err(err) => s.updater.status = UpdateStatus::Error(err),
                     }
                 }

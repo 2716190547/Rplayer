@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:label="Rplayer"
         android:icon="@mipmap/ic_launcher"
@@ -32,6 +33,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
+        <provider
+            android:name="dev.rune.UpdateProvider"
+            android:authorities="local.rplayer.prototype.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
             android:authorities="local.rplayer.prototype.rune.clipboard"

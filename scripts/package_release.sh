@@ -36,17 +36,28 @@ case "$1" in
     (cd target/web && zip -qr "$base-web-wasm.zip" .)
     ;;
   android)
-    # 清单版本需与 Cargo 真源同步，versionCode 发版时手动递增。
-    grep -q "android:versionName=\"$version\"" packaging/android/AndroidManifest.xml
+    manifest=packaging/android/AndroidManifest.xml
+    grep -Fq "android:versionName=\"$version\"" "$manifest"
+    code=$(awk -F'"' '/android:versionCode=/ {print $2}' "$manifest")
+    [[ "$code" =~ ^[1-9][0-9]*$ && "$code" -le 2100000000 ]]
+    # 正式版和 Beta 共用升级序列，检查所有已发布标签，避免新版本无法覆盖安装。
+    while read -r previous; do
+      [[ "$previous" != "$tag" ]] || continue
+      git cat-file -e "refs/tags/$previous:$manifest" 2>/dev/null || continue
+      old=$(git show "refs/tags/$previous:$manifest" | awk -F'"' '/android:versionCode=/ {print $2}')
+      if [[ -n "$old" && "$old" -ge "$code" ]]; then
+        echo "Android versionCode $code 必须高于 $previous 的 $old" >&2
+        exit 1
+      fi
+    done < <(git tag -l 'v[0-9]*')
+    # 旧测试包每次签名不同，固定签名版使用独立包名，让用户保留旧版及其数据。
+    mkdir -p target/apk
+    export RPLAYER_ANDROID_MANIFEST="$PWD/target/apk/AndroidManifest.xml"
+    sed 's/local\.rplayer\.prototype/local.rplayer.android/g' "$manifest" > "$RPLAYER_ANDROID_MANIFEST"
     export ANDROID_ABIS=arm64-v8a,x86_64
     bash scripts/build_p2_android.sh apk --split-per-abi --out-dir "$PWD/target/apk"
-    signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-    for abi in arm64-v8a x86_64; do
-      apk="target/apk/rplayer-android-$abi.apk"
-      "$signer" verify --verbose "$apk"
-      unzip -t "$apk" "lib/$abi/librplayer_android.so" classes.dex AndroidManifest.xml
-      cp "$apk" "$base-android-$abi-test.apk"
-    done
+    # CI 在后续独立步骤才注入签名凭据，编译脚本无法读取密钥。
+    if [[ "${2:-}" != --prepare ]]; then bash scripts/sign_android_release.sh; fi
     ;;
   linux|windows)
     cargo build --locked --release -p splayer --bin splayer

@@ -1,4 +1,4 @@
-//! 桌面端版本检测和更新资产下载客户端。
+//! 桌面端和 Android 版本检测和更新资产下载客户端。
 
 use splayer_core::update::{
     RELEASES_API_URL, ReleaseAsset, ReleaseInfo, is_trusted_asset_url, pick_best_release_from_json,
@@ -9,10 +9,10 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
-/// 返回当前桌面平台优先使用的完整安装包名称。
+/// 返回当前平台优先使用的完整安装包名称。
 pub fn preferred_asset_name(version: &str) -> String {
     let version = version.trim_start_matches('v');
     #[cfg(target_os = "windows")]
@@ -36,10 +36,24 @@ pub fn preferred_asset_name(version: &str) -> String {
         };
         return format!("Rplayer-v{version}-linux-{arch}.{extension}");
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        return android_asset_name(version, std::env::consts::ARCH);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android")))]
     {
         format!("Rplayer-v{version}")
     }
+}
+
+// 官网与历史发布包使用同一文件名，签名由发布流程单独校验。
+#[cfg(any(target_os = "android", test))]
+fn android_asset_name(version: &str, arch: &str) -> String {
+    let abi = match arch {
+        "aarch64" => "arm64-v8a",
+        other => other,
+    };
+    format!("Rplayer-v{version}-android-{abi}-test.apk")
 }
 
 #[cfg(target_os = "linux")]
@@ -88,7 +102,9 @@ where
     if !is_trusted_asset_url(&asset.url) {
         return Err("更新资产地址不受信任".into());
     }
-    if asset.size > MAX_DOWNLOAD_BYTES {
+    // 摘要文件会一次性读入内存，不能沿用安装包的体积上限。
+    let limit = if asset.is_checksum_manifest() { 256 * 1024 } else { MAX_DOWNLOAD_BYTES };
+    if asset.size > limit {
         return Err("更新文件超过大小上限".into());
     }
     if let Some(expected) = expected_sha256
@@ -112,7 +128,7 @@ where
         return Err(format!("下载更新失败，HTTP {}", response.status().as_u16()));
     }
     let total = response.content_length().or((asset.size > 0).then_some(asset.size));
-    if total.is_some_and(|size| size > MAX_DOWNLOAD_BYTES) {
+    if total.is_some_and(|size| size > limit) {
         return Err("更新文件超过大小上限".into());
     }
 
@@ -131,7 +147,7 @@ where
                 .map_err(|e| format!("读取更新文件失败: {e}"))?;
             let Some(chunk) = chunk else { break };
             downloaded = downloaded.saturating_add(chunk.len() as u64);
-            if downloaded > MAX_DOWNLOAD_BYTES {
+            if downloaded > limit {
                 return Err("更新文件超过大小上限".into());
             }
             hasher.update(&chunk);
@@ -207,7 +223,7 @@ pub async fn check_for_updates(
         .user_agent(format!("Rplayer/{current_version}"))
         .build()
         .map_err(|e| format!("无法初始化网络客户端: {e}"))?;
-    let response = client
+    let mut response = client
         .get(RELEASES_API_URL)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
@@ -216,19 +232,33 @@ pub async fn check_for_updates(
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
-    let body = response
-        .text()
-        .await
-        .map_err(|e| format!("读取响应失败: {e}"))?;
-    if body.len() > MAX_RESPONSE_BYTES {
-        return Err("更新响应体积超出上限".into());
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("读取响应失败: {e}"))? {
+        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
+            return Err("更新响应体积超出上限".into());
+        }
+        body.extend_from_slice(&chunk);
     }
-    pick_best_release_from_json(&body, current_version, include_beta)
+    let json = std::str::from_utf8(&body).map_err(|_| "更新响应不是有效文本".to_string())?;
+    pick_best_release_from_json(json, current_version, include_beta)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_apks_match_the_release_abi_and_channel() {
+        assert_eq!(
+            android_asset_name("0.2.2", "aarch64"),
+            "Rplayer-v0.2.2-android-arm64-v8a-test.apk"
+        );
+        assert_eq!(
+            android_asset_name("0.2.3-beta.1", "x86_64"),
+            "Rplayer-v0.2.3-beta.1-android-x86_64-test.apk"
+        );
+        assert_ne!(android_asset_name("1.0.0", "arm"), android_asset_name("1.0.0", "aarch64"));
+    }
 
     #[test]
     fn parses_checksum_manifest_and_rejects_invalid_rows() {

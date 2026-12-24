@@ -21,7 +21,13 @@ jobs:
           - { platform: android, os: ubuntu-24.04, targets: "aarch64-linux-android x86_64-linux-android" }
           - { platform: web, os: ubuntu-24.04, targets: wasm32-unknown-unknown }
     steps:
+      - name: 限制 Android 发布包构建分支
+        if: matrix.platform == 'android' && github.ref != 'refs/heads/main'
+        run: echo "Android 发布签名仅用于 main，请从 main 触发打包" >&2; exit 1
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ matrix.platform == 'android' && '0' || '1' }}
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -81,7 +87,14 @@ jobs:
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - name: 打包
         shell: bash
-        run: bash scripts/package_release.sh ${{ matrix.platform }}
+        run: bash scripts/package_release.sh ${{ matrix.platform }} ${{ matrix.platform == 'android' && '--prepare' || '' }}
+      - name: 用固定证书签署并校验 Android 安装包
+        if: matrix.platform == 'android' && github.ref == 'refs/heads/main'
+        env:
+          RPLAYER_ANDROID_KEYSTORE_BASE64: ${{ secrets.RPLAYER_ANDROID_KEYSTORE_BASE64 }}
+          RPLAYER_ANDROID_STORE_PASSWORD: ${{ secrets.RPLAYER_ANDROID_STORE_PASSWORD }}
+          RPLAYER_ANDROID_CERT_SHA256: ${{ vars.RPLAYER_ANDROID_CERT_SHA256 }}
+        run: bash scripts/sign_android_release.sh
       - name: 生成平台校验摘要
         shell: bash
         run: |

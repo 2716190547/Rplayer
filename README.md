@@ -109,9 +109,15 @@ Rplayer/
 | **macOS 13+（Apple Silicon）** | `macos-arm64.dmg` / `.zip` | 本机已验证 | 将 `Rplayer.app` 拖入 `/Applications`。仅本地 Ad-Hoc 签名，尚未经 Apple 公证。 |
 | **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | 已交叉构建与 CI 打包，待实机验收 | 运行安装器，或完整解压 ZIP 后运行 `Rplayer/bin/Rplayer.exe`。未签名。 |
 | **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | Ubuntu 24.04 CI 打包，待实机验收 | 安装 `.deb` 或解压后运行 `Rplayer/bin/splayer`（需图形环境与 GStreamer 插件）。 |
-| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI 打包，待真机验收 | 使用临时测试签名，后续构建可能无法直接覆盖安装。 |
+| **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI 打包，待真机验收 | 常见手机选 `arm64-v8a`。从旧测试版迁移请先看[更新说明](#android-更新)。 |
 | **iOS 15+（真机 / 模拟器）** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI 打包，待真机验收 | 真机 IPA 未签名，需自行配置 Apple 签名与描述文件。 |
 | **Web（WASM）** | `web-wasm.zip` | Chromium 156 已验证 | 完整解压并通过 HTTP 静态服务访问（例如 `python3 -m http.server 8080`）。 |
+
+### Android 更新
+
+v0.2.1 和 v0.2.2 的测试包签名不同，无法直接覆盖安装。首次使用固定签名版时，请从官方 Release 手动安装。新版使用 `local.rplayer.android`，可与旧版 `local.rplayer.prototype` 并存。旧版数据留在原应用内，新版需重新登录。请先确认需要保留的数据，再决定是否移除旧版。
+
+之后在「设置 → 关于 → 软件更新」检查更新，下载匹配设备的 APK。应用会核对 SHA-256、包名、签名和版本，安装由 Android 确认。若系统询问安装权限，授权后返回应用再点「安装更新」。文件名保留 `-test.apk` 以兼容已有官网下载链接。
 
 ### 当前能力边界（如实说明）
 
@@ -165,6 +171,8 @@ bash scripts/package_release.sh <平台>            # macos | windows | linux | 
 ```
 
 正式发版前，在 Apple Silicon Mac 上准备 Xcode、已登录的 GitHub CLI 和 jq，更新工作区版本、Android 清单和 `docs/releases/v<版本>.md`，提交并推送到 `main`。以下步骤使用同一提交。前两项构建可以并行，完成后用成功的打包运行编号发布。
+
+Android 发布需先配置[固定签名](packaging/android/SIGNING.md)。正式版和 Beta 共用同一密钥与递增的 `versionCode`。
 
 ~~~sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim

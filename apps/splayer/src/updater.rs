@@ -1,4 +1,4 @@
-//! 跨平台更新状态机与桌面端异步版本检测、下载控制器。
+//! 跨平台更新状态机与桌面端和 Android 异步版本检测、下载控制器。
 
 use rune::Waker;
 pub use splayer_core::update::{
@@ -41,7 +41,7 @@ pub struct UpdateEvent {
     pub result: Result<Option<ReleaseInfo>, String>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[allow(dead_code)]
 enum DownloadEvent {
     Progress {
@@ -65,19 +65,13 @@ pub struct UpdateState {
     pub installing: bool,
     serial: u64,
     next_check_ms: Option<u64>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     rx: Option<std::sync::mpsc::Receiver<UpdateEvent>>,
-    #[cfg(all(
-        not(test),
-        not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-    ))]
+    #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
     tx: Option<std::sync::mpsc::Sender<UpdateEvent>>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     download_rx: Option<std::sync::mpsc::Receiver<DownloadEvent>>,
-    #[cfg(all(
-        not(test),
-        not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-    ))]
+    #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
     download_tx: Option<std::sync::mpsc::Sender<DownloadEvent>>,
 }
 
@@ -90,19 +84,13 @@ impl Default for UpdateState {
             installing: false,
             serial: 0,
             next_check_ms: None,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
             rx: None,
-            #[cfg(all(
-                not(test),
-                not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-            ))]
+            #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
             tx: None,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
             download_rx: None,
-            #[cfg(all(
-                not(test),
-                not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-            ))]
+            #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
             download_tx: None,
         }
     }
@@ -119,13 +107,9 @@ impl UpdateState {
         self.discard_ready_file();
     }
 
-    /// 桌面端是否支持在线检测新版本（移动与 Web 由各自宿主或站点分发生效）。
+    /// iOS 和 Web 由各自宿主或站点分发。
     pub fn supported() -> bool {
-        !cfg!(any(
-            target_arch = "wasm32",
-            target_os = "ios",
-            target_os = "android"
-        ))
+        !cfg!(any(target_arch = "wasm32", target_os = "ios"))
     }
 
     /// 参照 Rclash：启动 30 秒后首次静默检查，此后每 6 小时自动复查。
@@ -176,10 +160,7 @@ impl UpdateState {
         if manual || !matches!(self.status, UpdateStatus::Available(_)) {
             self.status = UpdateStatus::Checking;
         }
-        #[cfg(all(
-            not(test),
-            not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-        ))]
+        #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
         {
             if self.tx.is_none() {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -220,7 +201,7 @@ impl UpdateState {
                 }
             }
         }
-        #[cfg(any(test, target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        #[cfg(any(test, target_arch = "wasm32", target_os = "ios"))]
         let _ = (serial, include_beta, manual, wake);
     }
 
@@ -238,10 +219,7 @@ impl UpdateState {
             downloaded: 0,
             total: None,
         };
-        #[cfg(all(
-            not(test),
-            not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))
-        ))]
+        #[cfg(all(not(test), not(any(target_arch = "wasm32", target_os = "ios"))))]
         {
             if self.download_tx.is_none() {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -254,9 +232,7 @@ impl UpdateState {
                 return;
             };
             let asset_name = splayer_native::update::preferred_asset_name(&info.version);
-            let nonce = match std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-            {
+            let nonce = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
                 Ok(duration) => duration.as_nanos(),
                 Err(err) => {
                     self.downloading = false;
@@ -264,7 +240,12 @@ impl UpdateState {
                     return;
                 }
             };
-            let download_dir = std::env::temp_dir().join(format!(
+            let Some(root) = download_root() else {
+                self.downloading = false;
+                self.status = UpdateStatus::Error("无法访问应用的更新缓存目录".into());
+                return;
+            };
+            let download_dir = root.join(format!(
                 "rplayer-update-download-{}-{serial}-{nonce}",
                 std::process::id()
             ));
@@ -276,10 +257,9 @@ impl UpdateState {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                if let Err(err) = std::fs::set_permissions(
-                    &download_dir,
-                    std::fs::Permissions::from_mode(0o700),
-                ) {
+                if let Err(err) =
+                    std::fs::set_permissions(&download_dir, std::fs::Permissions::from_mode(0o700))
+                {
                     let _ = std::fs::remove_dir(&download_dir);
                     self.downloading = false;
                     self.status = UpdateStatus::Error(format!("无法设置更新下载目录权限: {err}"));
@@ -297,10 +277,17 @@ impl UpdateState {
                         .build()
                         .map_err(|e| format!("无法创建下载运行时: {e}"))
                         .and_then(|rt| {
+                            let mut last_progress = std::time::Instant::now();
                             rt.block_on(splayer_native::update::download_release_asset(
                                 &info,
                                 &worker_path,
                                 |downloaded, total| {
+                                    if Some(downloaded) != total
+                                        && last_progress.elapsed().as_millis() < 150
+                                    {
+                                        return;
+                                    }
+                                    last_progress = std::time::Instant::now();
                                     let _ = sender.send(DownloadEvent::Progress {
                                         serial,
                                         include_beta,
@@ -334,7 +321,7 @@ impl UpdateState {
                 remove_download_file(&path);
             }
         }
-        #[cfg(any(test, target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        #[cfg(any(test, target_arch = "wasm32", target_os = "ios"))]
         let _ = (serial, include_beta, info, wake);
     }
 
@@ -342,6 +329,18 @@ impl UpdateState {
     pub fn start_install(&mut self) -> Result<(), String> {
         if self.installing {
             return Err("更新安装已在进行中".into());
+        }
+        #[cfg(target_os = "android")]
+        {
+            let UpdateStatus::Ready { info, path } = &self.status else {
+                return Err("当前没有可安装的更新".into());
+            };
+            // 用户可以在系统设置或安装确认页取消，返回后仍可重试同一份已校验的包。
+            let result = crate::android::install_update(path, &info.version);
+            if result.is_err() {
+                remove_download_file(path);
+            }
+            result
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
         {
@@ -357,7 +356,7 @@ impl UpdateState {
             self.status = UpdateStatus::Installing { info };
             Ok(())
         }
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
         Err("当前平台不支持应用内安装更新".into())
     }
 
@@ -385,10 +384,7 @@ impl UpdateState {
         }
     }
 
-    #[cfg_attr(
-        any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
-        allow(dead_code)
-    )]
+    #[cfg_attr(any(target_arch = "wasm32", target_os = "ios"), allow(dead_code))]
     fn apply_event(&mut self, evt: UpdateEvent, current_include_beta: bool) -> bool {
         if evt.serial != self.serial || evt.include_beta != current_include_beta {
             return false;
@@ -416,7 +412,7 @@ impl UpdateState {
     }
 
     pub fn drain(&mut self, current_include_beta: bool) -> bool {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
         {
             let mut events = Vec::new();
             if let Some(rx) = self.rx.as_ref() {
@@ -439,14 +435,14 @@ impl UpdateState {
             }
             changed
         }
-        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+        #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
         {
             let _ = current_include_beta;
             false
         }
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     fn apply_download_event(&mut self, evt: DownloadEvent, current_include_beta: bool) -> bool {
         match evt {
             DownloadEvent::Progress {
@@ -498,13 +494,20 @@ impl UpdateState {
     }
 }
 
+fn download_root() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return rune::android::cache_dir();
+    #[cfg(not(target_os = "android"))]
+    Some(std::env::temp_dir())
+}
+
 fn remove_download_file(path: &std::path::Path) {
     let _ = std::fs::remove_file(path);
     let Some(parent) = path.parent() else {
         return;
     };
-    let temp_dir = std::env::temp_dir();
-    if parent.parent() == Some(temp_dir.as_path())
+    let Some(root) = download_root() else { return };
+    if parent.parent() == Some(root.as_path())
         && parent
             .file_name()
             .and_then(|name| name.to_str())
@@ -595,7 +598,7 @@ mod tests {
         assert_eq!(st.status, UpdateStatus::Idle);
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     #[test]
     fn stale_download_completion_removes_the_unusable_package() {
         let path = std::env::temp_dir().join(format!(
@@ -629,7 +632,7 @@ mod tests {
         assert!(!path.exists());
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     #[test]
     fn current_download_progress_updates_the_visible_status() {
         let info = ReleaseInfo {
@@ -676,9 +679,10 @@ mod tests {
         assert_eq!(st.status, UpdateStatus::Idle);
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn cleanup_removes_only_private_update_download_directories() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = download_root().unwrap().join(format!(
             "rplayer-update-download-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

@@ -139,6 +139,32 @@ fn bridge<T>(call: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Option<T>
     }
 }
 
+pub(super) fn install_update(
+    path: &std::path::Path,
+    version: &str,
+) -> std::result::Result<(), String> {
+    let result = bridge(|env, _| {
+        let file = env.new_string(path.to_string_lossy())?;
+        let version = env.new_string(version)?;
+        env.call_static_method(
+            "dev/rune/UpdateProvider",
+            "install",
+            "(Ljava/lang/String;Ljava/lang/String;)I",
+            &[(&file).into(), (&version).into()],
+        )?
+        .i()
+    });
+    match result {
+        Some(0) => Ok(()),
+        Some(1) => Err("安装包已失效或包名不匹配，请重新检查更新".into()),
+        Some(2) => {
+            Err("APK 签名与已安装版本不同，无法覆盖安装。请保留现有数据并核对下载来源".into())
+        }
+        Some(3) => Err("APK 版本不符或版本号未递增，请检查发布版本".into()),
+        _ => Err("无法打开系统安装器，请检查安装权限或前往发布页手动下载".into()),
+    }
+}
+
 pub enum Source<'a> {
     Url(&'a str),
     Sample(&'a [u8]),
