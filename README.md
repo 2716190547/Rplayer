@@ -102,7 +102,7 @@ Rplayer/
 
 请前往 **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** 或 **[Rplayer 官方网站](https://2716190547.github.io/Rplayer/zh-cn/download/)** 下载对应平台安装包，并使用同页的 `SHA256SUMS` 校验完整性。
 
-**最新版本：`v0.2.2`**（[发布说明](docs/releases/v0.2.2.md)）——支持网易云账号同步、跨平台更新下载与校验，以及桌面端应用内安装更新。
+**最新版本：`v0.2.3`**（[发布说明](docs/releases/v0.2.3.md)）——Android 采用固定签名，支持应用内下载更新，修复后台播放中断和系统返回动效丢失。
 
 | 平台 | 文件后缀 | 当前验证状态 | 安装说明 |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ Rplayer/
 | **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | 已交叉构建与 CI 打包，待实机验收 | 运行安装器，或完整解压 ZIP 后运行 `Rplayer/bin/Rplayer.exe`。未签名。 |
 | **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | Ubuntu 24.04 CI 打包，待实机验收 | 安装 `.deb` 或解压后运行 `Rplayer/bin/splayer`（需图形环境与 GStreamer 插件）。 |
 | **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | CI 打包，待真机验收 | 常见手机选 `arm64-v8a`。从旧测试版迁移请先看[更新说明](#android-更新)。 |
-| **iOS 15+（真机 / 模拟器）** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI 打包，待真机验收 | 真机 IPA 未签名，需自行配置 Apple 签名与描述文件。 |
+| **iOS 15+（真机 / 模拟器）** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | 本机打包，待真机验收 | 真机 IPA 未签名，需自行配置 Apple 签名与描述文件。 |
 | **Web（WASM）** | `web-wasm.zip` | Chromium 156 已验证 | 完整解压并通过 HTTP 静态服务访问（例如 `python3 -m http.server 8080`）。 |
 
 ### Android 更新
@@ -124,7 +124,7 @@ v0.2.1 和 v0.2.2 的测试包签名不同，无法直接覆盖安装。首次�
 - 流媒体服务器（**Subsonic / Navidrome / Jellyfin**）**暂未实现**。
 - 当前版本**不支持在线音频下载**（支持导出当前歌词为 `.lrc`）。
 - 原生移动账号登录与同步已接入共享代码路径，但 Android NDK 交叉编译、iOS / Android 真机登录和进程重启恢复仍待验收。
-- 仓库尚未配置更新签名私钥。桌面更新下载后会核对 GitHub Release 同源的 `SHA256SUMS`，该校验不能替代发布者签名验证；应用不会自动安装或重启。
+- Android 发布包使用固定签名。桌面更新下载后会核对 GitHub Release 同源的 `SHA256SUMS`，该校验不能替代发布者签名验证。
 
 ---
 

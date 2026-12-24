@@ -102,7 +102,7 @@ Rplayer/
 
 Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** or the **[Rplayer Official Website](https://2716190547.github.io/Rplayer/download/)**, and verify integrity with `SHA256SUMS`.
 
-**Latest release: `v0.2.2`** ([Release notes](docs/releases/v0.2.2.md)) — NetEase Cloud account sync, verified cross-platform update downloads, and in-app desktop installation.
+**Latest release: `v0.2.3`** ([Release notes](docs/releases/v0.2.3.md)) — Android now uses a permanent signing key and supports in-app update downloads. This release also fixes background playback interruptions and restores system back animations.
 
 | Platform | Package | Verification Status | Install Instructions |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer
 | **Windows `x86_64`** | `windows-x86_64-setup.exe` / `.zip` | Cross-built & CI-packaged; awaiting device test | Run the installer or extract the ZIP and launch `Rplayer/bin/Rplayer.exe`. Unsigned. |
 | **Linux `x86_64` / `ARM64`** | `linux-{x86_64,aarch64}.{deb,tar.gz}` | CI-packaged on Ubuntu 24.04; awaiting device test | Install the `.deb` or run `Rplayer/bin/splayer` (requires desktop graphics and GStreamer plugins). |
 | **Android 8+** | `android-{arm64-v8a,x86_64}-test.apk` | Awaiting device testing | Most phones use arm64-v8a. See [Android updates](#android-updates) before migrating. |
-| **iOS 15+ (Device / Simulator)** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | CI-packaged; awaiting device test | Device IPA is unsigned and requires your own Apple signing & provisioning profile. |
+| **iOS 15+ (Device / Simulator)** | `ios-arm64-unsigned.ipa` / `ios-simulator-arm64.zip` | Packaged locally; awaiting device test | Device IPA is unsigned and requires your own Apple signing & provisioning profile. |
 | **Web (WASM)** | `web-wasm.zip` | Verified in Chromium 156 | Extract and serve over HTTP (e.g. `python3 -m http.server 8080`). |
 
 ### Current Limitations (Transparent Status)
@@ -118,7 +118,7 @@ Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer
 - Streaming servers (**Subsonic / Navidrome / Jellyfin**) are **not yet implemented**.
 - Online audio file downloads are **unavailable** in the current version (lyrics export to `.lrc` is supported).
 - Native mobile builds currently focus on sample playback, online search, and comments; full account sync is still in progress.
-- Because release signing keys are not yet configured for this repository, in-app update checks open the official GitHub Release page rather than performing unattended binary replacement.
+- Android releases use a permanent signing key. Desktop updates verify downloads against `SHA256SUMS` from the same GitHub Release. This check alone cannot verify the publisher’s identity.
 
 ---
 
