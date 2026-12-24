@@ -44,5 +44,6 @@ else
   "$cli_bin" android build --release --abi "${ANDROID_ABIS:-arm64-v8a}" "$@" \
     --manifest-path "$PWD/packaging/android/Cargo.toml" \
     --android-manifest "$PWD/packaging/android/AndroidManifest.xml" \
+    --source "$PWD/packaging/android/kotlin" \
     --res "$PWD/packaging/android/res" --rune-kotlin-dir "$rune_root/crates/rune/android/src/main/java/dev/rune"
 fi

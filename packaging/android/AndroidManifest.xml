@@ -6,6 +6,9 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
         android:label="Rplayer"
         android:icon="@mipmap/ic_launcher"
@@ -13,7 +16,8 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <uses-library android:name="androidx.window.extensions" android:required="false" />
         <activity
-            android:name="dev.rune.RuneActivity"
+            android:name="dev.rune.RplayerActivity"
+            android:launchMode="singleTop"
             android:exported="true"
             android:windowSoftInputMode="adjustNothing"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection">
@@ -23,6 +27,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name="dev.rune.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
             android:authorities="local.rplayer.prototype.rune.clipboard"

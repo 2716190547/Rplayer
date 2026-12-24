@@ -1,8 +1,12 @@
-use rune::{Player, PlayerState, Waker};
+#[cfg(target_os = "android")]
+use crate::android::Player;
+#[cfg(not(target_os = "android"))]
+use rune::Player;
+use rune::{PlayerState, Waker};
 use splayer_core::playback::PlaybackClock;
 
 pub struct Audio {
-    player: Option<Player>,
+    pub(super) player: Option<Player>,
     pub state: PlayerState,
     pub duration_ms: u64,
     rate: f32,
@@ -16,13 +20,24 @@ fn millis(seconds: f64) -> u64 {
 }
 
 impl Audio {
+    #[cfg(target_os = "android")]
+    pub fn open(source: crate::android::Source<'_>, wake: Waker) -> Self {
+        Self::from_player(Player::open(source, wake))
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn open(source: impl Into<rune::MediaSource>, wake: Waker) -> Self {
         let player = Player::audio(source);
         player.set_waker(wake);
+        Self::from_player(player)
+    }
+
+    fn from_player(player: Player) -> Self {
         player.set_volume(0.25);
         // iOS 锁屏验证使用 20 秒合成样本，循环由后端维持，不依赖前台绘制。
         #[cfg(target_os = "ios")]
         player.set_looping(true);
+        #[cfg(not(target_os = "android"))]
         player.preload();
         Self {
             player: Some(player),

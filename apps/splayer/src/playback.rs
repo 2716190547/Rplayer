@@ -506,6 +506,9 @@ impl Session {
         {
             self.fail_playback("在线播放服务不可用");
         }
+        // 用户选曲后可能立即锁屏，不能等下一帧或地址解析完成才启动前台服务。
+        #[cfg(target_os = "android")]
+        crate::android::publish(self);
     }
 
     pub(super) fn resolve_play(
@@ -541,7 +544,11 @@ impl Session {
     fn open_resolved(&mut self, result: ResolvedAudio) {
         self.online_source = Some(result.source);
         self.playback.quality = result.quality;
-        let audio = Audio::open(rune::MediaSource::Url(result.url), self.wake.clone());
+        #[cfg(target_os = "android")]
+        let source = crate::android::Source::Url(&result.url);
+        #[cfg(not(target_os = "android"))]
+        let source = rune::MediaSource::Url(result.url);
+        let audio = Audio::open(source, self.wake.clone());
         self.replace_audio(audio, result.lines);
         self.audio.toggle();
     }

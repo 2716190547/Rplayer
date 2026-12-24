@@ -1,4 +1,6 @@
 pub mod account_sync;
+#[cfg(target_os = "android")]
+pub mod android;
 mod audio;
 mod hotkeys;
 mod lyrics;
@@ -256,9 +258,8 @@ impl Session {
                     include_bytes!("../../../fixtures/p0-01/low.json"),
                 ),
             };
-            let stream = rune::MediaStream::from_bytes(audio.into(), "audio/wav", "wav");
             (
-                Audio::open(rune::MediaSource::Stream(stream), wake.clone()),
+                Audio::open(android::Source::Sample(audio), wake.clone()),
                 Some(img_cache.load(cover.to_vec())),
                 serde_json::from_slice(lines).unwrap_or_default(),
             )
@@ -1568,6 +1569,8 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let Some(s) = state else { return false };
     let now = (seconds * 1000.0) as u64;
     s.playback.now = now;
+    #[cfg(target_os = "android")]
+    android::drain_commands(s);
     // 定时关闭需在可见性判断之前检查，保证前台与后台隐藏态到点均立即停止播放。
     let mut sleep_fired = false;
     if let Some(deadline) = s.sleep_deadline_ms {
@@ -1635,6 +1638,8 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     let was_playing = s.audio.state == PlayerState::Playing;
     let changed = s.audio.sync(now, restored);
     let advanced = s.update_playback();
+    #[cfg(target_os = "android")]
+    android::publish(s);
     if let Some(deadline) = s.playback.skip_at {
         tx.wake_after(Duration::from_millis(deadline.saturating_sub(now)));
     }
@@ -2353,6 +2358,9 @@ pub fn app() -> AppSpec<State> {
     AppSpec {
         min_size: Some((390.0, 580.0)),
         setup: Some(setup),
+        #[cfg(target_os = "android")]
+        poll: Some(|state, _, tx| poll(state, android::elapsed(), tx)),
+        #[cfg(not(target_os = "android"))]
         poll: Some(poll),
         on_key: Some(|state, event, tx| {
             let Some(s) = state else { return false };

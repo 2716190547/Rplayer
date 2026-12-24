@@ -42,6 +42,7 @@ rune-media-av = { workspace = true, features = ["ios-media"] }
 rune-objc = { workspace = true, features = ["foundation", "av-foundation"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
 rune = { workspace = true, features = ["media", "direct-vulkan", "accessibility"] }
 
 [build-dependencies]
