@@ -1996,7 +1996,12 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             }
             match event {
                 rune::BackGestureEvent::Committed => {
-                    state.as_mut().is_some_and(|s| s.dismiss(tx, true))
+                    let handled = state.as_mut().is_some_and(|s| s.dismiss(tx, true));
+                    if handled {
+                        // Rune 的系统返回绕过普通输入队列，宿主需要显式的动效请求。
+                        tx.animated();
+                    }
+                    handled
                 }
                 _ => true,
             }
@@ -2432,6 +2437,7 @@ mod tests {
         s.pages.navigate(PageId::Settings);
         s.mobile_drawer_open = true;
         let mut rt = Runtime::new(Some(s), view, (390.0, 820.0), Env::new(false, 2.0));
+        rt.core_mut().enable_motion_needs_cause();
         rt.frame(0.0);
         assert!(rt.back_gesture(BackGestureEvent::Started {
             touch_y: 120.0,
@@ -2440,13 +2446,49 @@ mod tests {
         assert!(rt.back_gesture(BackGestureEvent::Cancelled));
         assert!(rt.state.as_ref().unwrap().mobile_drawer_open);
         assert!(rt.back_gesture(BackGestureEvent::Committed));
-        rt.frame(0.5);
+        advance_frames(&mut rt, 4);
+        let alpha = rt.presented("mobile-drawer-panel").unwrap().1;
+        assert!(alpha > 0.0 && alpha < 1.0);
+        advance_frames(&mut rt, 12);
+        assert!(rt.presented("mobile-drawer-panel").is_none());
         assert!(!rt.state.as_ref().unwrap().mobile_drawer_open);
         assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Settings);
         assert!(rt.back_gesture(BackGestureEvent::Committed));
-        rt.frame(1.0);
+        advance_frames(&mut rt, 4);
+        let alpha = rt.presented("page-Settings").unwrap().1;
+        assert!(alpha > 0.0 && alpha < 1.0);
+        advance_frames(&mut rt, 12);
+        assert!(rt.presented("page-Settings").is_none());
         assert_eq!(rt.state.as_ref().unwrap().pages.page, PageId::Home);
         assert!(!rt.back_gesture(BackGestureEvent::Committed));
+    }
+
+    #[test]
+    fn system_back_animates_queue_and_player_under_host_motion_policy() {
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.queue_open = true;
+        let mut rt = Runtime::new(Some(s), view, (390.0, 820.0), Env::new(false, 2.0));
+        rt.core_mut().enable_motion_needs_cause();
+        rt.frame(0.0);
+        assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+        advance_frames(&mut rt, 4);
+        let alpha = rt.presented("shell-queue").unwrap().1;
+        assert!(alpha > 0.0 && alpha < 1.0);
+        advance_frames(&mut rt, 12);
+        assert!(rt.presented("shell-queue").is_none());
+
+        rt.click("mobile-bar-open-full");
+        advance_frames(&mut rt, 32);
+        assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+        advance_frames(&mut rt, 10);
+        let y = rt.presented("fullscreen-overlay").unwrap().0[1];
+        let dim = rt.presented("player-scrim").unwrap().1;
+        let width = rt.presented("shell-content").unwrap().0[2];
+        assert!(y > 0.0 && y < 820.0 && dim > 0.0 && dim < 1.0);
+        assert!(width > 390.0 * 0.975 && width < 390.0);
+        advance_frames(&mut rt, 16);
+        assert!(rt.presented("fullscreen-overlay").is_none());
+        assert!(rt.presented("player-scrim").is_none());
     }
 
     #[test]
@@ -2637,12 +2679,13 @@ mod tests {
             s.motion_enabled = system;
             let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
             rt.set_system_reduced_motion(system);
+            rt.core_mut().enable_motion_needs_cause();
             rt.frame(0.0);
             rt.click("mobile-bar-open-full");
             rt.frame(0.016);
             assert_eq!(rt.presented("fullscreen-overlay").unwrap().0[1], 0.0);
             assert!(rt.presented("player-scrim").is_none());
-            rt.click("exit-fullscreen");
+            assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
             rt.frame(0.016);
             assert_eq!(rt.presented("shell-content").unwrap().0[2], 390.0);
             assert!(
