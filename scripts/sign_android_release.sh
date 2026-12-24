@@ -21,8 +21,11 @@ for abi in arm64-v8a x86_64; do
   target_apk="$work/Rplayer-$tag-android-$abi-test.apk"
   "$signer" sign --ks "$work/release.p12" --ks-pass env:RPLAYER_ANDROID_STORE_PASSWORD \
     --v4-signing-enabled false --out "$target_apk" "$source_apk"
-  cert=$("$signer" verify --print-certs "$target_apk" | awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $2}')
-  [[ "$cert" == "$expected" ]] || { echo "$abi 签名与发布证书不符" >&2; exit 1; }
+  # Build Tools 37 使用 V3.0 Signer: 等前缀。只接受唯一且与固定证书相符的摘要。
+  cert=$("$signer" verify --print-certs "$target_apk" |
+    awk '/ certificate SHA-256 digest: / {print tolower($NF)}' | sort -u)
+  [[ "$cert" == "$expected" ]] || { echo "$abi 发布证书校验失败，实际指纹 ${cert:-未读取到}" >&2; exit 1; }
+  echo "$abi 发布证书 SHA-256 $cert"
   "$aapt" dump badging "$target_apk" |
     grep -F "package: name='local.rplayer.android' versionCode='$code' versionName='$version'"
   unzip -t "$target_apk" "lib/$abi/librplayer_android.so" classes.dex AndroidManifest.xml
