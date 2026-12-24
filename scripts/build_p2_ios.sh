@@ -29,7 +29,7 @@ for mode in "${modes[@]}"; do
   fi
   cargo build --locked --release --bin splayer -p splayer --target "$target"
   out="$PWD/target/p2-ios/$target"
-  bash "$rune_root/scripts/ios-app" --package splayer --name Rplayer \
+  bash "$rune_root/scripts/ios-app" --manifest-path "$PWD/Cargo.toml" --package splayer --name Rplayer \
     --version "$bundle_version" --build-number "$bundle_version" \
     --binary "$PWD/target/$target/release/splayer" --out "$out" --target "$mode" \
     --icon "$PWD/packaging/ios/Assets.xcassets" --bundle-id local.rplayer.prototype --release --no-sign
