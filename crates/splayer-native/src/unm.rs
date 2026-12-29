@@ -1,23 +1,7 @@
+use crate::proxy::ProxyServer;
 use md5::{Digest, Md5};
-use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[derive(Debug, Serialize, Deserialize)]
-#[allow(dead_code)]
-pub struct SongQuery {
-    pub title: String,
-    pub artist: String,
-    pub duration: Option<u64>,
-    pub album: Option<String>,
-    pub song_id: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ResolveResponse {
-    pub ok: bool,
-    pub url: Option<String>,
-    pub source: Option<String>,
-}
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::timeout;
 
 /// 解析后的规范化歌曲查询结构体
 #[derive(Debug, Clone)]
@@ -298,28 +282,34 @@ pub fn parse_song_query(title: &str, artist: &str) -> ParsedSong {
     }
 }
 
-/// 确保返回给前端的音频 URL 符合安全上下文标准：
-/// 1. 若为原生 https:// 直链，保持不变；
-/// 2. 若为 http:// 且域名为已知原生支持完整 HTTPS 证书的 CDN（如网易云 *.music.126.net、B站 *.bilivideo.com 等），无缝替换为 https://，彻底消除 WebView2 混合内容（Mixed Content）拦截；
-/// 3. 若为其他非安全 http:// 外源直链，经由本地安全回环代理 proxy::get_proxy_url 转发（Chromium 规范中 127.0.0.1 属于 Potentially Trustworthy Origin，免于 Mixed Content 拦截）。
-pub fn ensure_safe_https_or_proxy(url: &str, proxy_port: u16) -> String {
-    if url.starts_with("https://") {
-        url.to_string()
-    } else if url.starts_with("http://") {
-        if url.contains("127.0.0.1") || url.contains("localhost") {
-            url.to_string()
-        } else if url.contains("music.126.net")
-            || url.contains("bilivideo.com")
-            || url.contains("akamaized.net")
-            || url.contains("126.net")
-        {
-            url.replacen("http://", "https://", 1)
-        } else {
-            crate::proxy::format_proxy_url(proxy_port, url, None)
-        }
-    } else {
-        url.to_string()
+/// 回退源只能提供远端媒体地址，本地播放地址由当前代理签发。
+pub fn ensure_safe_https_or_proxy(url: &str, proxy: Option<&ProxyServer>) -> Option<String> {
+    let mut url = reqwest::Url::parse(url).ok()?;
+    let host = url.domain()?.trim_end_matches('.');
+    if !host.contains('.')
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
     }
+    if url.scheme() == "http" {
+        if ["126.net", "bilivideo.com", "akamaized.net"]
+            .iter()
+            .any(|&cdn| {
+                host == cdn
+                    || host
+                        .strip_suffix(cdn)
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+            })
+        {
+            url.set_scheme("https").ok()?;
+        } else {
+            return proxy?.proxy_url(url.as_str(), None);
+        }
+    }
+    (url.scheme() == "https").then(|| url.into())
 }
 
 /// 快速预检 URL 是否可播放并进行严格体积极性质检（拒绝已知拦截提示语音与 <1MB 截断试听）
@@ -429,7 +419,7 @@ fn generate_bodian_sign(base_url: &str) -> String {
 /// 通过波点音乐（Bodian）手机端协议获取 320kbps 原版高音质全曲
 async fn get_bodian_audio_url(client: &reqwest::Client, music_id: &str, target_dur: Option<u64>) -> Option<String> {
     let device_id = "100861142333";
-    let ad_url = "http://bd-api.kuwo.cn/api/service/advert/watch?uid=-1&token=&timestamp=1724306124436&sign=15a676d66285117ad714e8c8371691da";
+    let ad_url = "https://bd-api.kuwo.cn/api/service/advert/watch?uid=-1&token=&timestamp=1724306124436&sign=15a676d66285117ad714e8c8371691da";
 
     let _ = client
         .post(ad_url)
@@ -446,7 +436,7 @@ async fn get_bodian_audio_url(client: &reqwest::Client, music_id: &str, target_d
         .await;
 
     let raw_url = format!(
-        "http://bd-api.kuwo.cn/api/play/music/v2/audioUrl?&br=320kmp3&musicId={}",
+        "https://bd-api.kuwo.cn/api/play/music/v2/audioUrl?&br=320kmp3&musicId={}",
         music_id
     );
     let signed_url = generate_bodian_sign(&raw_url);
@@ -495,7 +485,7 @@ async fn resolve_from_bodian_and_kuwo(
 
     for kw in &keywords {
         let search_url = format!(
-            "http://search.kuwo.cn/r.s?&correct=1&vipver=1&stype=comprehensive&encoding=utf8&rformat=json&mobi=1&show_copyright_off=1&searchapi=6&all={}",
+            "https://search.kuwo.cn/r.s?&correct=1&vipver=1&stype=comprehensive&encoding=utf8&rformat=json&mobi=1&show_copyright_off=1&searchapi=6&all={}",
             urlencoding::encode(kw)
         );
 
@@ -651,7 +641,6 @@ async fn query_single_ncm_endpoint(
     client: &reqwest::Client,
     ep: &str,
     target_dur: Option<u64>,
-    proxy_port: u16,
 ) -> Option<String> {
     let res = client
         .get(ep)
@@ -669,11 +658,9 @@ async fn query_single_ncm_endpoint(
         || final_url.contains(".m4a"))
         && !final_url.contains("api.php")
         && !final_url.contains("/url/")
+        && verify_audio_url(client, &final_url, target_dur).await
     {
-        let safe_url = ensure_safe_https_or_proxy(&final_url, proxy_port);
-        if verify_audio_url(client, &safe_url, target_dur).await {
-            return Some(safe_url);
-        }
+        return Some(final_url);
     }
 
     if let Ok(text) = res.text().await {
@@ -692,11 +679,8 @@ async fn query_single_ncm_endpoint(
                 maybe_url = u.to_string();
             }
         }
-        if !maybe_url.is_empty() {
-            let safe_url = ensure_safe_https_or_proxy(&maybe_url, proxy_port);
-            if verify_audio_url(client, &safe_url, target_dur).await {
-                return Some(safe_url);
-            }
+        if verify_audio_url(client, &maybe_url, target_dur).await {
+            return Some(maybe_url);
         }
     }
 
@@ -708,7 +692,6 @@ async fn resolve_from_ncm_mirrors_and_lx(
     client: &reqwest::Client,
     song_id: &str,
     target_dur: Option<u64>,
-    proxy_port: u16,
 ) -> Option<String> {
     let endpoints = [
         format!("https://api.byfuns.top/1/?id={}&level=lossless", song_id),
@@ -719,19 +702,18 @@ async fn resolve_from_ncm_mirrors_and_lx(
         format!("https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={}&br=999", song_id),
     ];
 
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(endpoints.len());
+    // 首个成功结果或切歌取消会丢弃 JoinSet，一并中止未完成的探测。
+    let mut probes = tokio::task::JoinSet::new();
     for ep in endpoints {
-        let client_c = client.clone();
-        let tx_c = tx.clone();
-        tokio::spawn(async move {
-            if let Some(url) = query_single_ncm_endpoint(&client_c, &ep, target_dur, proxy_port).await {
-                let _ = tx_c.send(url).await;
-            }
-        });
+        let client = client.clone();
+        probes.spawn(async move { query_single_ncm_endpoint(&client, &ep, target_dur).await });
     }
-    drop(tx);
-
-    rx.recv().await
+    while let Some(result) = probes.join_next().await {
+        if let Ok(Some(url)) = result {
+            return Some(url);
+        }
+    }
+    None
 }
 
 /// 3. B 站高清无损 DASH 音频流通道（全网覆盖率最高，支持繁简、Live、副标题、合作歌手）
@@ -739,7 +721,6 @@ async fn resolve_from_bilibili(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
-    proxy_port: u16,
 ) -> Option<String> {
     // 构造多级搜索词梯度：严格关键词 -> 主歌名检索降级 -> 繁体原词检索
     let has_valid_artist = !parsed.simp_main_artist.is_empty()
@@ -1088,8 +1069,7 @@ async fn resolve_from_bilibili(
                         .send()
                         .await
                         && (head.status().is_success() || head.status().as_u16() == 206) {
-                            let proxy_url = crate::proxy::format_proxy_url(proxy_port, &u, Some("https://www.bilibili.com/"));
-                            return Some(proxy_url);
+                            return Some(u);
                         }
                 }
             }
@@ -1141,7 +1121,7 @@ async fn resolve_from_kugou(
 ) -> Option<String> {
     let keyword = format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist);
     let search_url = format!(
-        "http://mobilecdn.kugou.com/api/v3/search/song?keyword={}&page=1&pagesize=5",
+        "https://mobilecdn.kugou.com/api/v3/search/song?keyword={}&page=1&pagesize=5",
         urlencoding::encode(&keyword)
     );
 
@@ -1168,7 +1148,7 @@ async fn resolve_from_kugou(
         let key = format!("{:x}", hasher.finalize());
 
         let play_url = format!(
-            "http://trackercdn.kugou.com/i/v2/?key={}&hash={}&appid=1005&pid=2&cmd=25&behavior=play&album_id={}",
+            "https://trackercdn.kugou.com/i/v2/?key={}&hash={}&appid=1005&pid=2&cmd=25&behavior=play&album_id={}",
             key, hash.to_lowercase(), album_id
         );
 
@@ -1187,98 +1167,64 @@ async fn resolve_from_kugou(
     None
 }
 
-/// 核心对外解析入口：完全对齐原版多音源降级轮询链
-/// 网易云无损镜像 -> B站高清无损DASH音频 -> 波点/酷我 -> 咪咕 -> 酷狗
+/// 各阶段共享切歌取消信号，分段限时，避免慢请求耗尽后续来源的时间。
 pub async fn resolve_source(
     title: &str,
     artist: &str,
     duration: Option<u64>,
-    _album: Option<&str>,
-    song_id: Option<&str>,
-    proxy_port: u16,
-) -> ResolveResponse {
+    song_id: &str,
+    proxy: Option<&ProxyServer>,
+) -> Option<String> {
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .unwrap_or_default();
-
+        .timeout(Duration::from_secs(4))
+        .build().ok()?;
     let parsed = parse_song_query(title, artist);
-
-    // 1. 第一梯队：高保真原版通道并发极速竞速 (波点/酷我 320k 录音室原版 与 网易云直连镜像)
-    // 无论哪个源先返回可用音频流，立即毫秒级响应，彻底杜绝串行长超时阻塞
-    let client_1 = client.clone();
-    let client_2 = client.clone();
-    let parsed_1 = parsed.clone();
-    let sid_1 = song_id.map(|s| s.to_string());
-
-    let (first_res, first_source) = tokio::select! {
-        res_mirror = async {
-            if let Some(ref sid) = sid_1 {
-                resolve_from_ncm_mirrors_and_lx(&client_1, sid, duration, proxy_port).await
-            } else {
-                None
-            }
-        } => {
-            if let Some(url) = res_mirror {
-                (Some(url), "ncm_mirror")
-            } else {
-                let u2 = resolve_from_bodian_and_kuwo(&client_2, &parsed_1, duration).await;
-                (u2, "bodian")
-            }
-        }
-        res_bodian = resolve_from_bodian_and_kuwo(&client_2, &parsed_1, duration) => {
-            if let Some(url) = res_bodian {
-                (Some(url), "bodian")
-            } else {
-                let u1 = if let Some(ref sid) = sid_1 {
-                    resolve_from_ncm_mirrors_and_lx(&client_1, sid, duration, proxy_port).await
-                } else {
-                    None
-                };
-                (u1, "ncm_mirror")
-            }
+    let playable = |url: String| ensure_safe_https_or_proxy(&url, proxy);
+    let first = async {
+        let mirrors = resolve_from_ncm_mirrors_and_lx(&client, song_id, duration);
+        let kuwo = resolve_from_bodian_and_kuwo(&client, &parsed, duration);
+        tokio::pin!(mirrors, kuwo);
+        // 一路先失败时继续等待另一路，避免重新发起整批请求。
+        tokio::select! {
+            result = &mut mirrors => match result.and_then(playable) {
+                Some(url) => Some(url),
+                None => kuwo.await.and_then(playable),
+            },
+            result = &mut kuwo => match result.and_then(playable) {
+                Some(url) => Some(url),
+                None => mirrors.await.and_then(playable),
+            },
         }
     };
-
-    if let Some(url) = first_res {
-        return ResolveResponse {
-            ok: true,
-            url: Some(ensure_safe_https_or_proxy(&url, proxy_port)),
-            source: Some(first_source.to_string()),
-        };
+    if let Ok(Some(url)) = timeout(Duration::from_secs(4), first).await {
+        return Some(url);
     }
-
-    // 2. 第二梯队：B站高质量 DASH 音频流通道（全面支持繁体字、Live现场版、副标题长尾、复合歌手）
-    if let Some(url) = resolve_from_bilibili(&client, &parsed, duration, proxy_port).await {
-        return ResolveResponse {
-            ok: true,
-            url: Some(ensure_safe_https_or_proxy(&url, proxy_port)),
-            source: Some("bilibili".to_string()),
-        };
+    if let Some(proxy) = proxy
+        && let Ok(Some(url)) = timeout(
+            Duration::from_secs(4),
+            resolve_from_bilibili(&client, &parsed, duration),
+        )
+        .await
+        && let Some(local) = proxy.proxy_url(&url, Some("https://www.bilibili.com/"))
+    {
+        return Some(local);
     }
-
-    // 4. 咪咕音乐备用源
-    if let Some(url) = resolve_from_migu(&client, &parsed, duration).await {
-        return ResolveResponse {
-            ok: true,
-            url: Some(ensure_safe_https_or_proxy(&url, proxy_port)),
-            source: Some("migu".to_string()),
-        };
+    if let Ok(Some(url)) = timeout(
+        Duration::from_secs(2),
+        resolve_from_migu(&client, &parsed, duration),
+    )
+    .await
+        && let Some(url) = playable(url)
+    {
+        return Some(url);
     }
-
-    // 5. 酷狗音乐备用源
-    if let Some(url) = resolve_from_kugou(&client, &parsed, duration).await {
-        return ResolveResponse {
-            ok: true,
-            url: Some(ensure_safe_https_or_proxy(&url, proxy_port)),
-            source: Some("kugou".to_string()),
-        };
-    }
-
-    ResolveResponse {
-        ok: false,
-        url: None,
-        source: None,
-    }
+    timeout(
+        Duration::from_secs(2),
+        resolve_from_kugou(&client, &parsed, duration),
+    )
+    .await
+    .ok()
+    .flatten()
+    .and_then(playable)
 }

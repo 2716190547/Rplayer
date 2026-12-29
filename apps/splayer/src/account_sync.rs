@@ -73,7 +73,6 @@ pub struct PlayRequest {
     pub cloud_id: Option<String>,
     pub title: String,
     pub artist: String,
-    pub album: Option<String>,
     pub duration_secs: Option<u64>,
 }
 
@@ -961,23 +960,11 @@ mod imp {
                     }
 
                     rt.block_on(async move {
-                        // 本地流代理负责转发防盗链音频流并维持 Range 206 拖动语义，退出时优雅关闭。
-                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                        let proxy = splayer_native::proxy::ProxyServer::start(
-                            splayer_native::proxy::ProxyConfig::default(),
-                        )
-                        .await
-                        .ok();
-                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                        let proxy_port = proxy.as_ref().map_or(0, |p| p.port());
-                        #[cfg(any(target_os = "ios", target_os = "android"))]
-                        let proxy_port = 0;
                         tokio::spawn(online::playback(
                             client.clone(),
                             audio_requests,
                             evt_tx.clone(),
                             wake.clone(),
-                            proxy_port,
                         ));
                         tokio::spawn(online::comments(client.clone(), requests, evt_tx.clone(), wake.clone()));
                         let (qr_tx, mut qr_rx) = unbounded_channel::<(u64, String, UserProfile)>();
@@ -1226,10 +1213,6 @@ mod imp {
                                     }
                                 }
                             }
-                        }
-                        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                        if let Some(mut proxy) = proxy {
-                            proxy.shutdown().await;
                         }
                     });
                 })
@@ -2430,6 +2413,7 @@ mod online {
     }
 
     use splayer_native::netease_client::{AudioError, SongAudio};
+    use splayer_native::proxy::ProxyServer;
 
     async fn resolve_audio<
         'a,
@@ -2560,84 +2544,60 @@ mod online {
         }
     }
 
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    fn is_safe_audio_url(url: &str, proxy_port: u16) -> bool {
-        url.starts_with("https://")
-            || (proxy_port > 0 && url.starts_with(&format!("http://127.0.0.1:{proxy_port}/")))
-    }
-
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    async fn resolve_fallback(req: &PlayRequest, proxy_port: u16) -> Option<String> {
-        let res = splayer_native::unm::resolve_source(
-            &req.title,
-            &req.artist,
-            req.duration_secs,
-            req.album.as_deref(),
-            Some(&req.track_id),
-            proxy_port,
-        )
-        .await;
-        res.url.filter(|u| res.ok && is_safe_audio_url(u, proxy_port))
-    }
-
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    async fn resolve_fallback(_req: &PlayRequest, _proxy_port: u16) -> Option<String> {
-        None
-    }
-
-    /// Windows Media Foundation 对 `https://` 音频直接返回 E_INVALIDARG，远程地址改经本地代理转发。
-    /// 仅向网易云 CDN 发送网易云 Referer，其他来源不附带无关 Referer。
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    fn proxied_audio_url(url: String, source: AudioSource, proxy_port: u16) -> String {
-        if proxy_port == 0 || url.starts_with("http://127.0.0.1:") {
-            return url;
+    /// Windows 的 Media Foundation 需要回环地址，已有回环地址保留原 Referer。
+    #[cfg(any(target_os = "windows", test))]
+    fn proxied_audio_url(url: &str, source: AudioSource, proxy: &ProxyServer) -> Option<String> {
+        if url.starts_with(&format!("http://127.0.0.1:{}/stream?", proxy.port())) {
+            return Some(url.to_owned());
         }
         let referer = (source != AudioSource::Fallback || url.contains(".126.net"))
             .then_some("https://music.163.com/");
-        splayer_native::proxy::format_proxy_url(proxy_port, &url, referer)
+        proxy.proxy_url(url, referer)
     }
 
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    #[test]
-    fn proxied_audio_url_picks_referer_and_skips_local() {
-        let official = proxied_audio_url(
-            "https://m801.music.126.net/a.mp3".into(),
+    #[tokio::test]
+    async fn proxied_audio_url_preserves_local_stream_and_hides_upstream() {
+        let proxy = ProxyServer::start(Default::default()).await.unwrap();
+        let local = proxied_audio_url(
+            "https://m801.music.126.net/a.mp3",
             AudioSource::Original,
-            9,
-        );
-        assert!(official.starts_with("http://127.0.0.1:9/stream?hex_url="));
-        assert!(official.contains("&hex_ref="));
-        let other = proxied_audio_url("https://cdn.example/a.mp3".into(), AudioSource::Fallback, 9);
-        assert!(!other.contains("hex_ref="));
-        let local = "http://127.0.0.1:9/stream?hex_url=00".to_string();
+            &proxy,
+        )
+        .unwrap();
+        assert!(local.starts_with(&format!("http://127.0.0.1:{}/stream?", proxy.port())));
+        assert!(!local.contains("126.net"));
         assert_eq!(
-            proxied_audio_url(local.clone(), AudioSource::Fallback, 9),
-            local
-        );
-        assert_eq!(
-            proxied_audio_url("https://a/b".into(), AudioSource::Trial, 0),
-            "https://a/b"
+            proxied_audio_url(&local, AudioSource::Fallback, &proxy),
+            Some(local)
         );
     }
 
-    async fn play(client: &NeteaseClient, req: PlayRequest, proxy_port: u16) -> AccountEvent {
+    async fn play(
+        client: &NeteaseClient,
+        req: PlayRequest,
+        proxy: Option<&ProxyServer>,
+    ) -> AccountEvent {
         // 云盘与替代音源只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
         let (audio, lyrics) = tokio::join!(
             resolve_audio(
                 &req.track_id,
                 req.cloud_id.as_deref(),
                 |id, level| client.song_url(id, level),
-                || resolve_fallback(&req, proxy_port),
+                || splayer_native::unm::resolve_source(
+                    &req.title,
+                    &req.artist,
+                    req.duration_secs,
+                    &req.track_id,
+                    proxy,
+                ),
             ),
             client.song_lyric(&req.track_id),
         );
         #[cfg(target_os = "windows")]
         let audio = audio.and_then(|mut audio| {
-            if proxy_port == 0 {
-                return Err("本地音频代理未启动，无法播放在线音频");
-            }
-            audio.url = proxied_audio_url(audio.url, audio.source, proxy_port);
+            let proxy = proxy.ok_or("本地音频代理未启动，无法播放在线音频")?;
+            audio.url =
+                proxied_audio_url(&audio.url, audio.source, proxy).ok_or("无法生成本地音频地址")?;
             Ok(audio)
         });
         AccountEvent::OnlinePlay(
@@ -2654,9 +2614,12 @@ mod online {
         mut requests: tokio::sync::watch::Receiver<Option<PlayRequest>>,
         events: std::sync::mpsc::Sender<AccountEvent>,
         wake: rune::Waker,
-        proxy_port: u16,
     ) {
+        let proxy = ProxyServer::start(Default::default()).await.ok();
         while requests.changed().await.is_ok() {
+            if let Some(proxy) = &proxy {
+                proxy.clear();
+            }
             let Some(req) = requests.borrow_and_update().clone() else {
                 continue;
             };
@@ -2665,7 +2628,7 @@ mod online {
                     if changed.is_err() { break; }
                     requests.mark_changed();
                 },
-                result = play(&client, req, proxy_port) => {
+                result = play(&client, req, proxy.as_ref()) => {
                     if events.send(result).is_err() { break; }
                     wake();
                 }

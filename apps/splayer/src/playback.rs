@@ -495,7 +495,6 @@ impl Session {
             cloud_id: self.pages.cloud_recording(row),
             title: row.title.clone(),
             artist: row.artist.clone(),
-            album: (!row.album.is_empty()).then(|| row.album.clone()),
             duration_secs: (row.duration_ms > 0).then(|| (row.duration_ms + 500) / 1000),
         };
         self.playback.resolving = true;

@@ -45,6 +45,9 @@ for mode in "${modes[@]}"; do
   plutil -insert 'CFBundleIcons~ipad' -json \
     '{"CFBundlePrimaryIcon":{"CFBundleIconName":"AppIcon","CFBundleIconFiles":["AppIcon60x60","AppIcon76x76"]}}' "$app/Info.plist"
   cp fixtures/p0-01/{low,high}.{wav,json,png} "$app/"
+  # iOS 17 起按 IP 指定例外，只允许播放器连接本机音频代理。
+  plutil -insert NSAppTransportSecurity -json \
+    '{"NSExceptionDomains":{"127.0.0.1":{"NSExceptionAllowsInsecureHTTPLoads":true}}}' "$app/Info.plist"
   plutil -insert UIBackgroundModes -json '["audio"]' "$app/Info.plist"
   plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
 done

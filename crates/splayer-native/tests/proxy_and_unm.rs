@@ -189,7 +189,12 @@ async fn proxy_supports_200_206_seek_head_options_and_errors() {
     let client = reqwest::Client::new();
 
     // 200 OK 且 video/mp4 规范化为 audio/mp4
-    let url = proxy.proxy_url(&upstream.url("/video-audio.m4s"), Some("https://example.test/"));
+    let url = proxy
+        .proxy_url(
+            &upstream.url("/video-audio.m4s"),
+            Some("https://example.test/"),
+        )
+        .unwrap();
     let resp = client.get(&url).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     assert_eq!(resp.headers().get("content-type").unwrap(), "audio/mp4");
@@ -197,7 +202,15 @@ async fn proxy_supports_200_206_seek_head_options_and_errors() {
     assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
 
     // 连续 Range 跳转（206）
-    let seek_url = proxy.proxy_url(&upstream.url("/tone.wav"), None);
+    let seek_url = proxy.proxy_url(&upstream.url("/tone.wav"), None).unwrap();
+    // 旧曲目的地址失效，也不能从回环接口指定任意上游。
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 400);
+    let forged = format!(
+        "http://127.0.0.1:{}/stream?url=https://example.test",
+        proxy.port()
+    );
+    assert_eq!(client.get(forged).send().await.unwrap().status(), 400);
+    assert_eq!(client.post(&seek_url).send().await.unwrap().status(), 405);
     for (header, expected_range, slice) in [
         ("bytes=0-1023", "bytes 0-1023/128000", &payload[0..=1023]),
         (
@@ -235,11 +248,14 @@ async fn proxy_supports_200_206_seek_head_options_and_errors() {
         .await
         .unwrap();
     assert_eq!(opts.status().as_u16(), 200);
-    assert_eq!(opts.headers().get("access-control-allow-origin").unwrap(), "*");
+    assert_eq!(
+        opts.headers().get("access-control-allow-origin").unwrap(),
+        "*"
+    );
 
     // 非 200/206 状态透传且不返回错误正文
     let forbidden = client
-        .get(proxy.proxy_url(&upstream.url("/forbidden"), None))
+        .get(proxy.proxy_url(&upstream.url("/forbidden"), None).unwrap())
         .send()
         .await
         .unwrap();
@@ -247,7 +263,11 @@ async fn proxy_supports_200_206_seek_head_options_and_errors() {
     assert!(forbidden.bytes().await.unwrap().is_empty());
 
     let range_err = client
-        .get(proxy.proxy_url(&upstream.url("/range-error"), None))
+        .get(
+            proxy
+                .proxy_url(&upstream.url("/range-error"), None)
+                .unwrap(),
+        )
         .send()
         .await
         .unwrap();
@@ -271,7 +291,7 @@ async fn proxy_supports_200_206_seek_head_options_and_errors() {
     // 上游超时返回 504
     let started = Instant::now();
     let timed_out = client
-        .get(proxy.proxy_url(&upstream.url("/hang"), None))
+        .get(proxy.proxy_url(&upstream.url("/hang"), None).unwrap())
         .send()
         .await
         .unwrap();
@@ -303,7 +323,11 @@ async fn proxy_cancels_on_client_disconnect_and_shutdown() {
 
     // 客户端断开后，代理停止读取并释放上游连接
     let resp = client
-        .get(proxy.proxy_url(&upstream.url("/slow-stream"), None))
+        .get(
+            proxy
+                .proxy_url(&upstream.url("/slow-stream"), None)
+                .unwrap(),
+        )
         .send()
         .await
         .unwrap();
@@ -317,7 +341,7 @@ async fn proxy_cancels_on_client_disconnect_and_shutdown() {
     assert!(disconnected.load(Ordering::SeqCst));
 
     // 进行中的慢请求在 shutdown 时立即终止
-    let hang_url = proxy.proxy_url(&upstream.url("/hang"), None);
+    let hang_url = proxy.proxy_url(&upstream.url("/hang"), None).unwrap();
     let req_task = tokio::spawn(async move { client.get(hang_url).send().await });
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -347,17 +371,22 @@ async fn unm_helpers_and_audio_verification_work() {
     assert!(pq.is_live);
 
     assert_eq!(
-        ensure_safe_https_or_proxy("https://cdn.example.com/a.mp3", 9999),
-        "https://cdn.example.com/a.mp3"
+        ensure_safe_https_or_proxy("https://cdn.example.com/a.mp3", None).as_deref(),
+        Some("https://cdn.example.com/a.mp3")
     );
     assert_eq!(
-        ensure_safe_https_or_proxy("http://m8.music.126.net/a.mp3", 9999),
-        "https://m8.music.126.net/a.mp3"
+        ensure_safe_https_or_proxy("http://m8.music.126.net/a.mp3", None).as_deref(),
+        Some("https://m8.music.126.net/a.mp3")
     );
+    let proxy = ProxyServer::start(Default::default()).await.unwrap();
+    let plain = "http://other.example.com/a.mp3?cdn=126.net";
+    assert!(ensure_safe_https_or_proxy(plain, None).is_none());
     assert!(
-        ensure_safe_https_or_proxy("http://other.example.com/a.mp3", 9999)
-            .starts_with("http://127.0.0.1:9999/stream?hex_url=")
+        ensure_safe_https_or_proxy(plain, Some(&proxy))
+            .unwrap()
+            .starts_with(&format!("http://127.0.0.1:{}/stream?", proxy.port()))
     );
+    assert!(ensure_safe_https_or_proxy("http://127.0.0.1/stream", Some(&proxy)).is_none());
 
     let payload = Arc::new(vec![0u8; 64]);
     let upstream = start_mock_upstream(

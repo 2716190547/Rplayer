@@ -9,6 +9,9 @@ splayer-core = { path = "../splayer-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "net", "io-util", "sync", "time", "rt", "macros"] }
+splayer-zh = { path = "../splayer-zh" }
+urlencoding = "2.1"
+getrandom = "0.4"
 hex = "0.4"
 md-5 = "0.10"
 aes = "0.8"
@@ -23,8 +26,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 reqwest = { version = "0.12", features = ["json"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
-splayer-zh = { path = "../splayer-zh" }
-urlencoding = "2.1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 lofty = "0.21"
 walkdir = "2.5"

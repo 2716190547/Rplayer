@@ -24,12 +24,20 @@ impl Default for ProxyConfig {
     }
 }
 
-/// 独立于 Tauri 生命周期的本地音频流代理服务
+#[derive(Clone)]
+struct StreamTarget {
+    path: String,
+    url: String,
+    referer: Option<String>,
+}
+
+/// 本地音频流代理服务
 ///
 /// 通过 `watch` 通道同时终止监听循环与进行中的转发连接，
 /// 保证切歌、退出或重启时不会遗留悬挂任务。
 pub struct ProxyServer {
     port: u16,
+    stream: watch::Sender<Option<StreamTarget>>,
     shutdown_tx: watch::Sender<bool>,
     accept_task: Option<JoinHandle<()>>,
 }
@@ -39,6 +47,7 @@ impl ProxyServer {
     pub async fn start(config: ProxyConfig) -> Result<Self, std::io::Error> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
+        let (stream, active) = watch::channel(None);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
         let client = reqwest::Client::builder()
@@ -63,9 +72,10 @@ impl ProxyServer {
                             Err(_) => break,
                         };
                         let client = client.clone();
+                        let target = active.clone();
                         let conn_shutdown = shutdown_rx.clone();
                         tokio::spawn(async move {
-                            handle_client(&mut socket, client, conn_shutdown, config.read_timeout).await;
+                            handle_client(&mut socket, client, target, conn_shutdown, config.read_timeout).await;
                         });
                     }
                 }
@@ -74,6 +84,7 @@ impl ProxyServer {
 
         Ok(Self {
             port,
+            stream,
             shutdown_tx,
             accept_task: Some(accept_task),
         })
@@ -83,9 +94,26 @@ impl ProxyServer {
         self.port
     }
 
-    /// 构造指向当前代理实例的本地播放地址
-    pub fn proxy_url(&self, target_url: &str, referer: Option<&str>) -> String {
-        format_proxy_url(self.port, target_url, referer)
+    /// 播放器只持有当前曲目的临时地址。上游 URL 和 Referer 不接受本地请求传入。
+    pub fn proxy_url(&self, target_url: &str, referer: Option<&str>) -> Option<String> {
+        let url = reqwest::Url::parse(target_url).ok()?;
+        if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+            return None;
+        }
+        let mut key = [0; 16];
+        getrandom::fill(&mut key).ok()?;
+        let path = format!("/stream?key={}", hex::encode(key));
+        let local = format!("http://127.0.0.1:{}{path}", self.port);
+        self.stream.send_replace(Some(StreamTarget {
+            path,
+            url: url.into(),
+            referer: referer.map(str::to_owned),
+        }));
+        Some(local)
+    }
+
+    pub fn clear(&self) {
+        self.stream.send_replace(None);
     }
 
     /// 通知服务停止监听并取消进行中的流转发，等待监听循环退出
@@ -103,24 +131,6 @@ impl Drop for ProxyServer {
     }
 }
 
-/// 将需要防盗链/特殊 MIME 的媒体地址包装为本地代理 URL
-/// 采用 hex 编码传输 target_url 与 referer，避免 `&` 或特殊字符被截断。
-/// `referer` 为 `None` 时不向上游发送 Referer，防盗链来源需显式传入。
-pub fn format_proxy_url(port: u16, target_url: &str, referer: Option<&str>) -> String {
-    if port == 0 {
-        return target_url.to_string();
-    }
-    let mut url = format!(
-        "http://127.0.0.1:{port}/stream?hex_url={}",
-        hex::encode(target_url)
-    );
-    if let Some(referer) = referer {
-        url.push_str("&hex_ref=");
-        url.push_str(&hex::encode(referer));
-    }
-    url
-}
-
 async fn write_simple_response(socket: &mut TcpStream, status_line: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
@@ -131,36 +141,6 @@ async fn write_simple_response(socket: &mut TcpStream, status_line: &str, body: 
     if !body.is_empty() {
         let _ = socket.write_all(body).await;
     }
-}
-
-fn parse_stream_params(query_str: &str) -> (String, Option<String>) {
-    let mut target_url = String::new();
-    let mut referer = None;
-
-    for param in query_str.split('&') {
-        let Some((key, val)) = param.split_once('=') else {
-            continue;
-        };
-        if key == "hex_url" {
-            if let Ok(bytes) = hex::decode(val)
-                && let Ok(s) = String::from_utf8(bytes)
-            {
-                target_url = s;
-            }
-        } else if key == "hex_ref" {
-            if let Ok(bytes) = hex::decode(val)
-                && let Ok(s) = String::from_utf8(bytes)
-            {
-                referer = Some(s);
-            }
-        } else if key == "url" && target_url.is_empty() {
-            target_url = urlencoding::decode(val).unwrap_or_default().to_string();
-        } else if key == "ref" && referer.is_none() {
-            referer = Some(urlencoding::decode(val).unwrap_or_default().to_string());
-        }
-    }
-
-    (target_url, referer)
 }
 
 /// 将上游 MIME 规范化为音频类型，避免播放器把音视频分离流拒收为 `video/*`
@@ -188,6 +168,7 @@ pub fn normalize_audio_content_type(raw_ct: Option<&str>, target_url: &str) -> S
 async fn handle_client(
     socket: &mut TcpStream,
     client: reqwest::Client,
+    mut active: watch::Receiver<Option<StreamTarget>>,
     mut shutdown_rx: watch::Receiver<bool>,
     read_timeout: Duration,
 ) {
@@ -197,10 +178,10 @@ async fn handle_client(
         let read_res = tokio::select! {
             biased;
             _ = shutdown_rx.changed() => return,
-            res = socket.read(&mut read_buf) => res,
+            res = tokio::time::timeout(read_timeout, socket.read(&mut read_buf)) => res,
         };
         let n = match read_res {
-            Ok(n) if n > 0 => n,
+            Ok(Ok(n)) if n > 0 => n,
             _ => break,
         };
         req_bytes.extend_from_slice(&read_buf[..n]);
@@ -232,34 +213,38 @@ async fn handle_client(
         return;
     }
 
-    let query_str = uri.split_once('?').map(|(_, q)| q).unwrap_or("");
-    let (target_url, referer) = parse_stream_params(query_str);
-    if target_url.is_empty()
-        || !(target_url.starts_with("http://") || target_url.starts_with("https://"))
-    {
-        write_simple_response(socket, "400 Bad Request", b"").await;
+    if !matches!(method, "GET" | "HEAD") {
+        write_simple_response(socket, "405 Method Not Allowed", b"").await;
         return;
     }
-
-    let mut range_header = None;
-    for line in req_str.lines() {
-        if line.len() > 6 && line[..6].eq_ignore_ascii_case("range:") {
-            range_header = Some(line[6..].trim().to_string());
-        }
-    }
+    let target = active.borrow_and_update().clone();
+    let Some(StreamTarget {
+        url: target_url,
+        referer,
+        ..
+    }) = target.filter(|t| t.path == uri)
+    else {
+        write_simple_response(socket, "400 Bad Request", b"").await;
+        return;
+    };
+    let range_header = req_str.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("Range").then(|| value.trim())
+    });
 
     let mut req_builder = client.get(&target_url).header("User-Agent", USER_AGENT);
     if let Some(referer) = referer {
         req_builder = req_builder.header("Referer", referer);
     }
 
-    if let Some(ref r) = range_header {
+    if let Some(r) = range_header {
         req_builder = req_builder.header("Range", r);
     }
 
     let upstream_send = tokio::select! {
         biased;
         _ = shutdown_rx.changed() => return,
+        _ = active.changed() => return,
         res = req_builder.send() => res,
     };
 
@@ -271,7 +256,7 @@ async fn handle_client(
             } else {
                 "502 Bad Gateway"
             };
-            write_simple_response(socket, status, e.to_string().as_bytes()).await;
+            write_simple_response(socket, status, b"").await;
             return;
         }
     };
@@ -333,6 +318,7 @@ async fn handle_client(
         let next_chunk = tokio::select! {
             biased;
             _ = shutdown_rx.changed() => break,
+            _ = active.changed() => break,
             res = tokio::time::timeout(read_timeout, upstream_res.chunk()) => res,
         };
         match next_chunk {

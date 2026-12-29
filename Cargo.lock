@@ -2182,6 +2182,7 @@ version = "0.2.3"
 dependencies = [
  "aes",
  "cipher",
+ "getrandom 0.4.4",
  "hex",
  "lofty",
  "md-5",
