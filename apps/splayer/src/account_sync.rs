@@ -66,8 +66,18 @@ pub struct DetailRequest {
     pub serial: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioPreference {
+    Fast,
+    #[default]
+    Balanced,
+    Quality,
+}
+
 #[derive(Clone)]
 pub struct PlayRequest {
+    pub preference: AudioPreference,
     pub request: splayer_core::requests::Request,
     pub track_id: String,
     pub cloud_id: Option<String>,
@@ -2423,24 +2433,62 @@ mod online {
     >(
         id: &'a str,
         cloud_id: Option<&'a str>,
+        preference: AudioPreference,
         fetch: impl Fn(&'a str, &'static str) -> F,
         fallback: impl FnOnce() -> U,
     ) -> Result<ResolvedAudio, &'static str> {
         let mut trial = None;
         let mut error = AudioError::Restricted;
+        use splayer_native::source_health::{self, Outcome};
+        use std::time::{Duration, Instant};
+        let levels = match preference {
+            AudioPreference::Fast => ["standard", "exhigh", "lossless"],
+            AudioPreference::Balanced => ["exhigh", "standard", "lossless"],
+            AudioPreference::Quality => ["lossless", "exhigh", "standard"],
+        };
+        let mut best = None;
+        let mut network_failures = 0;
         for (candidate, level) in [
-            (Some(id), "exhigh"),
-            (cloud_id, "lossless"),
-            (Some(id), "standard"),
-            (Some(id), "lossless"),
+            (Some(id), levels[0]),
+            (cloud_id.filter(|&cloud| cloud != id), "lossless"),
+            (Some(id), levels[1]),
+            (Some(id), levels[2]),
         ] {
             let Some(candidate) = candidate else { continue };
-            let audio = match fetch(candidate, level).await {
+            let name = if candidate != id { "Cloud" } else { level };
+            let started = Instant::now();
+            let limit = if preference == AudioPreference::Fast {
+                2
+            } else {
+                4
+            };
+            let response =
+                tokio::time::timeout(Duration::from_secs(limit), fetch(candidate, level)).await;
+            let outcome = match &response {
+                Err(_) => Outcome::Timeout,
+                Ok(Err(AudioError::Network)) => Outcome::Network,
+                Ok(Err(AudioError::Credentials)) => Outcome::Credentials,
+                Ok(Err(AudioError::Restricted) | Ok(None)) => Outcome::Restricted,
+                Ok(Ok(Some(audio))) if audio.trial => Outcome::Trial,
+                Ok(Ok(Some(_))) => Outcome::Ready,
+            };
+            source_health::record(name, outcome, started.elapsed(), false);
+            if !matches!(outcome, Outcome::Network | Outcome::Timeout) {
+                network_failures = 0;
+            }
+            let audio = match response.unwrap_or(Err(AudioError::Network)) {
                 Ok(Some(audio)) => audio,
                 Ok(None) => continue,
                 Err(e) => {
                     if e == AudioError::Credentials || error == AudioError::Restricted {
                         error = e;
+                    }
+                    // 同一服务连续两次网络失败时停止重试，保留已有完整结果或试听。
+                    if e == AudioError::Network {
+                        network_failures += 1;
+                        if network_failures >= 2 {
+                            break;
+                        }
                     }
                     continue;
                 }
@@ -2460,13 +2508,33 @@ mod online {
                 } else {
                     AudioSource::Cloud
                 };
-                return Ok(ResolvedAudio {
+                let resolved = ResolvedAudio {
                     url: audio.url,
                     source,
                     quality: audio.quality,
                     lines: vec![],
-                });
+                };
+                // 服务端可能自动降档。保留完整录音，再按实际返回的音质比较。
+                let rank = match resolved.quality {
+                    Some("Hi-Res" | "SQ" | "超清母带") => 4,
+                    Some("HQ") => 3,
+                    Some("较高") => 2,
+                    Some("标准") => 1,
+                    _ => 0,
+                };
+                if preference != AudioPreference::Quality || rank == 4 {
+                    return Ok(resolved);
+                }
+                if best.as_ref().is_none_or(|(prev, _)| rank > *prev) {
+                    best = Some((rank, resolved));
+                }
+                if level == "exhigh" && best.as_ref().is_some_and(|(rank, _)| *rank >= 3) {
+                    break;
+                }
             }
+        }
+        if let Some((_, resolved)) = best {
+            return Ok(resolved);
         }
         // 官方与云盘都仅返回试听或不可用时，尝试多音源完整版回退，不掩盖凭据失效或断网无试听错误。
         if (trial.is_some() || error == AudioError::Restricted)
@@ -2487,6 +2555,46 @@ mod online {
     }
 
     #[tokio::test]
+    async fn quality_keeps_the_best_complete_recording() {
+        let audio = resolve_audio(
+            "42",
+            Some("99"),
+            AudioPreference::Quality,
+            |id, level| {
+                std::future::ready(Ok(Some(SongAudio {
+                    url: String::new(),
+                    trial: false,
+                    quality: Some(if id == "99" && level == "lossless" {
+                        "SQ"
+                    } else {
+                        "标准"
+                    }),
+                })))
+            },
+            || std::future::ready(None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(audio.source, AudioSource::Cloud);
+        let fast = resolve_audio(
+            "42",
+            None,
+            AudioPreference::Fast,
+            |_, level| {
+                std::future::ready(Ok(Some(SongAudio {
+                    url: level.into(),
+                    trial: false,
+                    quality: None,
+                })))
+            },
+            || std::future::ready(None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fast.url, "standard");
+    }
+
+    #[tokio::test]
     async fn resolve_complete_before_trial_and_distinguish_errors() {
         let song = |trial| SongAudio {
             url: "redacted".into(),
@@ -2496,6 +2604,7 @@ mod online {
         let result = resolve_audio(
             "42",
             Some("99"),
+            AudioPreference::Balanced,
             |id, _| std::future::ready(Ok(Some(song(id == "42")))),
             || std::future::ready(Some("https://fallback.example/full".into())),
         )
@@ -2509,6 +2618,7 @@ mod online {
         let result = resolve_audio(
             "42",
             None,
+            AudioPreference::Balanced,
             |_, _| std::future::ready(Ok(Some(song(true)))),
             || std::future::ready(Some("https://fallback.example/full".into())),
         )
@@ -2521,6 +2631,7 @@ mod online {
         let result = resolve_audio(
             "42",
             None,
+            AudioPreference::Balanced,
             |_, _| std::future::ready(Ok(Some(song(true)))),
             || std::future::ready(None),
         )
@@ -2535,6 +2646,7 @@ mod online {
             let err = resolve_audio(
                 "42",
                 None,
+                AudioPreference::Balanced,
                 |_, _| std::future::ready(error.map_or(Ok(None), Err)),
                 || std::future::ready(None),
             )
@@ -2581,6 +2693,7 @@ mod online {
         let audio = resolve_audio(
             &req.track_id,
             req.cloud_id.as_deref(),
+            req.preference,
             |id, level| client.song_url(id, level),
             || splayer_native::unm::resolve_source(
                 &req.title,

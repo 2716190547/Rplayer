@@ -11,6 +11,7 @@ pub mod migration;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod offline_cache;
 pub mod proxy;
+pub mod source_health;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod scanner;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]

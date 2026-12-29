@@ -1,4 +1,4 @@
-//! 设置页与桌面偏好。Android 单独持久化更新通道。
+//! 设置页与原生平台偏好。
 use crate::{
     Session, State,
     account_sync::AccountCmd,
@@ -11,6 +11,8 @@ use crate::{
     },
     updater::{self, UpdateStatus},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::account_sync::AudioPreference;
 use rune::{Color, Curve, Easing, El, Transition, Tx, col, el, row};
 use std::sync::{Arc, OnceLock};
 
@@ -24,20 +26,26 @@ fn prefs_path() -> Option<std::path::PathBuf> {
     rune::android::files_dir().map(|dir| dir.join("preferences.json"))
 }
 
+#[cfg(target_os = "ios")]
+fn prefs_path() -> Option<std::path::PathBuf> {
+    Some(std::env::home_dir()?.join("Library/Application Support/Rplayer/preferences.json"))
+}
+
 pub fn load_preferences(s: &mut Session) {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(prefs) = prefs_path()
         .and_then(|path| std::fs::read(path).ok())
         .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
     {
-        #[cfg(not(target_os = "android"))]
+        s.audio_preference = serde_json::from_value(prefs["audio_preference"].clone()).unwrap_or_default();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         s.apply_preferences(&prefs);
         #[cfg(target_os = "android")]
         {
             s.include_beta_updates = prefs["include_beta_updates"].as_bool().unwrap_or(false);
         }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+    #[cfg(target_arch = "wasm32")]
     let _ = s;
 }
 
@@ -91,9 +99,10 @@ impl Session {
 
 // 只更新发生变化的字段，保留同一文件中的其他偏好。
 pub fn save_preference(key: &str, value: serde_json::Value) {
-    #[cfg(not(any(test, target_arch = "wasm32", target_os = "ios")))]
+    #[cfg(not(any(test, target_arch = "wasm32")))]
     {
-        if cfg!(target_os = "android") && key != "include_beta_updates" {
+        if cfg!(any(target_os = "android", target_os = "ios")) && key != "audio_preference"
+            && !(cfg!(target_os = "android") && key == "include_beta_updates") {
             return;
         }
         let Some(path) = prefs_path() else { return };
@@ -112,7 +121,7 @@ pub fn save_preference(key: &str, value: serde_json::Value) {
             let _ = splayer_native::legacy_account::write_file_atomic(&path, &bytes);
         }
     }
-    #[cfg(any(test, target_arch = "wasm32", target_os = "ios"))]
+    #[cfg(any(test, target_arch = "wasm32"))]
     let _ = (key, value);
 }
 
@@ -168,6 +177,8 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
     let session_only = cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
     let subtitle = if cfg!(target_os = "android") && current == SettingsTab::About {
         None
+    } else if session_only && current == SettingsTab::Player && !cfg!(target_arch = "wasm32") {
+        Some(strings.tr("音质偏好会自动保存", "Audio preference is saved"))
     } else if session_only {
         Some(strings.tr("更改仅在本次使用期间生效", "Changes apply to this session"))
     } else if split {
@@ -221,6 +232,25 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
             .child(setting_card(
                 if zh { "播放与音频" } else { "Playback & Audio" },
                 vec![
+                    #[cfg(not(target_arch = "wasm32"))]
+                    setting_row(
+                        tr("在线音质", "Online quality"),
+                        match s.audio_preference {
+                            AudioPreference::Fast => tr("下一首优先请求标准音质", "Standard quality first on the next track"),
+                            AudioPreference::Balanced => tr("下一首优先请求 HQ 音质", "HQ first on the next track"),
+                            AudioPreference::Quality => tr("下一首优先请求无损音质", "Lossless first on the next track"),
+                        },
+                        segmented_tabs("audio-preference", s.audio_preference, [
+                            ("quality-fast", AudioPreference::Fast, tr("极速", "Fast")),
+                            ("quality-balanced", AudioPreference::Balanced, tr("均衡", "Balanced")),
+                            ("quality-best", AudioPreference::Quality, tr("音质优先", "Quality")),
+                        ], false, palette, |state: &mut State, mode| {
+                            if let Some(s) = state {
+                                s.audio_preference = mode;
+                                save_preference("audio_preference", serde_json::json!(mode));
+                            }
+                        }), palette,
+                    ),
                     setting_row(
                         if zh { "默认音量" } else { "Volume" },
                         &format!("当前 {:.0}%", s.volume * 100.0),
@@ -409,6 +439,41 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
             }
             rows.push(setting_row(tr("流媒体服务器", "Streaming servers"), "Subsonic / Navidrome / Jellyfin",
                 keycap(tr("暂不支持", "Unavailable"), palette), palette));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use splayer_native::source_health::{self, Outcome};
+                let stats = source_health::snapshot();
+                rows.push(setting_row(tr("本次音源解析", "Source diagnostics"),
+                    tr("完整地址数 / 已完成请求数 · 最近结果与耗时", "Full URLs / completed attempts · last result and time"),
+                    keycap(&format!("{} {}", stats.len(), tr("路", "sources")), palette), palette));
+                for (name, stat) in stats {
+                    let title = match name {
+                        "Cloud" => tr("个人云盘", "Cloud"),
+                        "standard" => tr("网易云 · 标准", "NetEase · Standard"),
+                        "exhigh" => tr("网易云 · HQ", "NetEase · HQ"),
+                        "lossless" => tr("网易云 · 无损", "NetEase · Lossless"),
+                        "Migu" => tr("咪咕", "Migu"),
+                        "Kugou" => tr("酷狗", "Kugou"),
+                        "Kuwo / Bodian" => tr("酷我 / 波点", "Kuwo / Bodian"),
+                        _ => name,
+                    };
+                    let status = match stat.last {
+                        Outcome::Ready => tr("已解析", "Ready"),
+                        Outcome::Trial => tr("试听", "Preview"),
+                        Outcome::Restricted => tr("受限", "Restricted"),
+                        Outcome::Credentials => tr("登录失效", "Signed out"),
+                        Outcome::Network => tr("网络错误", "Network error"),
+                        Outcome::Timeout => tr("超时", "Timeout"),
+                        Outcome::Http(code) => &format!("HTTP {code}"),
+                        Outcome::Invalid => tr("响应异常", "Invalid response"),
+                        Outcome::NoMatch => tr("未匹配", "No match"),
+                        Outcome::Unplayable => tr("地址无效", "Invalid URL"),
+                    };
+                    let pause = if stat.remaining().is_zero() { "" } else { tr(" · 暂停中", " · Cooling down") };
+                    rows.push(setting_row(title, &format!("{status} · {} ms{pause}", stat.last_ms),
+                        keycap(&format!("{} / {}", stat.ready, stat.attempts), palette), palette));
+                }
+            }
             panel(tr("音乐来源", "Music sources"), rows)
         }
         SettingsTab::Download => {

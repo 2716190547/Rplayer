@@ -1,4 +1,7 @@
 use crate::proxy::ProxyServer;
+use crate::source_health::{self, Outcome};
+use std::time::Instant;
+use std::sync::LazyLock;
 use md5::{Digest, Md5};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::timeout;
@@ -247,9 +250,7 @@ pub fn parse_artists(raw_artist: &str) -> (String, Vec<String>, String) {
 pub fn parse_song_query(title: &str, artist: &str) -> ParsedSong {
     let raw_t = title.trim();
     let raw_a = artist.trim();
-    let lower_t = raw_t.to_lowercase();
-    let is_live = lower_t.contains("live") || lower_t.contains("现场") || lower_t.contains("演唱会");
-    let is_instrumental = lower_t.contains("伴奏") || lower_t.contains("instrumental") || lower_t.contains("karaoke");
+    let [is_live, is_instrumental, ..] = versions(raw_t);
 
     let main_title = strip_subtitles(raw_t);
     let simp_title = crate::zh::to_simplified(raw_t);
@@ -282,6 +283,52 @@ pub fn parse_song_query(title: &str, artist: &str) -> ParsedSong {
     }
 }
 
+fn versions(title: &str) -> [bool; 5] {
+    let text = crate::zh::to_simplified(title).to_lowercase();
+    let word = |tag: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == tag)
+    };
+    [
+        word("live") || text.contains("现场") || text.contains("演唱会"),
+        text.contains("伴奏") || word("instrumental") || word("karaoke"),
+        text.contains("翻唱") || word("cover"),
+        word("dj") || word("remix") || text.contains("混音"),
+        word("acoustic") || text.contains("不插电"),
+    ]
+}
+
+fn matches_recording(
+    query: &ParsedSong,
+    title: &str,
+    artist: &str,
+    seconds: u64,
+    target: Option<u64>,
+) -> bool {
+    let norm = |s: &str| normalize_title_for_match(&crate::zh::to_simplified(s));
+    let name = norm(&strip_subtitles(title));
+    if name.is_empty()
+        || name != norm(&query.main_title)
+        || versions(title) != versions(&query.raw_title)
+        || target
+            .is_some_and(|t| t > 0 && seconds > 0 && seconds.abs_diff(t) > (t / 20).clamp(3, 12))
+    {
+        return false;
+    }
+    let (_, artists, _) = parse_artists(artist);
+    artists.iter().any(|a| {
+        let a = norm(a);
+        !a.is_empty() && query.all_artists.iter().any(|b| norm(b) == a)
+    })
+}
+
+fn seconds(value: &serde_json::Value) -> u64 {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .unwrap_or(0)
+}
+
 /// 回退源只能提供远端媒体地址，本地播放地址由当前代理签发。
 pub fn ensure_safe_https_or_proxy(url: &str, proxy: Option<&ProxyServer>) -> Option<String> {
     let mut url = reqwest::Url::parse(url).ok()?;
@@ -312,7 +359,19 @@ pub fn ensure_safe_https_or_proxy(url: &str, proxy: Option<&ProxyServer>) -> Opt
     (url.scheme() == "https").then(|| url.into())
 }
 
-/// 快速预检 URL 是否可播放并进行严格体积极性质检（拒绝已知拦截提示语音与 <1MB 截断试听）
+fn media_type(resp: &reqwest::Response) -> bool {
+    let mime = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    mime.starts_with("audio/")
+        || mime.starts_with("video/mp4")
+        || mime.starts_with("application/octet-stream")
+}
+
+/// 拒绝伪装成成功响应的网页、已知提示音及明显截断的文件。
 pub async fn verify_audio_url(client: &reqwest::Client, url: &str, target_dur: Option<u64>) -> bool {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return false;
@@ -330,6 +389,7 @@ pub async fn verify_audio_url(client: &reqwest::Client, url: &str, target_dur: O
         .send()
         .await
         && (resp.status().is_success() || resp.status().as_u16() == 206) {
+            if !media_type(&resp) { return false; }
             let mut detected_total_bytes: Option<u64> = None;
             if let Some(cr) = resp.headers().get("content-range")
                 && let Ok(cr_str) = cr.to_str()
@@ -354,16 +414,11 @@ pub async fn verify_audio_url(client: &reqwest::Client, url: &str, target_dur: O
                 {
                     return false;
                 }
-                // 彻底杜绝 45 秒试听与截断残篇：
-                // 标准歌曲时长通常 >= 120s；对于 <= 60s 的 target_dur，极可能是平台 VIP 试听截断标记，
-                // 音频文件体积必须 >= 1,000,000 字节 (1MB)，全量杜绝 ~700KB 的 45 秒试听片段
-                let effective_dur = target_dur.unwrap_or(0);
-                let min_bytes = if effective_dur >= 120 {
-                    (effective_dur * 7_500).min(1_500_000)
-                } else if effective_dur > 60 {
-                    (effective_dur * 6_000).min(1_000_000)
-                } else {
-                    1_000_000
+                // 真实短曲也可能小于 1 MB，按元数据时长折算最低体积。
+                let min_bytes = match target_dur {
+                    Some(dur @ 1..=119) => dur * 6_000,
+                    Some(dur) if dur >= 120 => dur.saturating_mul(7_500).min(1_500_000),
+                    _ => 1_000_000,
                 };
                 if bytes < min_bytes {
                     return false;
@@ -476,164 +531,121 @@ async fn resolve_from_bodian_and_kuwo(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
-) -> Option<String> {
+) -> Result<String, Outcome> {
     let keywords = [
         format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist),
         parsed.simp_main_title.clone(),
         format!("{} {}", parsed.trad_main_title, parsed.trad_main_artist),
     ];
 
-    for kw in &keywords {
+    let mut failure = Outcome::NoMatch;
+    for (i, kw) in keywords.iter().enumerate() {
+        if keywords[..i].contains(kw) {
+            continue;
+        }
         let search_url = format!(
             "https://search.kuwo.cn/r.s?&correct=1&vipver=1&stype=comprehensive&encoding=utf8&rformat=json&mobi=1&show_copyright_off=1&searchapi=6&all={}",
             urlencoding::encode(kw)
         );
 
-        if let Ok(res) = client.get(&search_url).send().await
-            && let Ok(val) = res.json::<serde_json::Value>().await {
-                let list_opt = val
-                    .get("content")
-                    .and_then(|c| c.get(1))
-                    .and_then(|m| m.get("musicpage"))
-                    .and_then(|p| p.get("abslist"))
-                    .and_then(|a| a.as_array())
-                    .or_else(|| val.get("abslist").and_then(|a| a.as_array()));
+        let val = client
+            .get(&search_url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<serde_json::Value>()
+            .await?;
+        let list_opt = val
+            .get("content")
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.get("musicpage"))
+            .and_then(|p| p.get("abslist"))
+            .and_then(|a| a.as_array())
+            .or_else(|| val.get("abslist").and_then(|a| a.as_array()));
 
-                if let Some(list) = list_opt {
-                    let mut candidates: Vec<Candidate> = Vec::new();
+        let list = list_opt.ok_or(Outcome::Invalid)?;
+        let mut candidates: Vec<Candidate> = Vec::new();
 
-                    for item in list {
-                        let raw_song_name = item.get("SONGNAME").and_then(|v| v.as_str()).unwrap_or("");
-                        let raw_song_artist = item.get("ARTIST").and_then(|v| v.as_str()).unwrap_or("");
-                        let dur_str = item.get("DURATION").and_then(|v| v.as_str()).unwrap_or("0");
-                        let dur: u64 = dur_str.parse().unwrap_or(0);
-                        let rid_raw = item.get("MUSICRID").and_then(|v| v.as_str()).unwrap_or("");
-                        let rid = rid_raw.replace("MUSIC_", "");
+        for item in list {
+            let raw_song_name = item.get("SONGNAME").and_then(|v| v.as_str()).unwrap_or("");
+            let raw_song_artist = item.get("ARTIST").and_then(|v| v.as_str()).unwrap_or("");
+            let dur = seconds(&item["DURATION"]);
+            let rid_raw = item.get("MUSICRID").and_then(|v| v.as_str()).unwrap_or("");
+            let rid = rid_raw.replace("MUSIC_", "");
 
-                        if rid.is_empty() {
-                            continue;
-                        }
+            if rid.is_empty() {
+                continue;
+            }
 
-                        let song_name_simp = crate::zh::to_simplified(raw_song_name).to_lowercase();
-                        let song_artist_simp = crate::zh::to_simplified(raw_song_artist).to_lowercase();
+            if !matches_recording(parsed, raw_song_name, raw_song_artist, dur, target_dur) {
+                continue;
+            }
+            let score = match target_dur {
+                Some(target) if dur > 0 => 20 - dur.abs_diff(target) as i32,
+                _ => 0,
+            };
+            candidates.push(Candidate { rid, score });
+        }
 
-                        let mut score: i32 = 100;
+        if candidates.is_empty() {
+            continue;
+        }
+        failure = Outcome::Unplayable;
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.score));
 
-                        // 1. 检查标题匹配（繁简对齐）
-                        let query_simp = parsed.simp_main_title.to_lowercase();
-                        if !query_simp.is_empty() {
-                            if song_name_simp.contains(&query_simp) || query_simp.contains(&song_name_simp) {
-                                score += 30;
-                            } else {
-                                score -= 100;
-                            }
-                        }
+        // 优先：波点移动端 320k 原版通道
+        for c in candidates.iter().take(6) {
+            if let Some(url) = get_bodian_audio_url(client, &c.rid, target_dur).await {
+                return Ok(url);
+            }
+        }
 
-                        // 2. 检查歌手匹配
-                        let query_artist_simp = parsed.simp_main_artist.to_lowercase();
-                        let mut artist_hit = song_artist_simp.contains(&query_artist_simp) || query_artist_simp.contains(&song_artist_simp);
-                        if !artist_hit {
-                            for a in &parsed.all_artists {
-                                let a_simp = crate::zh::to_simplified(a).to_lowercase();
-                                if song_artist_simp.contains(&a_simp) {
-                                    artist_hit = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if artist_hit {
-                            score += 30;
-                        } else {
-                            score -= 40;
-                        }
+        // 次选：落雪标准音源引擎酷我高音质通道
+        for c in candidates.iter().take(4) {
+            let lx_kuwo_url = format!(
+                "https://music-api.gdstudio.xyz/api.php?types=url&source=kuwo&id={}&br=320",
+                c.rid
+            );
+            if let Ok(res) = client
+                .get(&lx_kuwo_url)
+                .timeout(std::time::Duration::from_millis(1800))
+                .send()
+                .await
+                && let Ok(val) = res.json::<serde_json::Value>().await
+                && let Some(u) = val.get("url").and_then(|u| u.as_str())
+                && u.starts_with("http")
+                && verify_audio_url(client, u, target_dur).await
+            {
+                return Ok(u.to_string());
+            }
+        }
 
-                        // 3. 伴奏过滤
-                        if (song_name_simp.contains("伴奏") || song_name_simp.contains("instrumental"))
-                            && !parsed.is_instrumental {
-                                score -= 120;
-                            }
-
-                        // 4. DJ / Remix 降权
-                        if (song_name_simp.contains("dj") || song_name_simp.contains("remix")) && !parsed.raw_title.to_lowercase().contains("dj") {
-                            score -= 100;
-                        }
-
-                        // 5. 翻唱降权
-                        if (song_name_simp.contains("翻唱") || song_artist_simp.contains("翻唱")) && !parsed.raw_title.contains("翻唱") {
-                            score -= 60;
-                        }
-
-                        // 6. Live 倾向加分
-                        if parsed.is_live {
-                            if song_name_simp.contains("live") || song_name_simp.contains("现场") {
-                                score += 40;
-                            }
-                        } else if song_name_simp.contains("live") || song_name_simp.contains("现场") {
-                            score -= 20;
-                        }
-
-                        // 7. 时长精准比对
-                        if let Some(target) = target_dur
-                            && dur > 0 && target >= 80 {
-                                let diff = dur.abs_diff(target);
-                                if diff <= 2 {
-                                    score += 70;
-                                } else if diff <= 5 {
-                                    score += 35;
-                                } else if diff > 15 {
-                                    score -= 80;
-                                }
-                            }
-
-                        if score >= 50 {
-                            candidates.push(Candidate { rid, score });
-                        }
-                    }
-
-                    candidates.sort_by_key(|a| std::cmp::Reverse(a.score));
-
-                    // 优先：波点移动端 320k 原版通道
-                    for c in candidates.iter().take(6) {
-                        if let Some(url) = get_bodian_audio_url(client, &c.rid, target_dur).await {
-                            return Some(url);
-                        }
-                    }
-
-                    // 次选：落雪标准音源引擎酷我高音质通道
-                    for c in candidates.iter().take(4) {
-                        let lx_kuwo_url = format!(
-                            "https://music-api.gdstudio.xyz/api.php?types=url&source=kuwo&id={}&br=320",
-                            c.rid
-                        );
-                        if let Ok(res) = client.get(&lx_kuwo_url).timeout(std::time::Duration::from_millis(1800)).send().await
-                            && let Ok(val) = res.json::<serde_json::Value>().await
-                                && let Some(u) = val.get("url").and_then(|u| u.as_str())
-                                    && u.starts_with("http") && verify_audio_url(client, u, target_dur).await {
-                                        return Some(u.to_string());
-                                    }
-                    }
-
-                    // 兜底：酷我原生直链 (严格质检)
-                    for c in candidates.iter().take(6) {
-                        for fmt in &["mp3", "aac"] {
-                            let play_url = format!(
-                                "https://antiserver.kuwo.cn/anti.s?type=convert_url&rid={}&format={}&response=url",
-                                c.rid, fmt
-                            );
-                            if let Ok(play_res) = client.get(&play_url).timeout(std::time::Duration::from_millis(2000)).send().await
-                                && let Ok(audio_url_raw) = play_res.text().await {
-                                    let audio_url = audio_url_raw.trim();
-                                    if audio_url.starts_with("http") && verify_audio_url(client, audio_url, target_dur).await {
-                                        return Some(audio_url.to_string());
-                                    }
-                                }
-                        }
+        // 兜底：酷我原生直链 (严格质检)
+        for c in candidates.iter().take(6) {
+            for fmt in &["mp3", "aac"] {
+                let play_url = format!(
+                    "https://antiserver.kuwo.cn/anti.s?type=convert_url&rid={}&format={}&response=url",
+                    c.rid, fmt
+                );
+                if let Ok(play_res) = client
+                    .get(&play_url)
+                    .timeout(std::time::Duration::from_millis(2000))
+                    .send()
+                    .await
+                    && let Ok(audio_url_raw) = play_res.text().await
+                {
+                    let audio_url = audio_url_raw.trim();
+                    if audio_url.starts_with("http")
+                        && verify_audio_url(client, audio_url, target_dur).await
+                    {
+                        return Ok(audio_url.to_string());
                     }
                 }
             }
+        }
     }
 
-    None
+    Err(failure)
 }
 
 /// 单个网易云镜像或落雪端点探测
@@ -641,87 +653,47 @@ async fn query_single_ncm_endpoint(
     client: &reqwest::Client,
     ep: &str,
     target_dur: Option<u64>,
-) -> Option<String> {
+) -> Result<String, Outcome> {
     let res = client
         .get(ep)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .header("X-Request-Source", "splayer-lx")
-        .timeout(std::time::Duration::from_millis(1800))
         .send()
-        .await
-        .ok()?;
-
-    let final_url = res.url().as_str().to_string();
-    if (final_url.contains("music.126.net")
-        || final_url.contains(".mp3")
-        || final_url.contains(".flac")
-        || final_url.contains(".m4a"))
-        && !final_url.contains("api.php")
-        && !final_url.contains("/url/")
-        && verify_audio_url(client, &final_url, target_dur).await
-    {
-        return Some(final_url);
-    }
-
-    if let Ok(text) = res.text().await {
-        let text_trimmed = text.trim();
-        let mut maybe_url = String::new();
-        if (text_trimmed.starts_with("http://") || text_trimmed.starts_with("https://"))
-            && (text_trimmed.contains(".mp3") || text_trimmed.contains(".flac") || text_trimmed.contains("music.126.net"))
-        {
-            maybe_url = text_trimmed.to_string();
-        } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(text_trimmed) {
-            if let Some(u) = val.get("url").and_then(|u| u.as_str()) {
-                maybe_url = u.to_string();
-            } else if let Some(u) = val.get("data").and_then(|d| d.get("url")).and_then(|u| u.as_str()) {
-                maybe_url = u.to_string();
-            } else if let Some(u) = val.get("data").and_then(|d| d.as_str()) {
-                maybe_url = u.to_string();
-            }
+        .await?
+        .error_for_status()?;
+    let url = if media_type(&res) {
+        if res.url().as_str() == ep {
+            return Err(Outcome::Invalid);
         }
-        if verify_audio_url(client, &maybe_url, target_dur).await {
-            return Some(maybe_url);
+        res.url().to_string()
+    } else {
+        let text = res.text().await?;
+        let text = text.trim();
+        if text.starts_with("http://") || text.starts_with("https://") {
+            text.to_owned()
+        } else {
+            let json: serde_json::Value =
+                serde_json::from_str(text).map_err(|_| Outcome::Invalid)?;
+            json["url"]
+                .as_str()
+                .or_else(|| json["data"]["url"].as_str())
+                .or_else(|| json["data"].as_str())
+                .ok_or(Outcome::NoMatch)?
+                .to_owned()
         }
+    };
+    if verify_audio_url(client, &url, target_dur).await {
+        Ok(url)
+    } else {
+        Err(Outcome::Unplayable)
     }
-
-    None
 }
 
-/// 2. 网易云无损解灰镜像源与落雪标准音源引擎接口（并发竞速探测，按真实 Song ID 精准直连无损母带/320k直链）
-async fn resolve_from_ncm_mirrors_and_lx(
-    client: &reqwest::Client,
-    song_id: &str,
-    target_dur: Option<u64>,
-) -> Option<String> {
-    let endpoints = [
-        format!("https://api.byfuns.top/1/?id={}&level=lossless", song_id),
-        format!("https://api.injahow.cn/meting/?type=url&id={}", song_id),
-        format!("https://api.baka.plus/meting/?type=url&id={}&br=999", song_id),
-        format!("https://ncm.bikonoo.com/api/163_music.php?ids={}&level=lossless&type=json", song_id),
-        format!("https://api.qijieya.cn/meting/?type=url&id={}", song_id),
-        format!("https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={}&br=999", song_id),
-    ];
-
-    // 首个成功结果或切歌取消会丢弃 JoinSet，一并中止未完成的探测。
-    let mut probes = tokio::task::JoinSet::new();
-    for ep in endpoints {
-        let client = client.clone();
-        probes.spawn(async move { query_single_ncm_endpoint(&client, &ep, target_dur).await });
-    }
-    while let Some(result) = probes.join_next().await {
-        if let Ok(Some(url)) = result {
-            return Some(url);
-        }
-    }
-    None
-}
-
-/// 3. B 站高清无损 DASH 音频流通道（全网覆盖率最高，支持繁简、Live、副标题、合作歌手）
+/// B 站搜索需要同时核对歌手、标题、版本及时长。
 async fn resolve_from_bilibili(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
-) -> Option<String> {
+) -> Result<String, Outcome> {
     // 构造多级搜索词梯度：严格关键词 -> 主歌名检索降级 -> 繁体原词检索
     let has_valid_artist = !parsed.simp_main_artist.is_empty()
         && parsed.simp_main_artist != "未知歌手"
@@ -759,6 +731,7 @@ async fn resolve_from_bilibili(
         }
     }
 
+    let mut failure = Outcome::NoMatch;
     for keyword in &search_queries {
         let search_url = format!(
             "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword={}&page=1",
@@ -770,28 +743,16 @@ async fn resolve_from_bilibili(
         let buvid = format!("{:x}infoc", buvid_hasher.finalize());
         let cookie = format!("buvid3={}; b_nut=1700000000; CURRENT_FNVAL=4048", buvid);
 
-        let search_res = match client
+        let search_res = client
             .get(&search_url)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             .header("Referer", "https://www.bilibili.com/")
             .header("Cookie", cookie)
             .timeout(std::time::Duration::from_millis(3000))
             .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-
-        let json = match search_res.json::<serde_json::Value>().await {
-            Ok(j) => j,
-            Err(_) => continue,
-        };
-
-        let list = match json.get("data").and_then(|d| d.get("result")).and_then(|r| r.as_array()) {
-            Some(l) => l,
-            None => continue,
-        };
+            .await?.error_for_status()?;
+        let json = search_res.json::<serde_json::Value>().await?;
+        let list = json["data"]["result"].as_array().ok_or(Outcome::Invalid)?;
 
         let mut candidates: Vec<(i32, String)> = Vec::new();
 
@@ -835,11 +796,9 @@ async fn resolve_from_bilibili(
                     continue;
                 }
 
-            if !parsed.raw_title.contains("翻唱") && !parsed.raw_title.to_lowercase().contains("cover")
-                && (cand_simp.contains("翻唱") || cand_simp.contains("cover")) {
-                    continue;
-                }
-
+            if versions(&clean_video_title) != versions(&parsed.raw_title) {
+                continue;
+            }
             // 2. 歌名关键词繁简对齐强校验（主歌名或原歌名命中均算通过）
             let query_simp_title = parsed.simp_main_title.to_lowercase();
             let query_full_simp = parsed.simp_title.to_lowercase();
@@ -873,30 +832,10 @@ async fn resolve_from_bilibili(
 
             let mut score: i32 = 100;
 
-            if let Some(target) = target_dur {
-                if target >= 80 {
-                    if sec < 60 || sec < (target * 70 / 100) || sec > (target * 145 / 100 + 40) {
-                        continue;
-                    }
-                    let diff = sec.abs_diff(target);
-                    if diff <= 3 {
-                        score += 80;
-                    } else if diff <= 8 {
-                        score += 50;
-                    } else if diff <= 20 {
-                        score += 20;
-                    } else {
-                        score -= 40;
-                    }
-                } else {
-                    // target < 80 说明为试听截断时长，候选必须为完整全曲 (>= 90s 且 <= 600s)
-                    if !(90..=600).contains(&sec) {
-                        continue;
-                    }
-                    if (180..=330).contains(&sec) {
-                        score += 40;
-                    }
-                }
+            if let Some(target) = target_dur.filter(|&t| t > 0) {
+                let diff = sec.abs_diff(target);
+                if diff > (target / 16).clamp(4, 16) { continue; }
+                score += 80 - 4 * diff as i32;
             } else if !(60..=720).contains(&sec) {
                 continue;
             }
@@ -918,19 +857,8 @@ async fn resolve_from_bilibili(
                     }
                 }
             }
-            if matches_artist {
-                score += 40;
-            } else {
-                score -= 30;
-            }
-
-            // 5. Live 现场倾向加分
-            if parsed.is_live {
-                if cand_simp.contains("live") || cand_simp.contains("现场") || cand_simp.contains("演唱会") {
-                    score += 50;
-                }
-            } else if cand_simp.contains("live") || cand_simp.contains("现场") || cand_simp.contains("演唱会") {
-                score -= 30;
+            if has_valid_artist && !matches_artist {
+                continue;
             }
 
             // 6. 优质母带/无损版本加分
@@ -949,6 +877,7 @@ async fn resolve_from_bilibili(
         candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
 
         for (_score, bvid) in candidates.iter().take(3) {
+            failure = Outcome::Unplayable;
             let view_url = format!("https://api.bilibili.com/x/web-interface/view?bvid={}", bvid);
             let view_res = match client
                 .get(&view_url)
@@ -1068,15 +997,15 @@ async fn resolve_from_bilibili(
                         .timeout(std::time::Duration::from_millis(2500))
                         .send()
                         .await
-                        && (head.status().is_success() || head.status().as_u16() == 206) {
-                            return Some(u);
+                        && head.status().is_success() && media_type(&head) {
+                            return Ok(u);
                         }
                 }
             }
             }
         }
 
-    None
+    Err(failure)
 }
 
 /// 4. 咪咕音乐备用源引擎
@@ -1084,7 +1013,8 @@ async fn resolve_from_migu(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
-) -> Option<String> {
+) -> Result<String, Outcome> {
+    let mut failure = Outcome::NoMatch;
     let keyword = format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist);
     let search_url = format!(
         "https://m.music.migu.cn/migu/remoting/scr_search_tag?rows=5&type=2&keyword={}&pgc=1",
@@ -1094,23 +1024,40 @@ async fn resolve_from_migu(
     let res = client
         .get(&search_url)
         .header("Referer", "https://m.music.migu.cn")
-        .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)",
+        )
         .timeout(std::time::Duration::from_millis(2500))
         .send()
-        .await
-        .ok()?;
+        .await?
+        .error_for_status()?;
 
-    let val = res.json::<serde_json::Value>().await.ok()?;
-    let musics = val.get("musics")?.as_array()?;
+    let val = res.json::<serde_json::Value>().await?;
+    let musics = val["musics"].as_array().ok_or(Outcome::Invalid)?;
 
     for m in musics {
+        let title = m["songName"]
+            .as_str()
+            .or_else(|| m["name"].as_str())
+            .unwrap_or("");
+        let artist = m["singerName"]
+            .as_str()
+            .or_else(|| m["singer"].as_str())
+            .unwrap_or("");
+        if !matches_recording(parsed, title, artist, seconds(&m["duration"]), target_dur) {
+            continue;
+        }
+        failure = Outcome::Unplayable;
         if let Some(mp3) = m.get("mp3").and_then(|v| v.as_str())
-            && mp3.starts_with("http") && verify_audio_url(client, mp3, target_dur).await {
-                return Some(mp3.to_string());
-            }
+            && mp3.starts_with("http")
+            && verify_audio_url(client, mp3, target_dur).await
+        {
+            return Ok(mp3.to_string());
+        }
     }
 
-    None
+    Err(failure)
 }
 
 /// 5. 酷狗音乐备用源引擎
@@ -1118,7 +1065,8 @@ async fn resolve_from_kugou(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
-) -> Option<String> {
+) -> Result<String, Outcome> {
+    let mut failure = Outcome::NoMatch;
     let keyword = format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist);
     let search_url = format!(
         "https://mobilecdn.kugou.com/api/v3/search/song?keyword={}&page=1&pagesize=5",
@@ -1130,14 +1078,33 @@ async fn resolve_from_kugou(
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
         .timeout(std::time::Duration::from_millis(2500))
         .send()
-        .await
-        .ok()?;
+        .await?
+        .error_for_status()?;
 
-    let val = res.json::<serde_json::Value>().await.ok()?;
-    let lists = val.get("data")?.get("info")?.as_array()?;
+    let val = res.json::<serde_json::Value>().await?;
+    let lists = val["data"]["info"].as_array().ok_or(Outcome::Invalid)?;
 
     for song in lists {
-        let hash = song.get("320hash").or_else(|| song.get("sqhash")).or_else(|| song.get("hash")).and_then(|v| v.as_str()).unwrap_or("");
+        let (artist, title) = song["filename"]
+            .as_str()
+            .and_then(|f| f.split_once(" - "))
+            .unwrap_or_default();
+        if !matches_recording(
+            parsed,
+            song["songname"].as_str().unwrap_or(title),
+            song["singername"].as_str().unwrap_or(artist),
+            seconds(&song["duration"]),
+            target_dur,
+        ) {
+            continue;
+        }
+        failure = Outcome::Unplayable;
+        let hash = song
+            .get("320hash")
+            .or_else(|| song.get("sqhash"))
+            .or_else(|| song.get("hash"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let album_id = song.get("album_id").and_then(|v| v.as_str()).unwrap_or("0");
         if hash.is_empty() {
             continue;
@@ -1149,25 +1116,48 @@ async fn resolve_from_kugou(
 
         let play_url = format!(
             "https://trackercdn.kugou.com/i/v2/?key={}&hash={}&appid=1005&pid=2&cmd=25&behavior=play&album_id={}",
-            key, hash.to_lowercase(), album_id
+            key,
+            hash.to_lowercase(),
+            album_id
         );
 
-        if let Ok(play_res) = client.get(&play_url).timeout(std::time::Duration::from_millis(2000)).send().await
+        if let Ok(play_res) = client
+            .get(&play_url)
+            .timeout(std::time::Duration::from_millis(2000))
+            .send()
+            .await
             && let Ok(play_val) = play_res.json::<serde_json::Value>().await
-                && let Some(urls) = play_val.get("url").and_then(|u| u.as_array()) {
-                    for u in urls {
-                        if let Some(u_str) = u.as_str()
-                            && u_str.starts_with("http") && verify_audio_url(client, u_str, target_dur).await {
-                                return Some(u_str.to_string());
-                            }
-                    }
+            && let Some(urls) = play_val.get("url").and_then(|u| u.as_array())
+        {
+            for u in urls {
+                if let Some(u_str) = u.as_str()
+                    && u_str.starts_with("http")
+                    && verify_audio_url(client, u_str, target_dur).await
+                {
+                    return Ok(u_str.to_string());
                 }
+            }
+        }
     }
 
-    None
+    Err(failure)
 }
 
-/// 各阶段共享切歌取消信号，分段限时，避免慢请求耗尽后续来源的时间。
+static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .timeout(Duration::from_secs(4))
+        .build().ok()
+});
+
+enum Provider {
+    Mirror(String),
+    Kuwo,
+    Bilibili,
+    Migu,
+    Kugou,
+}
+
 pub async fn resolve_source(
     title: &str,
     artist: &str,
@@ -1175,66 +1165,126 @@ pub async fn resolve_source(
     song_id: &str,
     proxy: Option<&ProxyServer>,
 ) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-        .timeout(Duration::from_secs(4))
-        .build().ok()?;
+    let client = CLIENT.as_ref()?;
     let parsed = parse_song_query(title, artist);
-    let playable = |url: String| ensure_safe_https_or_proxy(&url, proxy);
-    let first = async {
-        let mirrors = resolve_from_ncm_mirrors_and_lx(&client, song_id, duration);
-        let kuwo = resolve_from_bodian_and_kuwo(&client, &parsed, duration);
-        tokio::pin!(mirrors, kuwo);
-        // 一路先失败时继续等待另一路，避免重新发起整批请求。
-        tokio::select! {
-            result = &mut mirrors => match result.and_then(playable) {
-                Some(url) => Some(url),
-                None => kuwo.await.and_then(playable),
-            },
-            result = &mut kuwo => match result.and_then(playable) {
-                Some(url) => Some(url),
-                None => mirrors.await.and_then(playable),
-            },
-        }
-    };
-    if let Ok(Some(url)) = timeout(Duration::from_secs(4), first).await {
-        return Some(url);
+    let id = urlencoding::encode(song_id);
+    use Provider::*;
+    let mut providers = vec![
+        ("Kuwo / Bodian", Kuwo),
+        (
+            "Byfuns",
+            Mirror(format!("https://api.byfuns.top/1/?id={id}&level=lossless")),
+        ),
+        (
+            "Injahow",
+            Mirror(format!("https://api.injahow.cn/meting/?type=url&id={id}")),
+        ),
+        ("Bilibili", Bilibili),
+        (
+            "Baka",
+            Mirror(format!(
+                "https://api.baka.plus/meting/?type=url&id={id}&br=999"
+            )),
+        ),
+        ("Migu", Migu),
+        (
+            "Bikonoo",
+            Mirror(format!(
+                "https://ncm.bikonoo.com/api/163_music.php?ids={id}&level=lossless&type=json"
+            )),
+        ),
+        ("Kugou", Kugou),
+        (
+            "Qijieya",
+            Mirror(format!("https://api.qijieya.cn/meting/?type=url&id={id}")),
+        ),
+        (
+            "GD Studio",
+            Mirror(format!(
+                "https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={id}&br=999"
+            )),
+        ),
+    ];
+    let stats = source_health::snapshot();
+    providers.retain(|(name, provider)| {
+        (proxy.is_some() || !matches!(provider, Bilibili))
+            && source_health::priority(stats.get(name)).is_some()
+    });
+    providers.sort_by_key(|(name, _)| source_health::priority(stats.get(name)));
+    let mut probes = tokio::task::JoinSet::new();
+    // 每批两路错峰启动，最晚一路 800ms 即可开始。只在主任务为胜出的地址签发代理。
+    for (index, (name, provider)) in providers.into_iter().enumerate() {
+        let query = parsed.clone();
+        probes.spawn(async move {
+            if index >= 2 {
+                tokio::time::sleep(Duration::from_millis(200 * (index as u64 / 2))).await;
+            }
+            let started = Instant::now();
+            let video = matches!(provider, Bilibili);
+            let limit = match provider {
+                Kuwo | Bilibili => 4000,
+                _ => 2500,
+            };
+            let result = timeout(Duration::from_millis(limit), async {
+                match provider {
+                    Mirror(ep) => query_single_ncm_endpoint(client, &ep, duration).await,
+                    Kuwo => resolve_from_bodian_and_kuwo(client, &query, duration).await,
+                    Bilibili => resolve_from_bilibili(client, &query, duration).await,
+                    Migu => resolve_from_migu(client, &query, duration).await,
+                    Kugou => resolve_from_kugou(client, &query, duration).await,
+                }
+            })
+            .await
+            .unwrap_or(Err(Outcome::Timeout));
+            (name, video, started.elapsed(), result)
+        });
     }
-    // 第二批音源并发，单路超时或无结果时继续等其余请求，成功后丢弃其他 future。
-    let bilibili = async {
-        let proxy = proxy?;
-        let url = timeout(
-            Duration::from_secs(4),
-            resolve_from_bilibili(&client, &parsed, duration),
-        )
-        .await
-        .ok()??;
-        proxy.proxy_url(&url, Some("https://www.bilibili.com/"))
-    };
-    let migu = async {
-        timeout(
-            Duration::from_secs(2),
-            resolve_from_migu(&client, &parsed, duration),
-        )
-        .await
-        .ok()
-        .flatten()
-        .and_then(playable)
-    };
-    let kugou = async {
-        timeout(
-            Duration::from_secs(2),
-            resolve_from_kugou(&client, &parsed, duration),
-        )
-        .await
-        .ok()
-        .flatten()
-        .and_then(playable)
-    };
-    tokio::select! {
-        Some(url) = bilibili => Some(url),
-        Some(url) = migu => Some(url),
-        Some(url) = kugou => Some(url),
-        else => None,
+    while let Some(task) = probes.join_next().await {
+        let Ok((name, video, elapsed, result)) = task else {
+            continue;
+        };
+        let playable = result.and_then(|url| {
+            if video {
+                proxy.and_then(|p| p.proxy_url(&url, Some("https://www.bilibili.com/")))
+            } else {
+                ensure_safe_https_or_proxy(&url, proxy)
+            }
+            .ok_or(Outcome::Unplayable)
+        });
+        source_health::record(
+            name,
+            playable.as_ref().err().copied().unwrap_or(Outcome::Ready),
+            elapsed,
+            true,
+        );
+        if let Ok(url) = playable {
+            return Some(url);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_requires_artist_version_and_duration() {
+        let q = parse_song_query("說好不哭", "周杰倫 / 阿信");
+        assert!(matches_recording(&q, "说好不哭", "周杰伦", 201, Some(200)));
+        assert!(!matches_recording(&q, "说好不哭", "别人", 200, Some(200)));
+        assert!(!matches_recording(&q, "说好不哭", "阿信", 180, Some(200)));
+        for tag in ["Live", "伴奏", "翻唱", "Remix", "Acoustic"] {
+            assert!(!matches_recording(
+                &q,
+                &format!("说好不哭 ({tag})"),
+                "阿信",
+                200,
+                Some(200)
+            ));
+        }
+        let short = parse_song_query("Alive", "A");
+        assert!(!short.is_live);
+        assert!(matches_recording(&short, "Alive", "A", 31, Some(30)));
     }
 }

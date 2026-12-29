@@ -490,6 +490,7 @@ impl Session {
             return;
         };
         let req = PlayRequest {
+            preference: self.audio_preference,
             request: self.playback.request,
             track_id: row.id.clone(),
             cloud_id: self.pages.cloud_recording(row),
