@@ -12,6 +12,7 @@ pub enum Outcome {
     Network,
     Timeout,
     Http(u16),
+    Challenge,
     Invalid,
     NoMatch,
     Unplayable,
@@ -35,6 +36,8 @@ impl From<reqwest::Error> for Outcome {
 pub struct Stats {
     pub attempts: u64,
     pub ready: u64,
+    pub started: u64,
+    pub start_errors: u64,
     pub last: Outcome,
     pub last_ms: u64,
     pub average_ms: u64,
@@ -65,7 +68,7 @@ impl Stats {
         // 缺歌、无权限和试听是曲目级结果。限流立即退避，其余服务故障连续三次才暂停。
         self.retry = None;
         match result {
-            Outcome::Http(429 | 412) => self.failures = 3,
+            Outcome::Http(429 | 412) | Outcome::Challenge => self.failures = 3,
             Outcome::Network | Outcome::Timeout | Outcome::Invalid | Outcome::Http(500..=599) => {
                 self.failures += 1;
             }
@@ -92,6 +95,8 @@ pub fn record(name: &'static str, outcome: Outcome, elapsed: Duration, fallback:
         .or_insert(Stats {
             attempts: 0,
             ready: 0,
+            started: 0,
+            start_errors: 0,
             last: outcome,
             last_ms: 0,
             average_ms: 0,
@@ -106,6 +111,17 @@ pub fn record(name: &'static str, outcome: Outcome, elapsed: Duration, fallback:
         );
 }
 
+/// 只统计播放器确认的首次起播或起播前失败，主动切歌不计入。
+pub fn record_start(name: &'static str, success: bool) {
+    if let Some(s) = STATS.lock().unwrap().get_mut(name) {
+        if success {
+            s.started += 1;
+        } else {
+            s.start_errors += 1;
+        }
+    }
+}
+
 // 排序只使用已完成的解析。给新渠道保留机会，冷却结束的渠道优先复探。
 pub(crate) fn priority(stats: Option<&Stats>) -> Option<u64> {
     let Some(s) = stats else { return Some(1000) };
@@ -115,7 +131,8 @@ pub(crate) fn priority(stats: Option<&Stats>) -> Option<u64> {
     Some(
         s.average_ms.min(2000)
             + 1600 * (s.attempts - s.ready) / (s.attempts + 1)
-            + 600 * u64::from(s.failures),
+            + 600 * u64::from(s.failures)
+            + 2000 * s.start_errors / (s.started + s.start_errors + 1),
     )
 }
 
@@ -128,6 +145,8 @@ mod tests {
         let mut s = Stats {
             attempts: 0,
             ready: 0,
+            started: 0,
+            start_errors: 0,
             last: Outcome::Ready,
             last_ms: 0,
             average_ms: 0,

@@ -454,6 +454,7 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                         "lossless" => tr("网易云 · 无损", "NetEase · Lossless"),
                         "Migu" => tr("咪咕", "Migu"),
                         "Kugou" => tr("酷狗", "Kugou"),
+                        "QQ Music" => tr("QQ 音乐", "QQ Music"),
                         "Kuwo / Bodian" => tr("酷我 / 波点", "Kuwo / Bodian"),
                         _ => name,
                     };
@@ -464,13 +465,19 @@ pub fn settings_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -
                         Outcome::Credentials => tr("登录失效", "Signed out"),
                         Outcome::Network => tr("网络错误", "Network error"),
                         Outcome::Timeout => tr("超时", "Timeout"),
+                        Outcome::Challenge => tr("需要验证", "Verification required"),
                         Outcome::Http(code) => &format!("HTTP {code}"),
                         Outcome::Invalid => tr("响应异常", "Invalid response"),
                         Outcome::NoMatch => tr("未匹配", "No match"),
                         Outcome::Unplayable => tr("地址无效", "Invalid URL"),
                     };
                     let pause = if stat.remaining().is_zero() { "" } else { tr(" · 暂停中", " · Cooling down") };
-                    rows.push(setting_row(title, &format!("{status} · {} ms{pause}", stat.last_ms),
+                    let mut description = format!("{status} · {} ms{pause}", stat.last_ms);
+                    let loads = stat.started + stat.start_errors;
+                    if loads > 0 {
+                        description.push_str(&format!(" · {} {}/{loads}", tr("起播", "Started"), stat.started));
+                    }
+                    rows.push(setting_row(title, &description,
                         keycap(&format!("{} / {}", stat.ready, stat.attempts), palette), palette));
                 }
             }

@@ -1,4 +1,5 @@
 use crate::proxy::ProxyServer;
+use serde_json::Value;
 use crate::source_health::{self, Outcome};
 use std::time::Instant;
 use std::sync::LazyLock;
@@ -298,6 +299,10 @@ fn versions(title: &str) -> [bool; 5] {
     ]
 }
 
+fn duration_matches(seconds: u64, target: Option<u64>) -> bool {
+    target.is_none_or(|t| t == 0 || seconds == 0 || seconds.abs_diff(t) <= (t / 20).clamp(3, 12))
+}
+
 fn matches_recording(
     query: &ParsedSong,
     title: &str,
@@ -310,8 +315,7 @@ fn matches_recording(
     if name.is_empty()
         || name != norm(&query.main_title)
         || versions(title) != versions(&query.raw_title)
-        || target
-            .is_some_and(|t| t > 0 && seconds > 0 && seconds.abs_diff(t) > (t / 20).clamp(3, 12))
+        || !duration_matches(seconds, target)
     {
         return false;
     }
@@ -688,6 +692,54 @@ async fn query_single_ncm_endpoint(
     }
 }
 
+// WBI 使用导航接口返回的公开图片名。只缓存本进程的派生值，不持久化访客标识。
+async fn bili_key(client: &reqwest::Client) -> Result<String, Outcome> {
+    static CACHE: tokio::sync::Mutex<Option<(Instant, String)>> =
+        tokio::sync::Mutex::const_new(None);
+    let mut cached = CACHE.lock().await;
+    if let Some((at, key)) = &*cached
+        && at.elapsed() < Duration::from_secs(1800)
+    {
+        return Ok(key.clone());
+    }
+    let nav = json_response(
+        client
+            .get("https://api.bilibili.com/x/web-interface/nav")
+            .header("Referer", "https://www.bilibili.com/"),
+    )
+    .await?;
+    let mut names = String::new();
+    for field in ["img_url", "sub_url"] {
+        let name = nav["data"]["wbi_img"][field]
+            .as_str()
+            .and_then(|url| url.rsplit('/').next())
+            .and_then(|file| file.split('.').next())
+            .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or(Outcome::Invalid)?;
+        names.push_str(name);
+    }
+    let order = [
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19,
+        29, 28, 14, 39, 12, 38, 41, 13,
+    ];
+    let key: String = order
+        .into_iter()
+        .map(|i| char::from(names.as_bytes()[i]))
+        .collect();
+    *cached = Some((Instant::now(), key.clone()));
+    Ok(key)
+}
+
+fn bili_search_url(keyword: &str, key: &str, timestamp: u64) -> String {
+    let cleaned = keyword.replace(['!', '\'', '(', ')', '*'], "");
+    let query = format!(
+        "keyword={}&page=1&search_type=video&wts={timestamp}",
+        urlencoding::encode(&cleaned)
+    );
+    let digest = Md5::digest(format!("{query}{key}").as_bytes());
+    format!("https://api.bilibili.com/x/web-interface/wbi/search/type?{query}&w_rid={digest:x}")
+}
+
 /// B 站搜索需要同时核对歌手、标题、版本及时长。
 async fn resolve_from_bilibili(
     client: &reqwest::Client,
@@ -732,26 +784,23 @@ async fn resolve_from_bilibili(
     }
 
     let mut failure = Outcome::NoMatch;
+    let key = bili_key(client).await?;
     for keyword in &search_queries {
-        let search_url = format!(
-            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword={}&page=1",
-            urlencoding::encode(keyword)
-        );
-
-        let mut buvid_hasher = Md5::new();
-        buvid_hasher.update(format!("splayer_{}", parsed.simp_main_title).as_bytes());
-        let buvid = format!("{:x}infoc", buvid_hasher.finalize());
-        let cookie = format!("buvid3={}; b_nut=1700000000; CURRENT_FNVAL=4048", buvid);
-
-        let search_res = client
-            .get(&search_url)
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-            .header("Referer", "https://www.bilibili.com/")
-            .header("Cookie", cookie)
-            .timeout(std::time::Duration::from_millis(3000))
-            .send()
-            .await?.error_for_status()?;
-        let json = search_res.json::<serde_json::Value>().await?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let json = json_response(
+            client.get(bili_search_url(keyword, &key, timestamp))
+                .header("Referer", "https://www.bilibili.com/")
+        ).await?;
+        match json["code"].as_i64() {
+            Some(0) => {}
+            Some(-412 | -352) => return Err(Outcome::Challenge),
+            Some(-403) => return Err(Outcome::Restricted),
+            _ => return Err(Outcome::Invalid),
+        }
+        // B 站也会在 code=0 时返回验证凭据，此时停止后续关键词请求。
+        if json["data"]["v_voucher"].is_string() {
+            return Err(Outcome::Challenge);
+        }
         let list = json["data"]["result"].as_array().ok_or(Outcome::Invalid)?;
 
         let mut candidates: Vec<(i32, String)> = Vec::new();
@@ -1008,138 +1057,316 @@ async fn resolve_from_bilibili(
     Err(failure)
 }
 
-/// 4. 咪咕音乐备用源引擎
+fn keyword(parsed: &ParsedSong) -> String {
+    format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist)
+}
+
+async fn json_response(request: reqwest::RequestBuilder) -> Result<Value, Outcome> {
+    Ok(request.send().await?.error_for_status()?.json().await?)
+}
+
+async fn verified(
+    client: &reqwest::Client,
+    url: &str,
+    duration: Option<u64>,
+) -> Result<String, Outcome> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| Outcome::Invalid)?;
+    if !matches!(parsed.scheme(), "https" | "http")
+        || !parsed.domain().is_some_and(|host| {
+            host == "api.i-meto.com" || host == "dl.stream.qqmusic.qq.com"
+                || host.ends_with(".migu.cn") || host.ends_with(".kugou.com")
+        })
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(Outcome::Invalid);
+    }
+    if verify_audio_url(client, url, duration).await {
+        Ok(url.to_owned())
+    } else {
+        Err(Outcome::Unplayable)
+    }
+}
+
+fn meting_link<'a>(data: &'a Value, parsed: &ParsedSong, id: &str) -> Result<&'a str, Outcome> {
+    let item = data
+        .as_array()
+        .ok_or(Outcome::Invalid)?
+        .first()
+        .ok_or(Outcome::NoMatch)?;
+    if !matches_recording(
+        parsed,
+        item["title"]
+            .as_str()
+            .or(item["name"].as_str())
+            .unwrap_or(""),
+        item["author"]
+            .as_str()
+            .or(item["artist"].as_str())
+            .unwrap_or(""),
+        0,
+        None,
+    ) {
+        return Err(Outcome::NoMatch);
+    }
+    // 只接受同站签发且与本次歌曲 ID 一致的回调，不拼接或记录鉴权参数。
+    let url = item["url"].as_str().ok_or(Outcome::Unplayable)?;
+    let link = reqwest::Url::parse(url).map_err(|_| Outcome::Invalid)?;
+    let has =
+        |key: &str, expected: &str| link.query_pairs().any(|(k, v)| k == key && v == expected);
+    if link.scheme() != "https"
+        || link.domain() != Some("api.i-meto.com")
+        || link.path() != "/meting/api"
+        || !has("server", "netease")
+        || !has("type", "url")
+        || !has("id", id)
+    {
+        return Err(Outcome::Invalid);
+    }
+    Ok(url)
+}
+
+async fn resolve_meting(
+    client: &reqwest::Client,
+    parsed: &ParsedSong,
+    id: &str,
+    duration: Option<u64>,
+) -> Result<String, Outcome> {
+    let data = json_response(client.get("https://api.i-meto.com/meting/api").query(&[
+        ("server", "netease"),
+        ("type", "song"),
+        ("id", id),
+    ]))
+    .await?;
+    verified(client, meting_link(&data, parsed, id)?, duration).await
+}
+
+fn migu_link(data: &Value) -> Result<&str, Outcome> {
+    if seconds(&data["auditionsLength"]) > 0 {
+        return Err(Outcome::Trial);
+    }
+    if seconds(&data["cannotCode"]) > 0 {
+        return Err(Outcome::Restricted);
+    }
+    data["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(Outcome::Unplayable)
+}
+
 async fn resolve_from_migu(
     client: &reqwest::Client,
     parsed: &ParsedSong,
-    target_dur: Option<u64>,
+    duration: Option<u64>,
 ) -> Result<String, Outcome> {
+    const FILTER: &str = "{'song': 1, 'album': 0, 'singer': 0, 'tagSong': 1, 'mvSong': 0, 'bestShow': 1}";
+    let songs = json_response(
+        client.get("https://c.musicapp.migu.cn/v1.0/content/search_all.do")
+            .query(&[
+                ("text", keyword(parsed).as_str()),
+                ("pageNo", "1"),
+                ("pageSize", "8"),
+                ("isCopyright", "1"),
+                ("sort", "1"),
+                ("searchSwitch", FILTER),
+            ]),
+    ).await?;
     let mut failure = Outcome::NoMatch;
-    let keyword = format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist);
-    let search_url = format!(
-        "https://m.music.migu.cn/migu/remoting/scr_search_tag?rows=5&type=2&keyword={}&pgc=1",
-        urlencoding::encode(&keyword)
-    );
-
-    let res = client
-        .get(&search_url)
-        .header("Referer", "https://m.music.migu.cn")
-        .header(
-            "User-Agent",
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)",
-        )
-        .timeout(std::time::Duration::from_millis(2500))
-        .send()
-        .await?
-        .error_for_status()?;
-
-    let val = res.json::<serde_json::Value>().await?;
-    let musics = val["musics"].as_array().ok_or(Outcome::Invalid)?;
-
-    for m in musics {
-        let title = m["songName"]
-            .as_str()
-            .or_else(|| m["name"].as_str())
-            .unwrap_or("");
-        let artist = m["singerName"]
-            .as_str()
-            .or_else(|| m["singer"].as_str())
-            .unwrap_or("");
-        if !matches_recording(parsed, title, artist, seconds(&m["duration"]), target_dur) {
+    for song in songs["songResultData"]["result"]
+        .as_array()
+        .ok_or(Outcome::Invalid)?
+    {
+        let Some(singers) = song["singers"].as_array() else {
+            continue;
+        };
+        let artist = singers
+            .iter()
+            .filter_map(|s| s["name"].as_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !matches_recording(
+            parsed,
+            song["name"].as_str().unwrap_or(""),
+            &artist,
+            0,
+            duration,
+        ) {
             continue;
         }
-        failure = Outcome::Unplayable;
-        if let Some(mp3) = m.get("mp3").and_then(|v| v.as_str())
-            && mp3.starts_with("http")
-            && verify_audio_url(client, mp3, target_dur).await
+        let (Some(content), Some(copyright)) =
+            (song["contentId"].as_str(), song["copyrightId"].as_str())
+        else {
+            continue;
+        };
+        let result = json_response(
+            client
+                .get("https://app.c.vip.migu.cn/strategy/pc/listen/v1.0")
+                .header("Channel", "014X031")
+                .query(&[
+                    ("contentId", content),
+                    ("copyrightId", copyright),
+                    ("resourceType", "2"),
+                    ("toneFlag", "PQ"),
+                ]),
+        )
+        .await?;
+        let data = &result["data"];
+        if !data.is_object() {
+            return Err(Outcome::Invalid);
+        }
+        // 搜索页没有时长，取播放响应里的录音信息再核对一次。
+        let track = &data["song"];
+        if track["contentId"].as_str().is_some_and(|id| id != content)
+            || !matches_recording(
+                parsed,
+                track["songName"].as_str().unwrap_or_default(),
+                &artist,
+                seconds(&track["duration"]),
+                duration,
+            )
         {
-            return Ok(mp3.to_string());
+            continue;
+        }
+        match migu_link(data) {
+            Ok(url) => return verified(client, url, duration).await,
+            Err(reason) => failure = reason,
         }
     }
-
     Err(failure)
 }
 
-/// 5. 酷狗音乐备用源引擎
+async fn resolve_qq(
+    client: &reqwest::Client,
+    parsed: &ParsedSong,
+    duration: Option<u64>,
+) -> Result<String, Outcome> {
+    let search = json_response(
+        client
+            .get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg")
+            .header("Referer", "https://y.qq.com/")
+            .query(&[("key", keyword(parsed).as_str()), ("format", "json")]),
+    )
+    .await?;
+    let list = search["data"]["song"]["itemlist"]
+        .as_array()
+        .ok_or(Outcome::Invalid)?;
+    let ids: Vec<_> = list
+        .iter()
+        .filter(|s| {
+            matches_recording(
+                parsed,
+                s["name"].as_str().unwrap_or(""),
+                s["singer"].as_str().unwrap_or(""),
+                seconds(&s["interval"]),
+                duration,
+            )
+        })
+        .filter_map(|s| s["mid"].as_str())
+        .filter(|s| !s.is_empty())
+        .take(3)
+        .collect();
+    if ids.is_empty() {
+        return Err(Outcome::NoMatch);
+    }
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes).map_err(|_| Outcome::Invalid)?;
+    let request = serde_json::json!({
+        "comm":{"ct":24,"cv":0},
+        "req_1":{"module":"vkey.GetVkeyServer","method":"CgiGetVkey",
+            "param":{"guid":u32::from_le_bytes(bytes).to_string(),"songmid":ids,
+                "songtype":vec![0;ids.len()],"uin":"0","loginflag":0,"platform":"20"}}
+    });
+    let response = json_response(
+        client
+            .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
+            .header("Referer", "https://y.qq.com/")
+            .json(&request),
+    )
+    .await?;
+    let items = response["req_1"]["data"]["midurlinfo"]
+        .as_array()
+        .ok_or(Outcome::Invalid)?;
+    for item in items {
+        let Some(path) = item["purl"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if item["songmid"]
+            .as_str()
+            .is_some_and(|mid| !ids.contains(&mid))
+            || path.starts_with("RS02")
+        {
+            continue;
+        }
+        let url = format!(
+            "https://dl.stream.qqmusic.qq.com/{}",
+            path.trim_start_matches('/')
+        );
+        return verified(client, &url, duration).await;
+    }
+    Err(Outcome::Restricted)
+}
+
 async fn resolve_from_kugou(
     client: &reqwest::Client,
     parsed: &ParsedSong,
     target_dur: Option<u64>,
 ) -> Result<String, Outcome> {
+    let result = json_response(
+        client
+            .get("https://songsearch.kugou.com/song_search_v2")
+            .query(&[
+                ("keyword", keyword(parsed).as_str()),
+                ("page", "1"),
+                ("pagesize", "10"),
+            ]),
+    )
+    .await?;
+    let songs = result["data"]["lists"].as_array().ok_or(Outcome::Invalid)?;
     let mut failure = Outcome::NoMatch;
-    let keyword = format!("{} {}", parsed.simp_main_title, parsed.simp_main_artist);
-    let search_url = format!(
-        "https://mobilecdn.kugou.com/api/v3/search/song?keyword={}&page=1&pagesize=5",
-        urlencoding::encode(&keyword)
-    );
-
-    let res = client
-        .get(&search_url)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-        .timeout(std::time::Duration::from_millis(2500))
-        .send()
-        .await?
-        .error_for_status()?;
-
-    let val = res.json::<serde_json::Value>().await?;
-    let lists = val["data"]["info"].as_array().ok_or(Outcome::Invalid)?;
-
-    for song in lists {
-        let (artist, title) = song["filename"]
-            .as_str()
-            .and_then(|f| f.split_once(" - "))
-            .unwrap_or_default();
+    for song in songs {
         if !matches_recording(
             parsed,
-            song["songname"].as_str().unwrap_or(title),
-            song["singername"].as_str().unwrap_or(artist),
-            seconds(&song["duration"]),
+            song["SongName"].as_str().unwrap_or(""),
+            song["SingerName"].as_str().unwrap_or(""),
+            seconds(&song["Duration"]),
             target_dur,
         ) {
             continue;
         }
-        failure = Outcome::Unplayable;
-        let hash = song
-            .get("320hash")
-            .or_else(|| song.get("sqhash"))
-            .or_else(|| song.get("hash"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let album_id = song.get("album_id").and_then(|v| v.as_str()).unwrap_or("0");
-        if hash.is_empty() {
+        let Some(hash) = ["FileHash", "HQFileHash", "SQFileHash"]
+            .into_iter()
+            .filter_map(|field| song[field].as_str())
+            .find(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        let hash = hash.to_ascii_lowercase();
+        let key = format!("{:x}", Md5::digest(format!("{hash}kgcloudv2").as_bytes()));
+        let album = seconds(&song["AlbumID"]).to_string();
+        let response = json_response(client.get("https://trackercdn.kugou.com/i/v2/").query(&[
+            ("key", key.as_str()),
+            ("hash", &hash),
+            ("appid", "1005"),
+            ("pid", "2"),
+            ("cmd", "25"),
+            ("behavior", "play"),
+            ("album_id", &album),
+        ]))
+        .await?;
+        if !duration_matches(seconds(&response["timeLength"]), target_dur) {
             continue;
         }
-
-        let mut hasher = Md5::new();
-        hasher.update(format!("{}kgcloudv2", hash.to_lowercase()).as_bytes());
-        let key = format!("{:x}", hasher.finalize());
-
-        let play_url = format!(
-            "https://trackercdn.kugou.com/i/v2/?key={}&hash={}&appid=1005&pid=2&cmd=25&behavior=play&album_id={}",
-            key,
-            hash.to_lowercase(),
-            album_id
-        );
-
-        if let Ok(play_res) = client
-            .get(&play_url)
-            .timeout(std::time::Duration::from_millis(2000))
-            .send()
-            .await
-            && let Ok(play_val) = play_res.json::<serde_json::Value>().await
-            && let Some(urls) = play_val.get("url").and_then(|u| u.as_array())
-        {
-            for u in urls {
-                if let Some(u_str) = u.as_str()
-                    && u_str.starts_with("http")
-                    && verify_audio_url(client, u_str, target_dur).await
-                {
-                    return Ok(u_str.to_string());
+        failure = Outcome::Restricted;
+        if let Some(urls) = response["url"].as_array() {
+            for url in urls.iter().filter_map(Value::as_str).take(2) {
+                match verified(client, url, target_dur).await {
+                    Ok(url) => return Ok(url),
+                    Err(reason) => failure = reason,
                 }
             }
         }
     }
-
     Err(failure)
 }
 
@@ -1152,6 +1379,8 @@ static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
 
 enum Provider {
     Mirror(String),
+    Meting(String),
+    Qq,
     Kuwo,
     Bilibili,
     Migu,
@@ -1165,12 +1394,29 @@ pub async fn resolve_source(
     song_id: &str,
     proxy: Option<&ProxyServer>,
 ) -> Option<String> {
+    resolve_named_source(title, artist, duration, song_id, proxy)
+        .await
+        .map(|(_, url)| url)
+}
+
+pub async fn resolve_named_source(
+    title: &str,
+    artist: &str,
+    duration: Option<u64>,
+    song_id: &str,
+    proxy: Option<&ProxyServer>,
+) -> Option<(&'static str, String)> {
     let client = CLIENT.as_ref()?;
     let parsed = parse_song_query(title, artist);
     let id = urlencoding::encode(song_id);
     use Provider::*;
     let mut providers = vec![
         ("Kuwo / Bodian", Kuwo),
+        ("Migu", Migu),
+        ("Kugou", Kugou),
+        ("QQ Music", Qq),
+        ("Meting", Meting(song_id.to_owned())),
+        ("Bilibili", Bilibili),
         (
             "Byfuns",
             Mirror(format!("https://api.byfuns.top/1/?id={id}&level=lossless")),
@@ -1179,21 +1425,18 @@ pub async fn resolve_source(
             "Injahow",
             Mirror(format!("https://api.injahow.cn/meting/?type=url&id={id}")),
         ),
-        ("Bilibili", Bilibili),
         (
             "Baka",
             Mirror(format!(
                 "https://api.baka.plus/meting/?type=url&id={id}&br=999"
             )),
         ),
-        ("Migu", Migu),
         (
             "Bikonoo",
             Mirror(format!(
                 "https://ncm.bikonoo.com/api/163_music.php?ids={id}&level=lossless&type=json"
             )),
         ),
-        ("Kugou", Kugou),
         (
             "Qijieya",
             Mirror(format!("https://api.qijieya.cn/meting/?type=url&id={id}")),
@@ -1212,7 +1455,7 @@ pub async fn resolve_source(
     });
     providers.sort_by_key(|(name, _)| source_health::priority(stats.get(name)));
     let mut probes = tokio::task::JoinSet::new();
-    // 每批两路错峰启动，最晚一路 800ms 即可开始。只在主任务为胜出的地址签发代理。
+    // 每批两路错峰启动，最晚一路 1 秒即可开始。只在主任务为胜出的地址签发代理。
     for (index, (name, provider)) in providers.into_iter().enumerate() {
         let query = parsed.clone();
         probes.spawn(async move {
@@ -1222,11 +1465,13 @@ pub async fn resolve_source(
             let started = Instant::now();
             let video = matches!(provider, Bilibili);
             let limit = match provider {
-                Kuwo | Bilibili => 4000,
+                Kuwo | Bilibili | Meting(_) => 4000,
                 _ => 2500,
             };
             let result = timeout(Duration::from_millis(limit), async {
                 match provider {
+                    Meting(id) => resolve_meting(client, &query, &id, duration).await,
+                    Qq => resolve_qq(client, &query, duration).await,
                     Mirror(ep) => query_single_ncm_endpoint(client, &ep, duration).await,
                     Kuwo => resolve_from_bodian_and_kuwo(client, &query, duration).await,
                     Bilibili => resolve_from_bilibili(client, &query, duration).await,
@@ -1258,7 +1503,7 @@ pub async fn resolve_source(
             true,
         );
         if let Ok(url) = playable {
-            return Some(url);
+            return Some((name, url));
         }
     }
     None
@@ -1267,6 +1512,21 @@ pub async fn resolve_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_trial_and_mismatched_callback() {
+        use serde_json::json;
+        assert_eq!(migu_link(&json!({"auditionsLength":"60","url":"sample"})), Err(Outcome::Trial));
+        assert_eq!(migu_link(&json!({"cannotCode":440013})), Err(Outcome::Restricted));
+        assert_eq!(migu_link(&json!({"url":"available"})), Ok("available"));
+        let song = parse_song_query("示例", "歌手");
+        let url = "https://api.i-meto.com/meting/api?type=url&server=netease&id=123&auth=test";
+        let mut response = json!([{"title":"示例","author":"歌手","url":url}]);
+        assert_eq!(meting_link(&response, &song, "123"), Ok(url));
+        assert_eq!(meting_link(&response, &song, "42"), Err(Outcome::Invalid));
+        response[0]["url"] = json!(url.replace("api.i-meto.com", "localhost"));
+        assert_eq!(meting_link(&response, &song, "123"), Err(Outcome::Invalid));
+    }
 
     #[test]
     fn recording_requires_artist_version_and_duration() {

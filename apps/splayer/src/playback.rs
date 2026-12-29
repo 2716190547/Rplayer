@@ -22,6 +22,7 @@ pub(super) struct Playback {
     pub resolving: bool,
     pub quality: Option<&'static str>,
     trial: Option<ResolvedAudio>,
+    pending_provider: Option<&'static str>,
     automatic: bool,
     pub preloading: bool,
     stopped: bool,
@@ -39,6 +40,7 @@ impl Playback {
             notice: None,
             resolving: false,
             trial: None,
+            pending_provider: None,
             quality: None,
             automatic: false,
             preloading: true,
@@ -387,6 +389,7 @@ impl Session {
         }
         self.playback.resolving = false;
         self.playback.trial = None;
+        self.playback.pending_provider = None;
         self.playback.skip_at = None;
         self.playback.notice = None;
         if self.modal_kind == Some(ModalKind::Trial) {
@@ -561,6 +564,7 @@ impl Session {
 
     fn open_resolved(&mut self, result: ResolvedAudio) {
         self.online_source = Some(result.source);
+        self.playback.pending_provider = result.provider;
         self.playback.quality = result.quality;
         #[cfg(target_os = "android")]
         let source = crate::android::Source::Url(&result.url);
@@ -583,6 +587,10 @@ impl Session {
             .failed(p.request, failure, self.hub.queue.len(), p.now);
         if recovery == Recovery::Ignore {
             return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(name) = p.pending_provider.take() {
+            splayer_native::source_health::record_start(name, false);
         }
         p.resolving = false;
         self.audio.stop();
@@ -624,6 +632,10 @@ impl Session {
         self.hub.playing = self.audio.state == PlayerState::Playing;
         match self.audio.state {
             PlayerState::Playing if self.playback.requests.loaded(self.playback.request) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(name) = self.playback.pending_provider.take() {
+                    splayer_native::source_health::record_start(name, true);
+                }
                 if !self.playback.started
                     && self.record_history
                     && let Some(row) = self.hub.queue.current()

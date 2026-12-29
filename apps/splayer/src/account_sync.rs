@@ -87,6 +87,7 @@ pub struct PlayRequest {
 }
 
 pub struct ResolvedAudio {
+    pub provider: Option<&'static str>,
     pub url: String,
     pub source: AudioSource,
     pub quality: Option<&'static str>,
@@ -1351,6 +1352,7 @@ mod imp {
 
         fn trial() -> ResolvedAudio {
             ResolvedAudio {
+                provider: None,
                 url: "file:///rplayer-test-preview.wav".into(),
                 source: AudioSource::Trial,
                 quality: None,
@@ -2429,7 +2431,7 @@ mod online {
     async fn resolve_audio<
         'a,
         F: Future<Output = Result<Option<SongAudio>, AudioError>>,
-        U: Future<Output = Option<String>>,
+        U: Future<Output = Option<(&'static str, String)>>,
     >(
         id: &'a str,
         cloud_id: Option<&'a str>,
@@ -2496,6 +2498,7 @@ mod online {
             if audio.trial {
                 if candidate == id && trial.is_none() {
                     trial = Some(ResolvedAudio {
+                        provider: None,
                         url: audio.url,
                         source: AudioSource::Trial,
                         quality: None,
@@ -2509,6 +2512,7 @@ mod online {
                     AudioSource::Cloud
                 };
                 let resolved = ResolvedAudio {
+                    provider: Some(name),
                     url: audio.url,
                     source,
                     quality: audio.quality,
@@ -2538,9 +2542,10 @@ mod online {
         }
         // 官方与云盘都仅返回试听或不可用时，尝试多音源完整版回退，不掩盖凭据失效或断网无试听错误。
         if (trial.is_some() || error == AudioError::Restricted)
-            && let Some(url) = fallback().await
+            && let Some((provider, url)) = fallback().await
         {
             return Ok(ResolvedAudio {
+                provider: Some(provider),
                 url,
                 source: AudioSource::Fallback,
                 quality: None,
@@ -2606,7 +2611,7 @@ mod online {
             Some("99"),
             AudioPreference::Balanced,
             |id, _| std::future::ready(Ok(Some(song(id == "42")))),
-            || std::future::ready(Some("https://fallback.example/full".into())),
+            || std::future::ready(Some(("test", "https://fallback.example/full".into()))),
         )
         .await
         .unwrap();
@@ -2620,7 +2625,7 @@ mod online {
             None,
             AudioPreference::Balanced,
             |_, _| std::future::ready(Ok(Some(song(true)))),
-            || std::future::ready(Some("https://fallback.example/full".into())),
+            || std::future::ready(Some(("test", "https://fallback.example/full".into()))),
         )
         .await
         .unwrap();
@@ -2695,7 +2700,7 @@ mod online {
             req.cloud_id.as_deref(),
             req.preference,
             |id, level| client.song_url(id, level),
-            || splayer_native::unm::resolve_source(
+            || splayer_native::unm::resolve_named_source(
                 &req.title,
                 &req.artist,
                 req.duration_secs,
