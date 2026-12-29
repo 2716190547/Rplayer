@@ -34,9 +34,6 @@ impl Audio {
 
     fn from_player(player: Player) -> Self {
         player.set_volume(0.25);
-        // iOS 锁屏验证使用 20 秒合成样本，循环由后端维持，不依赖前台绘制。
-        #[cfg(target_os = "ios")]
-        player.set_looping(true);
         #[cfg(not(target_os = "android"))]
         player.preload();
         Self {
