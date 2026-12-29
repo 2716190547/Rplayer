@@ -1472,9 +1472,6 @@ impl Session {
     }
 
     fn dismiss(&mut self, tx: &mut Tx, navigate_back: bool) -> bool {
-        if self.song_menu.take().is_some() {
-            return true;
-        }
         if self.modal.is_some() || self.modal_kind.is_some() {
             if matches!(self.modal_kind, Some(ModalKind::CloseConfirm { .. })) {
                 tx.cancel_quit();
@@ -1487,6 +1484,8 @@ impl Session {
             self.modal = None;
             self.modal_kind = None;
             self.close_remember = false;
+        } else if self.song_menu.take().is_some() {
+            return true;
         } else if self.full_more_open {
             self.full_more_open = false;
         } else if self.comments.is_some() {
@@ -1725,10 +1724,11 @@ fn mobile_shell(
 ) -> El {
     let layout = LayoutClass::Compact;
     let [top, right, bottom, left] = safe;
+    let dock_h = MOBILE_DOCK_H + (MOBILE_DOCK_GAP - bottom).max(0.0);
     // 横屏键盘弹出后若连一行都放不下，先给搜索结果让出空间。
-    let show_dock = usable_h >= MOBILE_HEADER_H + MOBILE_DOCK_H + 56.0;
+    let show_dock = usable_h >= MOBILE_HEADER_H + dock_h + 56.0;
     let reserved = if show_dock {
-        MOBILE_DOCK_H - MOBILE_DOCK_OVERLAP
+        dock_h - MOBILE_DOCK_OVERLAP
     } else {
         0.0
     };
@@ -1750,7 +1750,7 @@ fn mobile_shell(
         );
     if show_dock {
         let dock_w = (usable_w - 2.0 * MOBILE_DOCK_INSET).max(1.0);
-        let dock_y = top + usable_h - MOBILE_DOCK_H;
+        let dock_y = top + usable_h - dock_h;
         root = root
             .child(
                 el().absolute(left, dock_y)
@@ -1980,39 +1980,44 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         ));
     }
     if let Some(modal) = render_modal(s, &strings, palette, usable_w, usable_h) {
+        // 遮罩覆盖整个窗口，只有卡片避让安全区和键盘。系统返回也要在模态范围内接收。
         root = root.child(
-            el().absolute(left, top)
-                .size(usable_w, usable_h)
-                .child(modal),
+            modal
+                .pt(top)
+                .pr(right)
+                .pb(bottom)
+                .pl(left)
+                .modal_tx(false, |state: &mut State, tx| {
+                    if let Some(s) = state {
+                        s.dismiss(tx, false);
+                    }
+                })
+                .on_back_gesture(handle_back),
         );
-    }
-    // Rune 根据当前树上的手势处理器决定是否拦截 Android 系统返回。首页留给系统。
-    if s.song_menu.is_some()
-        || s.modal.is_some()
-        || s.modal_kind.is_some()
+    } else if s.song_menu.is_some()
         || s.queue_open
         || s.mobile_drawer_open
         || s.fullscreen
         || !s.pages.back_stack.is_empty()
     {
-        root = root.on_back_gesture(|state: &mut State, event, tx| {
-            if tx.text_focused() {
-                return false;
-            }
-            match event {
-                rune::BackGestureEvent::Committed => {
-                    let handled = state.as_mut().is_some_and(|s| s.dismiss(tx, true));
-                    if handled {
-                        // Rune 的系统返回绕过普通输入队列，宿主需要显式的动效请求。
-                        tx.animated();
-                    }
-                    handled
-                }
-                _ => true,
-            }
-        });
+        root = root.on_back_gesture(handle_back);
     }
     root
+}
+
+fn handle_back(state: &mut State, event: rune::BackGestureEvent, tx: &mut Tx) -> bool {
+    if tx.text_focused() {
+        return false;
+    }
+    if !matches!(event, rune::BackGestureEvent::Committed) {
+        return true;
+    }
+    let handled = state.as_mut().is_some_and(|s| s.dismiss(tx, true));
+    if handled {
+        // 系统返回绕过普通输入队列，宿主需要显式的动效请求。
+        tx.animated();
+    }
+    handled
 }
 
 fn desktop_shell(
@@ -2436,6 +2441,48 @@ mod tests {
         assert!(s.dismiss(&mut tx, true));
         assert_eq!(s.pages.page, PageId::Home);
         assert!(!s.dismiss(&mut tx, true));
+    }
+
+    #[test]
+    fn modal_covers_insets_and_blocks_background_input_until_back() {
+        use rune::TouchPhase;
+        let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
+        s.pages.page = PageId::Library;
+        load_demo_library(&mut s, 100);
+        let mut rt = Runtime::new(Some(s), view, (390.0, 844.0), Env::new(false, 2.0));
+        rt.set_safe_area([59.0, 0.0, 34.0, 0.0]);
+        rt.frame(0.0);
+        let (x, y) = rt.find("lib-row-t-00000-like").unwrap();
+        let (tx, ty) = rt.find("tab-home").unwrap();
+        rt.update(|state, _| state.as_mut().unwrap().modal_kind = Some(ModalKind::Trial));
+        advance_frames(&mut rt, 20);
+        assert_eq!(
+            rt.presented("modal-backdrop").unwrap().0,
+            [0.0, 0.0, 390.0, 844.0]
+        );
+        let ([_, top, _, height], _) = rt.presented("modal-card").unwrap();
+        assert!((top + height / 2.0 - (59.0 + 844.0 - 34.0) / 2.0).abs() < 1.0);
+        rt.touch(1, TouchPhase::Started, x, y, 0.4);
+        rt.touch(1, TouchPhase::Ended, x, y, 0.45);
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.wheel(x, y, -120.0);
+        for _ in 0..5 {
+            rt.key(rune::Key::Tab.into());
+            rt.frame(0.016);
+            assert!(matches!(
+                rt.presented_focus_key(),
+                Some("modal-close" | "trial-play" | "trial-next")
+            ));
+        }
+        let s = rt.state.as_ref().unwrap();
+        assert_eq!(s.pages.page, PageId::Library);
+        assert!(!s.pages.liked_ids.contains("t-00000"));
+        assert_eq!(s.modal_kind, Some(ModalKind::Trial));
+        assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+        advance_frames(&mut rt, 20);
+        assert_eq!(rt.find("lib-row-t-00000-like").unwrap(), (x, y));
+        assert!(rt.state.as_ref().unwrap().modal_kind.is_none());
     }
 
     #[test]
@@ -3205,7 +3252,10 @@ mod tests {
             let mut rt = Runtime::new(Some(s), view, (390.0, 580.0), Env::new(false, 2.0));
             rt.frame(0.0);
             let (x, y) = rt.find("ob-next").unwrap();
-            assert!(x < 390.0 && y + 18.0 <= 580.0 - MOBILE_DOCK_H, "{x} {y}");
+            assert!(
+                x < 390.0 && y + 18.0 <= 580.0 - MOBILE_DOCK_H - MOBILE_DOCK_GAP,
+                "{x} {y}"
+            );
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.016);
@@ -3835,7 +3885,7 @@ mod tests {
             (rt.find("mobile-tab-pill").unwrap().0 - rt.find("tab-liked").unwrap().0).abs() < 0.1
         );
         let ([_, y, _, height], _) = rt.presented("mobile-tab-bar").unwrap();
-        assert_eq!(y + height, 375.0 - 20.0 - MOBILE_DOCK_GAP);
+        assert_eq!(y + height, 375.0 - 20.0);
     }
 
     #[test]
@@ -3880,18 +3930,19 @@ mod tests {
     #[test]
     fn floating_dock_clears_last_virtual_row_and_keyboard() {
         use rune::TouchPhase;
-        for (w, h, keyboard) in [
-            (390.0, 844.0, 0.0),
+        for (w, h, bottom, keyboard) in [
+            (390.0, 844.0, 0.0, 0.0),
+            (390.0, 844.0, 34.0, 0.0),
             // 扣除安全区和页面边距后宽 470，卡片内的歌曲行宽 452，仍走紧凑布局。
-            (526.0, 844.0, 0.0),
-            (720.0, 375.0, 0.0),
-            (360.0, 640.0, 320.0),
+            (526.0, 844.0, 34.0, 0.0),
+            (720.0, 375.0, 20.0, 0.0),
+            (360.0, 640.0, 34.0, 320.0),
         ] {
             let mut s = Session::open("missing.wav".into(), Arc::new(|| {}));
             s.pages.page = PageId::Library;
             load_demo_library(&mut s, 10_000);
             let mut rt = Runtime::new(Some(s), view, (w, h), Env::new(false, 2.0));
-            rt.set_safe_area([24.0, 10.0, 34.0, 18.0]);
+            rt.set_safe_area([24.0, 10.0, bottom, 18.0]);
             rt.set_keyboard_inset(keyboard);
             rt.frame(0.0);
             rt.update(|_, tx| tx.scroll_into_view("lib-row-t-09999"));
@@ -3902,7 +3953,7 @@ mod tests {
             assert_eq!(left, 18.0 + MOBILE_DOCK_INSET);
             assert_eq!(left + width, w - 10.0 - MOBILE_DOCK_INSET);
             assert_eq!(top + height + MOBILE_DOCK_GAP, y);
-            assert_eq!(y + th + MOBILE_DOCK_GAP, h - keyboard.max(34.0));
+            assert_eq!(y + th, h - keyboard.max(bottom).max(MOBILE_DOCK_GAP));
             let ([_, row_y, _, row_h], _) = rt.presented("lib-row-t-09999").unwrap();
             let start = rt.presented("page-scroll").unwrap().0[1];
             assert!(

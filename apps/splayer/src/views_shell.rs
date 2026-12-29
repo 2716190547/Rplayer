@@ -27,8 +27,8 @@ const MOBILE_TAB_BAR_H: f32 = 56.0;
 pub const MOBILE_DOCK_OVERLAP: f32 = 24.0;
 pub const MOBILE_DOCK_INSET: f32 = 12.0;
 pub const MOBILE_DOCK_GAP: f32 = 8.0;
-// 包括两栏之间和导航下方的间距，系统安全区由外壳单独扣除。
-pub const MOBILE_DOCK_H: f32 = MOBILE_PLAYER_BAR_H + MOBILE_TAB_BAR_H + 2.0 * MOBILE_DOCK_GAP;
+// 只计入两栏之间的间距，底部留白由外壳与安全区合并计算。
+pub const MOBILE_DOCK_H: f32 = MOBILE_PLAYER_BAR_H + MOBILE_TAB_BAR_H + MOBILE_DOCK_GAP;
 pub const QUEUE_DRAWER_W: f32 = 304.0;
 
 pub fn sidebar(
