@@ -842,7 +842,6 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
     let progress_el = timeline(s, strings, palette, progress_w, 10.0, 3.0);
 
     let title = &s.playback_title(strings);
-    let playing = s.audio.state == PlayerState::Playing;
     let lyric = bar_lyric(s);
     let artist = lyric.as_deref().unwrap_or_else(|| s.current_artist());
     let is_liked = s.current_track_liked();
@@ -928,36 +927,23 @@ pub fn mobile_player_bar(s: &Session, strings: &Strings, palette: Palette, width
                                 }),
                         )
                         .child(
-                            icon_button_base(
+                            play_pause_button(
                                 "play",
-                                if playing { strings.pause } else { strings.play },
-                            )
-                            .size(36.0, 36.0)
-                            .radius(18.0)
-                            .center()
-                            .fill(Color::srgb(palette.accent))
-                            .press_scale(0.92)
-                            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-                            .child(swap_icon(
-                                if playing {
-                                    "mob-ic-pause"
-                                } else {
-                                    "mob-ic-play"
+                                s.play_label(strings),
+                                PlayButtonStyle {
+                                    size: 36.0,
+                                    icon_size: 16.0,
+                                    bg: palette.accent,
+                                    fg: palette.accent_ink,
+                                    shadow: (0.0, 0.0, Color::TRANSPARENT),
                                 },
-                                if playing {
-                                    &icons::PAUSE_FILLED
-                                } else {
-                                    &icons::PLAY_FILLED
+                                s.play_morph,
+                                |state: &mut State| {
+                                    if let Some(s) = state {
+                                        s.press();
+                                    }
                                 },
-                                16.0,
-                                palette.accent_ink,
-                                false,
-                            ))
-                            .on_press(|state: &mut State| {
-                                if let Some(s) = state {
-                                    s.press();
-                                }
-                            }),
+                            ),
                         )
                         .child(
                             icon_btn(
@@ -1016,7 +1002,6 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     let title = &s.playback_title(strings);
     let artist = s.current_artist();
     let is_liked = s.current_track_liked();
-    let playing = s.audio.state == PlayerState::Playing;
     let current_lyric = bar_lyric(s);
     let subline = current_lyric.as_deref().unwrap_or(artist);
 
@@ -1195,7 +1180,7 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
         )
         .child(play_pause_button(
             "play",
-            if playing { strings.pause } else { strings.play },
+            s.play_label(strings),
             PlayButtonStyle {
                 size: 46.0,
                 icon_size: 20.0,
@@ -2179,7 +2164,7 @@ pub fn full_player(
     let [safe_top, safe_right, safe_bottom, safe_left] = safe;
     let playing = s.audio.state == PlayerState::Playing;
     let title = s.current_title();
-    let artist = s.current_artist();
+    let artist = if s.buffering() { s.play_label(strings) } else { s.current_artist() };
     let album = s.current_album();
     let is_liked = s.current_track_liked();
     let (bg_base, bg_glow, cover_fg) =
@@ -2481,7 +2466,7 @@ pub fn full_player(
                     )
                     .child(play_pause_button(
                         "play",
-                        if playing { strings.pause } else { strings.play },
+                        s.play_label(strings),
                         PlayButtonStyle {
                             size: 58.0,
                             icon_size: 24.0,
@@ -2857,7 +2842,7 @@ pub fn full_player(
                 )
                 .child(play_pause_button(
                     "play",
-                    if playing { strings.pause } else { strings.play },
+                    s.play_label(strings),
                     PlayButtonStyle {
                         size: 52.0,
                         icon_size: 22.0,

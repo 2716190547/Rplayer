@@ -533,6 +533,24 @@ impl Session {
         }
     }
 
+    pub(super) fn resolve_lyrics(&mut self, request: Request, lines: Vec<lyrics::Line>) {
+        if request != self.playback.request || self.playback.stopped {
+            return;
+        }
+        if let Some(trial) = &mut self.playback.trial {
+            trial.lines = lines;
+        } else if self.online_source.is_some() {
+            // 等待期间导入的本地歌词优先，在线歌词留作恢复原文。
+            if let Some(original) = &mut self.original_lyrics {
+                *original = lines;
+            } else {
+                self.lines = lines;
+                self.line = None;
+                self.lyric_scroll_pending = true;
+            }
+        }
+    }
+
     pub(super) fn accept_trial(&mut self) {
         if let Some(audio) = self.playback.trial.take() {
             self.modal_kind = None;

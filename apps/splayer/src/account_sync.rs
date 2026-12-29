@@ -141,6 +141,7 @@ pub enum AccountEvent {
         splayer_core::requests::Request,
         Result<ResolvedAudio, &'static str>,
     ),
+    OnlineLyrics(splayer_core::requests::Request, Vec<lyrics::Line>),
     LikeSaved,
     PlaylistTrackAdded {
         playlist_id: String,
@@ -2574,25 +2575,22 @@ mod online {
 
     async fn play(
         client: &NeteaseClient,
-        req: PlayRequest,
+        req: &PlayRequest,
         proxy: Option<&ProxyServer>,
-    ) -> AccountEvent {
-        // 云盘与替代音源只替换音频，歌词、红心和评论仍使用用户点选的歌曲 ID。
-        let (audio, lyrics) = tokio::join!(
-            resolve_audio(
+    ) -> Result<ResolvedAudio, &'static str> {
+        let audio = resolve_audio(
+            &req.track_id,
+            req.cloud_id.as_deref(),
+            |id, level| client.song_url(id, level),
+            || splayer_native::unm::resolve_source(
+                &req.title,
+                &req.artist,
+                req.duration_secs,
                 &req.track_id,
-                req.cloud_id.as_deref(),
-                |id, level| client.song_url(id, level),
-                || splayer_native::unm::resolve_source(
-                    &req.title,
-                    &req.artist,
-                    req.duration_secs,
-                    &req.track_id,
-                    proxy,
-                ),
+                proxy,
             ),
-            client.song_lyric(&req.track_id),
-        );
+        )
+        .await;
         #[cfg(target_os = "windows")]
         let audio = audio.and_then(|mut audio| {
             let proxy = proxy.ok_or("本地音频代理未启动，无法播放在线音频")?;
@@ -2600,13 +2598,7 @@ mod online {
                 proxied_audio_url(&audio.url, audio.source, proxy).ok_or("无法生成本地音频地址")?;
             Ok(audio)
         });
-        AccountEvent::OnlinePlay(
-            req.request,
-            audio.map(|mut audio| {
-                audio.lines = lyrics.map(parse_online_lyrics).unwrap_or_default();
-                audio
-            }),
-        )
+        audio
     }
 
     pub async fn playback(
@@ -2628,10 +2620,26 @@ mod online {
                     if changed.is_err() { break; }
                     requests.mark_changed();
                 },
-                result = play(&client, req, proxy.as_ref()) => {
-                    if events.send(result).is_err() { break; }
-                    wake();
-                }
+                _ = async {
+                    // 音频就绪就唤醒播放器。歌词仍按原曲 ID 获取，切歌时一起取消。
+                    let audio = async {
+                        let result = play(&client, &req, proxy.as_ref()).await;
+                        let ok = result.is_ok();
+                        if events.send(AccountEvent::OnlinePlay(req.request, result)).is_ok() {
+                            wake();
+                        }
+                        ok
+                    };
+                    let (ok, lyrics) = tokio::join!(audio, client.song_lyric(&req.track_id));
+                    if ok && let Ok(payload) = lyrics {
+                        let lines = parse_online_lyrics(payload);
+                        if !lines.is_empty()
+                            && events.send(AccountEvent::OnlineLyrics(req.request, lines)).is_ok()
+                        {
+                            wake();
+                        }
+                    }
+                } => {}
             }
         }
     }

@@ -109,7 +109,11 @@ fn catalog_song_row(
                 key,
                 index,
                 title: &item.title,
-                artist: &item.artist,
+                artist: if active && s.buffering() {
+                    Strings::for_locale(s.locale).tr("加载中…", "Loading…")
+                } else {
+                    &item.artist
+                },
                 album: &item.album,
                 format: if active {
                     s.playback.quality.unwrap_or(&item.format)

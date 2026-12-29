@@ -1598,24 +1598,10 @@ pub fn modal_shell<S: 'static>(
     palette: Palette,
     on_close: impl Fn(&mut S) + 'static,
 ) -> El {
-    el().key("modal-backdrop")
+    el().key("modal-content")
         .role("dialog")
         .label(title.to_owned())
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
         .center()
-        .fill(Color::srgba_u8(
-            0,
-            0,
-            0,
-            if palette.is_dark { 142 } else { 96 },
-        ))
-        .transition(Transition::opacity())
-        .transition_motion(
-            Curve::tween(0.16, Easing::EASE_OUT),
-            Curve::tween(0.12, Easing::EASE_IN),
-        )
         .child(
             col()
                 .key("modal-card")

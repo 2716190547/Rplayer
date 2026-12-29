@@ -1200,31 +1200,41 @@ pub async fn resolve_source(
     if let Ok(Some(url)) = timeout(Duration::from_secs(4), first).await {
         return Some(url);
     }
-    if let Some(proxy) = proxy
-        && let Ok(Some(url)) = timeout(
+    // 第二批音源并发，单路超时或无结果时继续等其余请求，成功后丢弃其他 future。
+    let bilibili = async {
+        let proxy = proxy?;
+        let url = timeout(
             Duration::from_secs(4),
             resolve_from_bilibili(&client, &parsed, duration),
         )
         .await
-        && let Some(local) = proxy.proxy_url(&url, Some("https://www.bilibili.com/"))
-    {
-        return Some(local);
+        .ok()??;
+        proxy.proxy_url(&url, Some("https://www.bilibili.com/"))
+    };
+    let migu = async {
+        timeout(
+            Duration::from_secs(2),
+            resolve_from_migu(&client, &parsed, duration),
+        )
+        .await
+        .ok()
+        .flatten()
+        .and_then(playable)
+    };
+    let kugou = async {
+        timeout(
+            Duration::from_secs(2),
+            resolve_from_kugou(&client, &parsed, duration),
+        )
+        .await
+        .ok()
+        .flatten()
+        .and_then(playable)
+    };
+    tokio::select! {
+        Some(url) = bilibili => Some(url),
+        Some(url) = migu => Some(url),
+        Some(url) = kugou => Some(url),
+        else => None,
     }
-    if let Ok(Some(url)) = timeout(
-        Duration::from_secs(2),
-        resolve_from_migu(&client, &parsed, duration),
-    )
-    .await
-        && let Some(url) = playable(url)
-    {
-        return Some(url);
-    }
-    timeout(
-        Duration::from_secs(2),
-        resolve_from_kugou(&client, &parsed, duration),
-    )
-    .await
-    .ok()
-    .flatten()
-    .and_then(playable)
 }

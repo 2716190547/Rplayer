@@ -924,6 +924,7 @@ impl Session {
                     tracks.into_iter().map(catalog_row_from_online).collect();
             }
             AccountEvent::OnlinePlay(request, result) => self.resolve_play(request, result),
+            AccountEvent::OnlineLyrics(request, lines) => self.resolve_lyrics(request, lines),
             AccountEvent::LikeSaved => {
                 self.pending_likes.pop_front();
             }
@@ -1024,10 +1025,25 @@ impl Session {
             .unwrap_or("low")
     }
 
+    fn buffering(&self) -> bool {
+        self.playback.resolving
+            || (self.online_source.is_some() && self.audio.state == PlayerState::Loading)
+    }
+
+    fn play_label(&self, strings: &Strings) -> &'static str {
+        if self.buffering() {
+            strings.tr("加载中", "Loading")
+        } else if self.audio.state == PlayerState::Playing {
+            strings.pause
+        } else {
+            strings.play
+        }
+    }
+
     fn playback_badge(&self, strings: &Strings) -> Option<&'static str> {
         use account_sync::AudioSource;
-        if self.playback.resolving {
-            return Some(strings.tr("加载中", "Loading"));
+        if self.buffering() {
+            return Some(self.play_label(strings));
         }
         match self.online_source {
             Some(AudioSource::Trial) => Some(strings.tr("试听", "Preview")),
@@ -1680,10 +1696,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         s.lyric_glide_start = None;
         tx.animated();
     }
-    let buffering = s.playback.resolving
-        || (s.active_online_track.is_some()
-            && s.online_source.is_some()
-            && s.audio.state == PlayerState::Loading);
+    let buffering = s.buffering();
     let morph_changed = s.play_morph.step(playing, buffering, now, s.motion_enabled);
     let cover_changed = s.sync_cover_visuals();
     let animate = s.fullscreen && s.motion_enabled && playing;
@@ -1769,9 +1782,10 @@ fn mobile_shell(
             );
     }
 
+    let window_h = top + usable_h + bottom;
     if s.mobile_drawer_open {
         let drawer_w = (usable_w * 0.80).clamp(240.0, 288.0);
-        // 抽屉背景铺满可用高度，只有菜单内容需要避让标题栏两端的窗口控件。
+        // 面板背景延伸到屏幕边缘，只有内容避让安全区和窗口控件。
         let inset = if chrome.leading > 0.0 || drawer_w + chrome.trailing > usable_w {
             chrome.height
         } else {
@@ -1804,8 +1818,11 @@ fn mobile_shell(
             )
             .child(
                 el().key("mobile-drawer-panel")
-                    .absolute(left, top)
-                    .size(drawer_w, usable_h)
+                    .absolute(0.0, 0.0)
+                    .size(left + drawer_w, window_h)
+                    .fill(Color::srgb(palette.panel))
+                    .pl(left)
+                    .pt(top)
                     .transition(Transition::offset(-28.0, 0.0).combined(Transition::opacity()))
                     .transition_motion(
                         Curve::tween(0.22, Easing::EASE_OUT),
@@ -1852,9 +1869,11 @@ fn mobile_shell(
             )
             .child(
                 el().key("shell-queue")
-                    .absolute(left + usable_w - drawer_w, top)
-                    .w(drawer_w)
-                    .h(usable_h)
+                    .absolute(left + usable_w - drawer_w, 0.0)
+                    .size(drawer_w + right, window_h)
+                    .fill(Color::srgb(palette.panel))
+                    .pt(top)
+                    .pr(right)
                     .transition(Transition::offset(28.0, 0.0).combined(Transition::opacity()))
                     .transition_motion(
                         Curve::tween(0.22, Easing::EASE_OUT),
@@ -1982,11 +2001,18 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     if let Some(modal) = render_modal(s, &strings, palette, usable_w, usable_h) {
         // 遮罩覆盖整个窗口，只有卡片避让安全区和键盘。系统返回也要在模态范围内接收。
         root = root.child(
-            modal
-                .pt(top)
-                .pr(right)
-                .pb(bottom)
-                .pl(left)
+            el().key("modal-backdrop")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .fill(Color::srgba_u8(
+                    0, 0, 0, if palette.is_dark { 142 } else { 96 },
+                ))
+                .transition(Transition::opacity())
+                .transition_motion(
+                    Curve::tween(0.16, Easing::EASE_OUT),
+                    Curve::tween(0.12, Easing::EASE_IN),
+                )
+                .child(modal.absolute(left, top).size(usable_w, usable_h))
                 .modal_tx(false, |state: &mut State, tx| {
                     if let Some(s) = state {
                         s.dismiss(tx, false);
@@ -2459,6 +2485,10 @@ mod tests {
         assert_eq!(
             rt.presented("modal-backdrop").unwrap().0,
             [0.0, 0.0, 390.0, 844.0]
+        );
+        assert_eq!(
+            rt.presented("modal-content").unwrap().0,
+            [0.0, 59.0, 390.0, 751.0]
         );
         let ([_, top, _, height], _) = rt.presented("modal-card").unwrap();
         assert!((top + height / 2.0 - (59.0 + 844.0 - 34.0) / 2.0).abs() < 1.0);
