@@ -999,7 +999,11 @@ pub fn player_bar(s: &Session, strings: &Strings, palette: Palette, available_w:
     } else {
         available_w
     };
-    let title = &s.playback_title(strings);
+    let title = &if s.online_source == Some(crate::account_sync::AudioSource::Fallback) && !s.buffering() {
+        s.current_title().into()
+    } else {
+        s.playback_title(strings)
+    };
     let artist = s.current_artist();
     let is_liked = s.current_track_liked();
     let current_lyric = bar_lyric(s);
