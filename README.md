@@ -102,7 +102,7 @@ Rplayer/
 
 请前往 **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** 或 **[Rplayer 官方网站](https://2716190547.github.io/Rplayer/zh-cn/download/)** 下载对应平台安装包，并使用同页的 `SHA256SUMS` 校验完整性。
 
-**最新版本：`v0.2.3`**（[发布说明](docs/releases/v0.2.3.md)）——Android 采用固定签名，支持应用内下载更新，修复后台播放中断和系统返回动效丢失。
+**最新版本：`v0.2.4`**（[发布说明](docs/releases/v0.2.4.md)）——新增三档在线音质偏好和音源诊断，优化移动端播放，修复弹窗误触。
 
 | 平台 | 文件后缀 | 当前验证状态 | 安装说明 |
 | --- | --- | --- | --- |

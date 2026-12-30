@@ -102,7 +102,7 @@ Rplayer/
 
 Download releases from **[GitHub Releases](https://github.com/2716190547/Rplayer/releases)** or the **[Rplayer Official Website](https://2716190547.github.io/Rplayer/download/)**, and verify integrity with `SHA256SUMS`.
 
-**Latest release: `v0.2.3`** ([Release notes](docs/releases/v0.2.3.md)) — Android now uses a permanent signing key and supports in-app update downloads. This release also fixes background playback interruptions and restores system back animations.
+**Latest release: `v0.2.4`** ([Release notes](docs/releases/v0.2.4.md)) — Online playback now offers three quality preferences and per-source diagnostics. This release also improves mobile playback and fixes taps passing through dialogs.
 
 | Platform | Package | Verification Status | Install Instructions |
 | --- | --- | --- | --- |
