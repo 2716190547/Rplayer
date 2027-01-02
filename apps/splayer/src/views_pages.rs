@@ -1625,13 +1625,17 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
         );
     }
 
-    let matched: Vec<_> = s
-        .pages
-        .library
-        .iter()
-        .filter(|r| r.folder == selected)
-        .take(20)
-        .collect();
+    let matched: std::rc::Rc<Vec<usize>> = std::rc::Rc::new(
+        s.pages
+            .library
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.folder == selected)
+            .map(|(i, _)| i)
+            .collect(),
+    );
+    let total = matched.len();
+    let row_w = right_w - 28.0;
     let folder_name = selected.to_string();
     let mut right = col()
         .w(right_w)
@@ -1654,7 +1658,7 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                         .gap(2.0)
                         .child(label(selected, 16.0, 600.0, palette.text))
                         .child(label(
-                            &format!("{} 首曲目", matched.len()),
+                            &format!("{total} 首曲目"),
                             12.0,
                             400.0,
                             palette.muted,
@@ -1702,16 +1706,18 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                 )),
         );
 
-    for (idx, item) in matched.iter().enumerate() {
-        right = right.child(catalog_song_row(
-            s,
-            item,
-            idx,
-            format!("fld-row-{}", item.id),
+    let items = std::rc::Rc::clone(&matched);
+    // virtual_songs 会扣除 song_list 的内缩，这里补回以保持与原行宽一致。
+    right = right.child(
+        virtual_songs(
+            total,
+            row_w + SONG_LIST_INSET,
             palette,
-            right_w - 28.0,
-        ));
-    }
+            move |s, idx| &s.pages.library[items[idx]],
+            |item, _| format!("fld-row-{}", item.id),
+        )
+        .key(format!("folder-rows-{selected}")),
+    );
 
     let body = if split {
         row().w_full().gap(16.0).child(tree).child(right)
