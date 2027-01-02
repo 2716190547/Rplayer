@@ -161,6 +161,32 @@ fn comments_page_by_raw_rows_and_deduplicate_across_pages() {
 }
 
 #[test]
+fn playlist_with_removed_track_names_still_parses_all_rows() {
+    let detail = parse_playlist_detail(
+        r#"{
+            "code": 200,
+            "playlist": {
+                "id": 7,
+                "name": "红心",
+                "trackCount": 2,
+                "tracks": [
+                    {"id": 42, "name": "样本一", "ar": [{"id": 1, "name": null}], "al": {"id": 10, "name": null}},
+                    {"id": 43, "name": null, "ar": null, "al": null}
+                ],
+                "trackIds": [{"id": 42}, {"id": 43}]
+            }
+        }"#,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(detail.tracks.len(), 2);
+    assert!(detail.missing_track_ids.is_empty());
+    assert_eq!(detail.tracks[0].artists[0].name, "");
+    assert_eq!(detail.tracks[0].album.as_ref().unwrap().name, "");
+    assert_eq!(detail.tracks[1].title, "");
+}
+
+#[test]
 fn restore_playlist_order_after_601_missing_details_and_duplicate_ids() {
     let mut ids: Vec<_> = (1..=603).map(|id| serde_json::json!({"id":id})).collect();
     ids.push(serde_json::json!({"id":1}));

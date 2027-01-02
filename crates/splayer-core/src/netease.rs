@@ -3,6 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 下架曲目可能把名称字段返回为 null，按空字符串容错，避免整个列表解析失败。
+fn deserialize_nullable_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// 校验网易云业务状态码
 pub fn ensure_ok_code(
     code: Option<i64>,
@@ -407,12 +415,14 @@ struct RawQuality {
 #[derive(Deserialize)]
 struct RawArtist {
     id: i64,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     name: String,
 }
 
 #[derive(Deserialize)]
 struct RawAlbum {
     id: i64,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     name: String,
     #[serde(default, rename = "picUrl")]
     pic_url: Option<String>,
@@ -421,6 +431,7 @@ struct RawAlbum {
 #[derive(Deserialize)]
 struct RawSong {
     id: i64,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     name: String,
     #[serde(default)]
     ar: Option<Vec<RawArtist>>,
@@ -605,6 +616,7 @@ struct RawTrackId {
 #[derive(Deserialize)]
 struct RawPlaylist {
     id: i64,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     name: String,
     #[serde(default, rename = "coverImgUrl")]
     cover_img_url: Option<String>,
