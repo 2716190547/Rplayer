@@ -1505,13 +1505,15 @@ fn folders_view(s: &Session, strings: &Strings, palette: Palette, w: f32) -> El 
                             }
                             let opts = rune::FileDialogOptions::new();
                             tx.open_folder(opts, |state: &mut State, result, _| {
-                                if let Some(s) = state
-                                    && let Ok(Some(path)) = result
-                                {
-                                    s.start_local_scan(
+                                let Some(s) = state else { return };
+                                match result {
+                                    Ok(Some(path)) => s.start_local_scan(
                                         Some(path.to_string_lossy().into_owned()),
                                         None,
-                                    );
+                                    ),
+                                    Ok(None) => {}
+                                    Err(e) => s.modal =
+                                        Some(("无法选择目录".into(), e.to_string())),
                                 }
                             });
                         }),
