@@ -17,13 +17,15 @@ serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rune = { workspace = true, features = ["metal-backend", "macos-media", "desktop-shell", "macos-standard-menus"] }
+# desktop-shell 不包含 native-file-dialog，需显式启用，否则选目录/歌词文件对话框直接返回错误。
+rune = { workspace = true, features = ["metal-backend", "macos-media", "desktop-shell", "macos-standard-menus", "native-file-dialog"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-rune = { workspace = true, features = ["desktop-shell", "windows-media"] }
+rune = { workspace = true, features = ["desktop-shell", "windows-media", "native-file-dialog"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rune = { workspace = true, features = ["desktop-shell", "media", "dbus", "x11"] }
+rune = { workspace = true, features = ["desktop-shell", "media", "dbus", "x11", "native-file-dialog"] }
+rune-dbus = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 splayer-native = { path = "../../crates/splayer-native" }

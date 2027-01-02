@@ -407,6 +407,10 @@ impl Session {
         self.playback.quality = None;
     }
 
+    pub(super) fn playback_is_stopped(&self) -> bool {
+        self.playback.stopped
+    }
+
     pub(super) fn stop_online(&mut self) {
         if self.active_online_track.take().is_some() {
             self.stop_playback();
