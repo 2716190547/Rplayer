@@ -4,6 +4,8 @@ pub mod android;
 mod audio;
 mod hotkeys;
 mod lyrics;
+#[cfg(target_os = "linux")]
+mod mpris;
 mod playback;
 mod settings;
 pub mod tray;
@@ -144,6 +146,8 @@ pub struct Session {
     pub onboarding_completed: bool,
     pub background_mode: bool,
     pub tray: Option<TrayController>,
+    #[cfg(target_os = "linux")]
+    mpris: Option<mpris::MprisController>,
     pub modal: Option<(String, String)>,
     pub modal_kind: Option<ModalKind>,
     pub search_input: TextEdit,
@@ -214,6 +218,8 @@ fn setup(state: &mut State, wake: Waker) {
         session.restore_playback_state(saved);
     }
     session.start_tray();
+    #[cfg(target_os = "linux")]
+    session.start_mpris();
     session.updater.schedule_startup_check();
     #[cfg(not(target_arch = "wasm32"))]
     session.start_account_sync();
@@ -394,6 +400,8 @@ impl Session {
             onboarding_completed: false,
             background_mode: false,
             tray: None,
+            #[cfg(target_os = "linux")]
+            mpris: None,
             modal: None,
             modal_kind: None,
             search_input: TextEdit::new(""),
@@ -492,6 +500,10 @@ impl Session {
         self.modal_kind = None;
         self.close_remember = false;
         self.tray = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.mpris = None;
+        }
         tx.quit();
     }
 
@@ -1645,6 +1657,21 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     for cmd in tray_cmds {
         s.handle_tray_command(cmd);
     }
+    #[cfg(target_os = "linux")]
+    let had_mpris_cmds = {
+        let cmds = s
+            .mpris
+            .as_ref()
+            .map(mpris::MprisController::drain)
+            .unwrap_or_default();
+        let had = !cmds.is_empty();
+        for cmd in cmds {
+            s.handle_mpris_command(cmd, tx);
+        }
+        had
+    };
+    #[cfg(not(target_os = "linux"))]
+    let had_mpris_cmds = false;
     let win_visible = tx.window_visible();
     let restored = !s.visible && win_visible;
     s.visible = win_visible;
@@ -1677,9 +1704,11 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
     {
         web::save_samples();
     }
-    if changed || had_account_events || had_tray_cmds || restored {
+    if changed || had_account_events || had_tray_cmds || had_mpris_cmds || restored {
         s.sync_tray();
     }
+    #[cfg(target_os = "linux")]
+    s.sync_mpris();
     // 后台轻量模式或窗口不可见时，彻底停止高频帧调度、歌词逐字刷新与背景呼吸动画。
     if !s.visible || s.background_mode {
         return changed
@@ -1688,7 +1717,8 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
             || file_changed
             || had_update_events
             || had_account_events
-            || had_tray_cmds;
+            || had_tray_cmds
+            || had_mpris_cmds;
     }
     s.hub.push_visual_frame();
     // 暂停时冻结背景和频谱，拖动进度条仍由指针事件更新。
@@ -1719,6 +1749,7 @@ pub fn poll(state: &mut State, seconds: f64, tx: &mut Tx) -> bool {
         || had_update_events
         || had_account_events
         || had_tray_cmds
+        || had_mpris_cmds
         || changed
         || moved
         || restored
@@ -2384,6 +2415,10 @@ pub fn on_quit(state: &mut State, _tx: &mut Tx) {
         s.updater.cleanup_ready_package();
         s.cancel_qr();
         s.tray = None;
+        #[cfg(target_os = "linux")]
+        {
+            s.mpris = None;
+        }
     }
 }
 

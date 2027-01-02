@@ -2153,6 +2153,7 @@ dependencies = [
  "jni",
  "qrcode",
  "rune",
+ "rune-dbus",
  "rune-media-av",
  "rune-objc",
  "rune-update",

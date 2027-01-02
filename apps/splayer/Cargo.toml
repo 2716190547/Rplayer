@@ -24,6 +24,7 @@ rune = { workspace = true, features = ["desktop-shell", "windows-media"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rune = { workspace = true, features = ["desktop-shell", "media", "dbus", "x11"] }
+rune-dbus = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 splayer-native = { path = "../../crates/splayer-native" }
