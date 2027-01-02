@@ -235,7 +235,7 @@ impl CommandSink {
             .unwrap_or_else(|e| e.into_inner())
             .send(command)
             .map_err(|_| MethodError::failed("MPRIS 控制通道已关闭"))?;
-        self.wake();
+        (self.wake)();
         Ok(())
     }
 }
@@ -767,10 +767,13 @@ impl Session {
     }
 
     pub(crate) fn sync_mpris(&mut self) {
-        let Some(controller) = &mut self.mpris else {
+        if self.mpris.is_none() {
             return;
-        };
-        controller.sync(self.mpris_snapshot());
+        }
+        let snapshot = self.mpris_snapshot();
+        if let Some(controller) = &mut self.mpris {
+            controller.sync(snapshot);
+        }
     }
 
     pub(crate) fn handle_mpris_command(&mut self, command: MprisCommand, tx: &mut Tx) {
@@ -810,7 +813,7 @@ impl Session {
                 if duration_ms == 0 {
                     return;
                 }
-                let target = (position_us.max(0) / 1000).min(duration_ms);
+                let target = (position_us.max(0) / 1000).clamp(0, duration_ms as i64) as u64;
                 self.audio.seek(target);
             }
             MprisCommand::SetVolume(volume) => self.set_volume(volume as f32),
